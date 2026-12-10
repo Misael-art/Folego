@@ -361,6 +361,8 @@ def test_cooperative_relief_holds_the_recent_peak_that_preceded_cuts():
     assert spike["state"] == "observed" and spike["relief"] == "danger"
     cool = tracker.observe(Snapshot(**base, mono=now + 30, temperature_c=59))
     assert cool["relief"] == "danger"  # one cool reading does not clear the request
+    gap = tracker.observe(Snapshot(**base, mono=now + 35, temperature_c=None))
+    assert gap["state"] == "unknown" and gap["relief"] == "danger"
     assert tracker.observe(Snapshot(**base, mono=now + 45, temperature_c=95))["relief"] == "critical"
     assert tracker.observe(Snapshot(**base, mono=now + 200, temperature_c=60))["relief"] == "critical"
     assert tracker.observe(Snapshot(**base, mono=now + 230, temperature_c=60))["relief"] is None

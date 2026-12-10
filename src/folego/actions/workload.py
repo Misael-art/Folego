@@ -1,6 +1,7 @@
 """Admission for an explicitly participating foreground job. Never signals a process."""
 from contextlib import contextmanager
 import fcntl
+import math
 import os
 from pathlib import Path
 import stat
@@ -47,11 +48,19 @@ def _recent_thermal_peak(snapshot):
     if report["quality"] == "unknown":
         return None, "Histórico térmico recente ilegível", window
     now_ns = int(snapshot.mono * 1e9)
-    values = [row["temperature_c"] for row in report["samples"]
-              if row.get("temperature_sensor") == snapshot.temperature_sensor
-              and type(row.get("temperature_c")) in (int, float)
-              and type(row.get("mono_ns")) is int
-              and 0 <= now_ns - row["mono_ns"] <= THERMAL_RECENT_S * 1_000_000_000]
+    values = []
+    for row in report["samples"]:
+        at, value = row.get("mono_ns"), row.get("temperature_c")
+        if row.get("temperature_sensor") != snapshot.temperature_sensor or value is None:
+            continue
+        if type(at) is not int:
+            # A wall-clock timestamp cannot establish a safe monotonic window.
+            window = {**window, "quality": "legacy"}
+            continue
+        if 0 <= now_ns - at <= THERMAL_RECENT_S * 1_000_000_000:
+            if type(value) not in (int, float) or not math.isfinite(value):
+                return None, "Temperatura histórica ilegível", window
+            values.append(value)
     return max(values, default=None), None, window
 
 

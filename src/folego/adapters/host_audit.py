@@ -623,7 +623,7 @@ def hourly(hours, *, now=None):
 
 
 def episode(marker):
-    point = _find_event(marker, " AND source='metrics' AND kind='incident'")
+    point = _find_event(marker, incident_only=True)
     if not point:
         raise ValueError("Marcador de lentidão não encontrado")
     at, boot = point
@@ -637,11 +637,13 @@ def episode(marker):
     return result
 
 
-def _find_event(event_id, condition="", *, segments=None):
+def _find_event(event_id, *, incident_only=False, segments=None):
     segments = _segments()[0] if segments is None else segments
     for path in reversed(segments):
         with _open_database(path, write=False) as db:
-            point = db.execute("SELECT at,boot FROM events WHERE id=?" + condition, (event_id,)).fetchone()
+            point = db.execute(
+                "SELECT at,boot FROM events WHERE id=? AND (?=0 OR (source='metrics' AND kind='incident'))",
+                (event_id, incident_only)).fetchone()
         if point is not None:
             return point
     return None

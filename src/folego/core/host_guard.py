@@ -131,6 +131,14 @@ class ThermalTracker:
 
     samples: deque = field(default_factory=lambda: deque(maxlen=150))
     identity: tuple[str, str] | None = None
+    last_limit: float | None = None
+
+    def _held_relief(self, now):
+        if self.last_limit is None:
+            return None
+        held = max((item[1] for item in self.samples if 0 <= now - item[0] <= RELIEF_HOLD_S),
+                   default=-float("inf"))
+        return next((level for level, margin in RELIEF_MARGINS_C if held >= self.last_limit - margin), None)
 
     def observe(self, snapshot: Snapshot) -> dict:
         now = snapshot.mono
@@ -138,6 +146,7 @@ class ThermalTracker:
         if self.identity != identity:
             self.samples.clear()
             self.identity = identity
+            self.last_limit = None
         while self.samples and now - self.samples[0][0] > WINDOW_S:
             self.samples.popleft()
         value = snapshot.temperature_c
@@ -145,6 +154,7 @@ class ThermalTracker:
                 or not -20 <= value <= 150 or not snapshot.temperature_sensor
                 or (snapshot.sources and snapshot.source("temperature").status != OK)):
             return {"state": "unknown", "reason": "temperatura ausente ou antiga",
+                    "relief": self._held_relief(max(now, time.monotonic())) if now > 0 else None,
                     "current_c": None, "peak_c": None, "sensor": snapshot.temperature_sensor,
                     "fan_rpm": snapshot.fan_rpm, "passive_c": None,
                     "critical_c": None, "top_process": None,
@@ -165,6 +175,7 @@ class ThermalTracker:
         passive = snapshot.thermal_passive_c
         critical = snapshot.thermal_critical_c
         limit = passive if passive is not None else critical
+        self.last_limit = limit
         state = "observed"
         if critical is not None and value >= critical:
             state = "critical"
@@ -174,11 +185,7 @@ class ThermalTracker:
             state = "high"
         elif limit is not None and peak[1] >= limit - 5:
             state = "recent_high"
-        relief = None
-        if limit is not None:
-            held = max(item[1] for item in self.samples if now - item[0] <= RELIEF_HOLD_S)
-            relief = next((level for level, margin in RELIEF_MARGINS_C
-                           if held >= limit - margin), None)
+        relief = self._held_relief(now)
         return {"state": state, "current_c": round(value, 1), "relief": relief,
                 "peak_c": round(peak[1], 1), "sensor": snapshot.temperature_sensor,
                 "fan_rpm": snapshot.fan_rpm, "passive_c": passive,
