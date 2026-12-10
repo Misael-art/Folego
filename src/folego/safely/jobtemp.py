@@ -17,26 +17,51 @@ from pathlib import Path
 
 from ..core.tmpfs import read_mounts_checked
 from .atomicfile import rename_noreplace
+from .job_layout import LAYOUT, activate, btrfs_identity, read_layout, store_for
 from .mounts import destination_verdict
 
 
 MAX_RUNS = 256
 MAX_ROOTS = 16
+MAX_STORED_RUNS = 1024
+STORE_METADATA = {".retention.lock", ".retained", LAYOUT}
 
 
 class JobTempCapacityError(OSError):
     """A temporary job store reached a bound that needs review."""
 
 
-def _check_run_slots(root, max_runs):
-    with os.scandir(root) as entries:
-        count = 0
+def _run_rows(store, *, separated, excluded=(), inspect_legacy=False):
+    deadline = time.monotonic() + 1
+    limit = MAX_STORED_RUNS if separated else MAX_RUNS
+    rows = []
+    with os.scandir(store) as entries:
         for entry in entries:
-            if entry.name not in (".retention.lock", ".retained"):
-                count += 1
-                if count >= max_runs:
-                    raise JobTempCapacityError(
-                        f"temporários: limite de execuções retidas em {root} ({max_runs}); revisão necessária")
+            if entry.name in STORE_METADATA or entry.name in excluded:
+                continue
+            if len(rows) >= limit or time.monotonic() > deadline:
+                raise JobTempCapacityError(f"inventário de temporários excede orçamento em {store}")
+            state = "unknown"
+            if separated or inspect_legacy:
+                try:
+                    value = _manifest(store / entry.name / "run.json")
+                    state = _slot_state(value) if separated else value.get("state", "unknown")
+                except (OSError, ValueError):
+                    pass
+            rows.append({"name": entry.name, "state": state})
+    return rows
+
+
+def _check_run_slots(root, max_runs, *, store=None):
+    store = root if store is None else store
+    rows = _run_rows(store, separated=store != root)
+    if store != root and len(rows) >= MAX_STORED_RUNS:
+        raise JobTempCapacityError(f"histórico de temporários cheio em {store}; revisão necessária")
+    count = sum(row["state"] not in ("complete", "previous-boot") for row in rows)
+    if count >= max_runs:
+        raise JobTempCapacityError(
+            f"temporários: limite de execuções {'retidas' if store == root else 'ativas ou incertas'} "
+            f"em {store} ({max_runs}); revisão necessária")
 
 
 def phasezero_tmpdir(env) -> str | None:
@@ -113,7 +138,7 @@ def check_job_capacity(root, env, mounts):
     except FileNotFoundError:
         pass
     else:
-        _check_run_slots(root, MAX_RUNS)
+        _check_run_slots(root, MAX_RUNS, store=store_for(root))
     _registration_path(root, env)
 
 
@@ -129,25 +154,32 @@ def prepare_job_environment(env=None, *, root=None, mounts=None,
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     _check_job_root_owner(root)
     with _root_lock(root):
-        _check_run_slots(root, max_runs)
+        store = store_for(root)
+        _check_run_slots(root, max_runs, store=store)
         capacity = os.statvfs(root)
         if capacity.f_bavail * (capacity.f_frsize or capacity.f_bsize) < min_free_bytes:
             raise OSError("temporários: destino sem folga mínima")
         if capacity.f_files > 0 and capacity.f_favail < 16:
             raise OSError("temporários: destino sem inodes suficientes")
         _register_root(root, result)
-        run = Path(tempfile.mkdtemp(prefix="run-", dir=root))
+        run = Path(tempfile.mkdtemp(prefix="run-", dir=store))
         for name in ("general", "pytest-root"):
             (run / name).mkdir(mode=0o700)
         from ..actions.accessibility import save_object
-        save_object(run / "run.json", {
+        value = {
             "schema": 2, "run_id": run.name, "uid": os.getuid(),
             "launcher_pid": os.getpid(), "state": "prepared", "child": None,
             "root_identity": [root.stat().st_dev, root.stat().st_ino],
             "run_identity": [run.stat().st_dev, run.stat().st_ino],
             "inherited_tmpdir": result.get("TMPDIR"),
             "note": "retido até encerramento certificado; legado e desconhecido são protegidos",
-        })
+        }
+        if store != root:
+            from ..core.sessions import read_boot_id
+
+            value.update(schema=3, root_identity=btrfs_identity(store), run_identity=btrfs_identity(run),
+                         created_boot=read_boot_id())
+        save_object(run / "run.json", value)
     result.update(TMPDIR=str(run / "general"),
                   PYTEST_DEBUG_TEMPROOT=str(run / "pytest-root"),
                   FOLEGO_RUN_ID=run.name, FOLEGO_RUN_MANIFEST=str(run / "run.json"),
@@ -176,13 +208,18 @@ def _manifest(path, *, root=None):
     if info.st_uid != os.getuid() or not stat.S_ISREG(info.st_mode) or info.st_size > 16384 or info.st_mode & 0o077:
         raise OSError("manifesto de temporários não é privado")
     value = json.loads(path.read_text())
-    if (type(value.get("schema")) is not int or value["schema"] != 2
+    if (not isinstance(value, dict) or type(value.get("schema")) is not int or value["schema"] not in (2, 3)
             or value.get("uid") != os.getuid() or value.get("run_id") != path.parent.name):
         raise OSError("manifesto legado/desconhecido; preservado")
+    root = Path(root) if root is not None else path.parent.parent
     run = path.parent.stat()
-    root_info = (Path(root) if root is not None else path.parent.parent).stat()
-    if (value.get("root_identity") != [root_info.st_dev, root_info.st_ino]
-            or value.get("run_identity") != [run.st_dev, run.st_ino]
+    if value["schema"] == 3:
+        root_identity, run_identity = btrfs_identity(root), btrfs_identity(path.parent)
+    else:
+        root_info = root.stat()
+        root_identity, run_identity = [root_info.st_dev, root_info.st_ino], [run.st_dev, run.st_ino]
+    if (value.get("root_identity") != root_identity
+            or value.get("run_identity") != run_identity
             or run.st_uid != os.getuid() or stat.S_IMODE(run.st_mode) != 0o700):
         raise OSError("identidade do temporário/raiz mudou; preservado")
     return value
@@ -201,12 +238,6 @@ def begin_job(path):
     value.update(state="running", child={"pid": os.getpid(), "start_ticks": int(fields[19]),
                                         "boot_id": read_boot_id()}, session=os.getsid(0))
     save_object(path, value)
-    # Reclaim the *live* directory slots in this child, never on the Qt loop.
-    try:
-        with _root_lock(path.parent.parent):
-            _archive_completed(path.parent.parent)
-    except (OSError, ValueError):
-        pass  # Uncertainty preserves existing runs; the child may still operate.
 
 
 def finish_job(path, pid, *, certain):
@@ -254,7 +285,36 @@ def _consumers():
     return sessions, runs, pids
 
 
-def _archive_completed(root, *, mounts=None):
+def _completed(value):
+    from ..actions.accessibility import _alive
+
+    child = value.get("child")
+    return (value.get("state") == "complete" and isinstance(child, dict)
+            and type(value.get("session")) is int and value["session"] == child.get("pid")
+            and _alive(child) is False)
+
+
+def _slot_state(value):
+    from ..core.sessions import read_boot_id
+
+    if _completed(value):
+        return "complete"
+    created = value.get("created_boot")
+    if isinstance(created, str):
+        import uuid
+
+        try:
+            uuid.UUID(created)
+        except ValueError:
+            pass
+        else:
+            if (boot := read_boot_id()) and created != boot:
+                return "previous-boot"
+    state = value.get("state")
+    return state if state in ("running", "prepared") else "unknown"
+
+
+def _archive_completed(root, *, mounts=None, separated=False):
     """Same-filesystem rename, never payload deletion. Legacy/unknown stays put."""
     from ..actions.accessibility import _alive
     from ..actions.tmpfs.holders import holder_index
@@ -266,15 +326,14 @@ def _archive_completed(root, *, mounts=None):
     candidates = []
     with os.scandir(root) as entries:
         for index, entry in enumerate(entries):
-            if index >= MAX_RUNS + 2:
+            if index >= (MAX_STORED_RUNS if separated else MAX_RUNS) + 2:
                 raise OSError("inventário de temporários excede orçamento; preservar")
             if not entry.name.startswith("run-") or not entry.is_dir(follow_symlinks=False):
                 continue
             try:
                 run = root / entry.name
                 value = _manifest(run / "run.json")
-                if (value.get("state") == "complete" and _alive(value.get("child")) is False
-                        and type(value.get("session")) is int and value["session"] == value["child"]["pid"]):
+                if _completed(value):
                     candidates.append((run, value))
             except (OSError, ValueError):
                 continue
@@ -365,19 +424,21 @@ def retention_status(root):
                 "retained_count": 0, "retained_runs": []}
     from ..actions.accessibility import private_path
     private_path(root / "run.json")
-    rows = []
-    with os.scandir(root) as entries:
-        for index, entry in enumerate(entries):
-            if index >= MAX_RUNS + 2:
-                raise OSError("inventário de temporários excede orçamento")
-            if entry.name in (".retention.lock", ".retained"):
-                continue
-            try:
-                value = _manifest(root / entry.name / "run.json")
-                state = value.get("state", "unknown")
-            except (OSError, ValueError):
-                state = "unknown"
-            rows.append({"name": entry.name, "state": state})
+    store = store_for(root)
+    report = _retention_status(store, separated=store != root)
+    if store != root:
+        legacy = _retention_status(root, excluded={store.name})
+        report.update(root=str(root), execution_store=str(store), legacy_entries=legacy["entries"],
+                      legacy_count=legacy["runs"], legacy_archive=legacy["archive"],
+                      retained_count=report["retained_count"] + legacy["retained_count"],
+                      retained_runs=sorted(report["retained_runs"] + legacy["retained_runs"],
+                                           key=lambda row: row["name"]))
+    return report
+
+
+def _retention_status(root, *, separated=False, excluded=()):
+    limit = MAX_STORED_RUNS if separated else MAX_RUNS
+    rows = _run_rows(root, separated=separated, excluded=excluded, inspect_legacy=True)
     archive = root / ".retained"
     retained = []
     if archive.is_symlink():
@@ -398,14 +459,16 @@ def retention_status(root):
                 retained.append({"name": entry.name, "state": state})
     except FileNotFoundError:
         pass
-    return {"root": str(root), "runs": len(rows), "limit": MAX_RUNS, "entries": rows,
+    active = sum(row["state"] not in ("complete", "previous-boot") for row in rows) if separated else len(rows)
+    return {"root": str(root), "runs": active, "limit": MAX_RUNS, "entries": rows,
+            "stored_runs": len(rows), "history_in_place": len(rows) - active, "storage_limit": limit,
             "retained_count": len(retained), "retained_runs": sorted(retained, key=lambda row: row["name"]),
-            "archive": str(root / ".retained"), "state": "review" if len(rows) >= 240 else "observed"}
+            "archive": str(archive), "state": "review" if active >= 240 or len(rows) >= limit else "observed"}
 
 
 def recover_retained(root, run_id, *, mounts=None):
     """Locate certified retained payload by stable ID without moving it back."""
-    from ..actions.accessibility import _alive, private_path
+    from ..actions.accessibility import private_path
     root = Path(root)
     if not isinstance(run_id, str) or not re.fullmatch(r"run-[A-Za-z0-9_]{8,64}", run_id):
         raise ValueError("ID de temporário inválido")
@@ -416,15 +479,23 @@ def recover_retained(root, run_id, *, mounts=None):
     if error or not destination_verdict(root, mounts=mounts).ok:
         raise OSError("destino persistente não comprovado")
     private_path(root / "run.json")
-    archive = root / ".retained"
-    if (archive.is_symlink() or archive.stat().st_uid != os.getuid()
-            or stat.S_IMODE(archive.stat().st_mode) != 0o700):
-        raise OSError("arquivo de temporários não é privado")
-    source = archive / run_id
+    store = store_for(root)
+    locations = [(base, base / ".retained" / run_id) for base in dict.fromkeys((root, store))]
+    if store != root:
+        locations.append((store, store / run_id))
+    found = []
+    for base, source in locations:
+        try:
+            source.lstat()
+        except FileNotFoundError:
+            continue
+        found.append((base, source))
+    if len(found) != 1:
+        raise OSError("ID ausente ou ambíguo no arquivo de temporários")
+    root, source = found[0]
+    _check_job_root_owner(source.parent)
     value = _manifest(source / "run.json", root=root)
-    child = value.get("child")
-    if (value.get("state") != "complete" or not isinstance(child, dict)
-            or _alive(child) is not False or value.get("session") != child.get("pid")):
+    if not _completed(value):
         raise OSError("encerramento do temporário não certificado; preservar")
     return {"state": "retained", "run_id": run_id, "path": str(source),
             "run_identity": value["run_identity"]}
@@ -438,7 +509,36 @@ def retain_completed(root):
     from ..actions.accessibility import private_path
     private_path(root / "run.json")
     with _root_lock(root):
-        return _archive_completed(root, mounts=mounts)
+        store = store_for(root)
+        return _archive_completed(store, mounts=mounts, separated=store != root)
+
+
+def migrate_job_root(root, *, confirm=False):
+    """Switch the allocation namespace. Existing paths and receipts stay in place."""
+    from ..audit_profile import normal_effects
+
+    root = Path(root)
+    mounts, error = read_mounts_checked()
+    if error:
+        raise OSError(error)
+    _validate_job_root(root, mounts)
+    _check_job_root_owner(root)
+    if _registration_path(root, os.environ) is not None:
+        raise OSError("migração exige uma raiz de temporários já registrada")
+    identity = btrfs_identity(root)
+    if not confirm:
+        layout = read_layout(root)
+    else:
+        with normal_effects() as allowed:
+            if not allowed:
+                raise OSError("Modo Auditor bloqueia a migração de temporários")
+            with _root_lock(root):
+                if btrfs_identity(root) != identity or _registration_path(root, os.environ) is not None:
+                    raise OSError("raiz mudou durante a confirmação da migração")
+                layout = activate(root)
+    return {"root": str(root), "state": layout["state"] if layout else "eligible",
+            "operation_id": layout["operation_id"] if layout else None,
+            "execution_store": str(store_for(root)) if layout and layout["state"] == "active" else None}
 
 
 def _registration_path(root, env):

@@ -1,5 +1,29 @@
 # Passagem para o próximo agente — atualizada em 26/11/2026
 
+## Migração dos temporários saturados no Btrfs — 09/12/2026
+
+`jobs migrate --root CAMINHO --confirmar` habilita a área de execução
+separada em uma raiz Btrfs já registrada. A operação salva a intenção sob a
+trava da raiz, cria o destino privado e publica o recibo depois de verificar a
+identidade do filesystem, do subvolume e dos diretórios. Repetir a operação
+confirma a área existente ou retoma uma intenção interrompida. Os caminhos
+e recibos legados permanecem em uso ou disponíveis onde estavam.
+
+Foram migradas as quatro raízes saturadas do Fôlego, do ambiente de
+desenvolvimento, do RetroDevStudio e do MT5X. Os 1.024 nomes, identidades
+locais e hashes de recibos legados foram iguais antes e depois da migração
+e dos quatro lançamentos descartáveis. Cada lançamento concluiu e deixou a
+vaga ativa disponível. A verificação com RAM e disco estimados também
+executou com sucesso pelo `./dev run session run`. Leituras anteriores
+confirmaram os guardas de paginação e concorrência.
+
+O wrapper encontrou 20 workspaces de QA retidos. O lote focado usou o
+Python 3.14.7 gerenciado, o ambiente privado do wrapper e sua trava de
+exclusão, com um workspace descartável em disco. **71 testes passaram**.
+Os testes de migração usaram o próprio Btrfs do Jupiter. O limite global de
+raízes cadastradas continua em 16. O histórico de recibos legados protegidos
+continua consultável. Movê-los exige uma revisão própria.
+
 ## Capacidade de temporários e admissão de cargas — 09/12/2026
 
 No Jupiter, quatro raízes registradas tinham 256 entradas e o cadastro já
