@@ -138,11 +138,12 @@ def test_timeline_energy_requires_valid_sources_and_preserves_old_schema(tmp_pat
 def test_timeline_syncs_the_first_critical_reading_and_power_edges(tmp_path, monkeypatch):
     folder = tmp_path / "timeline"
     recorder = HostTimelineRecorder(folder)
+    timeline = folder / f"{BOOT}.jsonl"
     synced = []
     real_fsync = os.fsync
 
     def sync(fd):
-        if stat.S_ISREG(os.fstat(fd).st_mode):
+        if timeline.exists() and os.path.samestat(timeline.stat(), os.fstat(fd)):
             synced.append(fd)
         real_fsync(fd)
 
