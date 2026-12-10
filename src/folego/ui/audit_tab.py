@@ -14,7 +14,7 @@ from .workers import Poller
 KINDS = {
     "sample": "Amostra", "incident": "Incidente", "baseline": "Primeira leitura",
     "added": "Adicionado", "removed": "Removido", "changed": "Alterado", "source": "Cobertura da fonte",
-    "startup": "Inicialização",
+    "startup": "Inicialização", "admission": "Admissão de carga",
 }
 
 
@@ -155,6 +155,10 @@ class AuditTab(QWidget):
             note += " · Cobertura parcial: " + ", ".join(gaps)
         if fresh:
             note += " · Última verificação: " + max(fresh)[:19].replace("T", " ")
+        if report.get("last_sample_at"):
+            note += " · Última amostra: " + report["last_sample_at"][:19].replace("T", " ")
+        if report.get("segments", 0) > 1:
+            note += f" · Segmentos {report['segments']}/{report['segment_limit']}"
         self._history_note = note
         self.show_record_error(self._record_error)
         old_row = self.table.currentRow()

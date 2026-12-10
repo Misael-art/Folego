@@ -16,6 +16,7 @@ from .. import paths
 from ..core.battery_alerts import voltage_level
 from ..core.snapshot import ERROR, MISSING, OK, PARTIAL, Snapshot, SourceQuality
 from ..safely.atomicfile import fsync_dir
+from .thermal_window import ThermalWindow
 
 _BOOT_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z")
 _PER_BOOT_LIMIT = 4 * 1024 * 1024
@@ -133,6 +134,7 @@ class HostTimelineRecorder:
         self._last_external_power = None
         self._voltage_critical = False
         self.last_error = ""
+        self._thermal = ThermalWindow(self.directory.parent / "thermal-window.json")
 
     def record(self, snapshot: Snapshot) -> None:
         if not _BOOT_ID.fullmatch(snapshot.boot_id or ""):
@@ -144,6 +146,7 @@ class HostTimelineRecorder:
             self._written = 0
             self._last_external_power = None
             self._voltage_critical = False
+        self._thermal.record(snapshot)
         battery = snapshot.battery if snapshot.source("battery").status == OK else None
         level = voltage_level(battery)
         online = (snapshot.external_power_online

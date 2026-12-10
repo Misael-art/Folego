@@ -6,6 +6,23 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  packages:
+    name: pacote Python verificável
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./dev setup --headless
+      - run: .dev/bin/uv build --python .dev/venv-headless/bin/python --out-dir dist
+      - run: .dev/bin/uv pip install --python .dev/venv-headless/bin/python --no-deps dist/*.whl
+      - run: .dev/venv-headless/bin/folego --help
+      - uses: actions/upload-artifact@v4
+        with:
+          name: folego-python-packages
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
   pure:
     name: núcleo e CLI sem Qt
     runs-on: ubuntu-24.04

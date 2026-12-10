@@ -556,18 +556,25 @@ diretos dos domínios continuam disponíveis e usam o mesmo coordenador.
 ## Temporários do próprio Fôlego
 
 Os workers de consulta/mutação registram raiz/diretório, boot, PID/starttime e sessão.
-Somente execuções encerradas com ausência de consumidores/referências comprovada podem
-sair dos slots ativos para `.retained`, no mesmo filesystem persistente.
+Em raízes registradas migradas no Btrfs, o término certificado libera uma vaga
+ativa e o histórico continua acessível no caminho original. O novo recibo
+combina o UUID do filesystem com o identificador de subvolume, inode e geração
+do kernel. O movimento de um payload para `.retained` exige também ausência
+comprovada de consumidores e referências no mesmo filesystem persistente.
 **O conteúdo é preservado; não há exclusão automática de payloads.**
 
-O limite de 256 slots ativos permanece. A retenção tem orçamento de 1 GiB e
-inventário limitado; esgotamento, montagens, conteúdo protegido, arquivos em uso
-ou observação incompleta exigem revisão. Diretórios antigos sem prova de ciclo
-de vida permanecem protegidos. `.scratch/dev-tests` tem sua própria política e
-não participa dessa manutenção do produto.
+O limite de 256 vagas ativas ou incertas permanece. A área de execução migrada
+comporta até 1.024 diretórios entre vagas ocupadas e histórico ainda no local.
+O arquivo `.retained` tem orçamento de 1 GiB e inventário limitado.
+O comando `jobs migrate` consulta a elegibilidade. Com `--confirmar`, registra
+uma área de execução nova na mesma raiz e mantém todos os caminhos antigos.
+Se houver interrupção, o mesmo comando retoma a intenção registrada.
+`.scratch/dev-tests` tem sua própria política de manutenção.
 
 ```bash
 ./dev run jobs status --json
+./dev run jobs migrate --root "$PWD/.dev/runtime/general/folego-jobs" --json
+./dev run jobs migrate --root "$PWD/.dev/runtime/general/folego-jobs" --confirmar --json
 ./dev run jobs retain --confirmar --json
 ```
 

@@ -1,6 +1,7 @@
 """Admission for an explicitly participating foreground job. Never signals a process."""
 from contextlib import contextmanager
 import fcntl
+import math
 import os
 from pathlib import Path
 import stat
@@ -14,17 +15,53 @@ from ..core.collector import MetricsCollector
 from ..core.policy import HealthThresholds
 from ..core.sessions import SessionError
 from ..core.tmpfs import read_mounts_checked
-from ..safely.jobtemp import job_root_for, prepare_job_environment
+from ..safely.jobtemp import JobTempCapacityError, check_job_capacity, job_root_for, prepare_job_environment
 from ..safely.mounts import destination_verdict
 from .accessibility import private_path, read_object, save_object
 
 HEAVY = {"cc1", "cc1plus", "rustc", "cargo", "ninja", "make", "cmake", "pytest", "makepkg",
-         "pacman", "rpm", "dpkg", "qemu-system-x86", "ld.lld"}
+         "pacman", "rpm", "dpkg", "qemu-system-x86", "ld.lld", "sdcc"}
 MIB = 1024 ** 2
+# One cool reading hides the 15 s spikes that preceded the cuts of 26/11/2026.
+THERMAL_RECENT_S = 240
 
 
 def _state():
     return paths.state_dir() / "foreground-work.json"
+
+
+def _recent_thermal_peak(snapshot):
+    """Hottest recorded sample of this boot and sensor in the recent window.
+
+    Returns ``(peak, problem)``. A missing history adds no evidence; an
+    unreadable one is reported instead of being taken as cool.
+    """
+    from ..adapters.host_timeline import read_timeline
+    from ..adapters.thermal_window import recent
+    window = recent(snapshot)
+    if window["quality"] in ("ok", "stale"):
+        return window["peak_c"], None, window
+    report = read_timeline(boot_id=snapshot.boot_id, limit=60, tail_bytes=96 * 1024)
+    if report["quality"] == "missing":
+        problem = "Janela térmica recente ilegível" if window["quality"] == "unknown" else None
+        return None, problem, window
+    if report["quality"] == "unknown":
+        return None, "Histórico térmico recente ilegível", window
+    now_ns = int(snapshot.mono * 1e9)
+    values = []
+    for row in report["samples"]:
+        at, value = row.get("mono_ns"), row.get("temperature_c")
+        if row.get("temperature_sensor") != snapshot.temperature_sensor or value is None:
+            continue
+        if type(at) is not int:
+            # A wall-clock timestamp cannot establish a safe monotonic window.
+            window = {**window, "quality": "legacy"}
+            continue
+        if 0 <= now_ns - at <= THERMAL_RECENT_S * 1_000_000_000:
+            if type(value) not in (int, float) or not math.isfinite(value):
+                return None, "Temperatura histórica ilegível", window
+            values.append(value)
+    return max(values, default=None), None, window
 
 
 @contextmanager
@@ -103,12 +140,14 @@ def capacity(ram_mib, disk_mib, dest):
         deck = (Path(paths.sys_root()) / "class/dmi/id/product_name").read_text().strip() == "Jupiter"
     except OSError:
         deck = False
+    started = time.monotonic()
     before = _swap(root)
     time.sleep(1)
     snapshot = MetricsCollector().collect()
     uuid.UUID(snapshot.boot_id)
     after = _swap(root)
     unknown, wait = [], []
+    thermal_history = None
     previous = _previous(snapshot, namespace)
     if previous and previous["state"] in ("inventário incerto", "SID reutilizado"):
         unknown.append("Reserva anterior sem identidade verificável")
@@ -144,22 +183,47 @@ def capacity(ram_mib, disk_mib, dest):
         unknown.append("Temperatura ou limite passivo do sensor indisponível")
     else:
         limit = snapshot.thermal_passive_c - 10
-        if snapshot.temperature_c >= (min(90, limit) if deck else limit):
+        limit = min(90, limit) if deck else limit
+        peak, problem, thermal_history = _recent_thermal_peak(snapshot)
+        if problem:
+            unknown.append(problem)
+        if snapshot.temperature_c >= limit:
             wait.append("Margem térmica insuficiente")
+        elif peak is not None and peak >= limit:
+            wait.append(f"Pico térmico recente de {peak:g} °C (limite {limit:g} °C)")
     tmp_root = job_root_for(os.environ, mounts)
+    storage_blocked = False
+    try:
+        check_job_capacity(tmp_root, os.environ, mounts)
+    except JobTempCapacityError as exc:
+        storage_blocked = True
+        wait.insert(0, str(exc))
+    except (OSError, ValueError) as exc:
+        unknown.append(f"Raiz de temporários sem verificação: {exc}")
     free = min(_free_mib(dest, mounts), _free_mib(tmp_root, mounts))
     if free < disk_mib + 10240:
         wait.append("Espaço insuficiente para saída, temporários e reserva")
     return {"decision": "unknown" if unknown else "wait" if wait else "ready", "reasons": unknown + wait,
             "previous": previous, "boot_id": snapshot.boot_id, "namespace": namespace,
-            "observed_mono": snapshot.mono, "ram_reserve_mib": reserve, "disk_available_mib": free, "retry_after_s": 20 if unknown or wait else None}
+            "observed_mono": snapshot.mono, "ram_reserve_mib": reserve, "disk_available_mib": free,
+            "temporary_root": str(tmp_root), "thermal_history": thermal_history,
+            "measurement_s": round(time.monotonic() - started, 3),
+            "swap_pages": {"in": after[0] - before[0], "out": after[1] - before[1]}
+            if all(b >= a for a, b in zip(before, after)) else None,
+            "retry_after_s": 20 if (unknown or wait) and not storage_blocked else None}
 
 
 def launch(args, argv, store):
+    from ..adapters.host_audit import record_admission
+
     with _reservation():
         result = capacity(args.ram_mib, args.disk_mib, args.destination)
         if result["decision"] != "ready":
-            raise SessionError(" · ".join(result["reasons"]) + " · reavaliar em 20 s")
+            record_admission(result)
+            reasons = result["reasons"]
+            if (retry := result["retry_after_s"]) is not None:
+                reasons = [*reasons, f"reavaliar em {retry} s"]
+            raise SessionError(" · ".join(reasons))
         env = prepare_job_environment()
         # EOF cancels an uncommitted start. Once released, the command survives its launcher.
         reader, writer = os.pipe()
@@ -184,4 +248,5 @@ def launch(args, argv, store):
             os.close(reader)
             if writer is not None:
                 os.close(writer)
-        return child, session, env["FOLEGO_RUN_MANIFEST"]
+    record_admission(result)
+    return child, session, env["FOLEGO_RUN_MANIFEST"]

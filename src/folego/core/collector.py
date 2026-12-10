@@ -100,7 +100,9 @@ class MetricsCollector:
         cpu = read_optional("cpu", root / "stat", procfs.read_cpu_times(root),
                             missing="stat de CPU ausente")
 
+        phase = time.perf_counter()
         scan = procfs.scan_processes(root, limit=self.max_processes)
+        process_scan_ms = (time.perf_counter() - phase) * 1000
         procs = list(scan.procs)
         if scan.error:
             add("processes", ERROR, scan.error)
@@ -119,7 +121,9 @@ class MetricsCollector:
         else:
             add("processes", OK)
 
+        phase = time.perf_counter()
         volumes = self._collect_tmpfs(root, add)
+        tmpfs_scan_ms = (time.perf_counter() - phase) * 1000
         zram = read_optional(
             "zram", self._sys() / "block" / "zram0" / "mm_stat",
             sysfs.read_zram_mm_stat(self._sys()), missing="zram0 ausente")
@@ -192,6 +196,8 @@ class MetricsCollector:
             cpu=cpu,
             cpu_busy_frac=cpu_busy_frac,
             cpu_count=self.cpu_count or os.cpu_count() or 1,
+            process_scan_ms=round(process_scan_ms, 2),
+            tmpfs_scan_ms=round(tmpfs_scan_ms, 2),
         )
 
     def _cpu_fraction(self, cpu: CpuTimes | None, elapsed: float | None):

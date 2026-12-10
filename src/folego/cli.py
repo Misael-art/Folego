@@ -302,9 +302,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     jobs = commands.add_parser("jobs", help="retenção de temporários próprios; nunca adota diretórios legados")
     jobs_sub = jobs.add_subparsers(dest="sub", required=True)
-    for name in ("status", "retain", "recover"):
+    for name in ("status", "retain", "recover", "migrate"):
         command = jobs_sub.add_parser(name)
-        command.add_argument("--root", default=None)
+        command.add_argument("--root", required=name == "migrate", default=None)
         command.add_argument("--json", action="store_true")
         command.add_argument("--confirmar", action="store_true")
         if name == "recover": command.add_argument("run_id")
@@ -1544,8 +1544,11 @@ def _session_run(args) -> int:
     else:
         try:
             from .safely.jobtemp import prepare_job_environment
-            child = subprocess.Popen(argv, start_new_session=True,
-                                     env=prepare_job_environment())
+            env = prepare_job_environment()
+            manifest = env["FOLEGO_RUN_MANIFEST"]
+            child = subprocess.Popen(
+                [sys.executable, "-m", "folego.process.job_child", manifest, "--", *argv],
+                start_new_session=True, env=env)
         except OSError as exc:
             return _session_error(args, "session.run",
                                   SessionError(f"não foi possível iniciar: {exc}"),
@@ -3185,14 +3188,25 @@ def _dispatch(ns, argv) -> int:
         print(json.dumps(result, ensure_ascii=False))
         return EXIT_BY_OUTCOME.get(result.get("outcome"), EXIT_REFUSED)
     if ns.command == "jobs":
-        from .safely.jobtemp import retention_status, retain_completed, recover_retained
-        root = ns.root or os.environ.get("FOLEGO_JOB_ROOT") or str(Path(os.environ.get("TMPDIR", "/tmp")) / "folego-jobs")
+        from .safely.jobtemp import job_root_for, migrate_job_root, retention_status, retain_completed, recover_retained
         if ns.sub == "retain" and not ns.confirmar:
             return _emit_gate_refusal(ns, "jobs", "operação exige --confirmar", EXIT_NEEDS_CONFIRM)
         try:
-            result = (retention_status(root) if ns.sub == "status" else
-                      retain_completed(root) if ns.sub == "retain" else
-                      recover_retained(root, ns.run_id))
+            root = ns.root
+            if root is None:
+                from .core.tmpfs import read_mounts_checked
+                mounts, error = read_mounts_checked()
+                if error:
+                    raise OSError(error)
+                root = job_root_for(os.environ, mounts)
+            if ns.sub == "migrate":
+                result = migrate_job_root(root, confirm=ns.confirmar)
+            elif ns.sub == "status":
+                result = retention_status(root)
+            elif ns.sub == "retain":
+                result = retain_completed(root)
+            else:
+                result = recover_retained(root, ns.run_id)
         except (OSError, ValueError) as exc:
             print(json.dumps({"ok": False, "outcome": "recusa", "reason": str(exc)}, ensure_ascii=False))
             return EXIT_REFUSED
