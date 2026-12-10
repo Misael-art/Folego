@@ -804,13 +804,14 @@ class MainWindow(QMainWindow):
             # Os predicados usam uma leitura por amostra, compartilhada pelos processos.
             self._build_protection()
             candidates = self._tracker.observe(snapshot)
-            self.orphans.show_candidates(candidates)
-            self.orphans.show_groups(group_targets(
-                snapshot.procs, protected_fn=self._protection_reason))
-            self.orphans.show_investigation(active_investigation(
-                snapshot, protected_fn=self._protection_reason))
-            self.orphans.show_protections(self._sessions_view, self._exclusions_view,
-                                          error=self._protect_default or "")
+            if not self.isMinimized() and (not self.isHidden() or self.tray.tray is None):
+                self.orphans.show_candidates(candidates)
+                self.orphans.show_groups(group_targets(
+                    snapshot.procs, protected_fn=self._protection_reason))
+                self.orphans.show_investigation(active_investigation(
+                    snapshot, protected_fn=self._protection_reason))
+                self.orphans.show_protections(self._sessions_view, self._exclusions_view,
+                                              error=self._protect_default or "")
         notes = tuple(note for note in (self._tray_note, self._web_mcp_note) if note)
         self.dashboard.show_snapshot(
             snapshot, orphan_count=len(candidates),

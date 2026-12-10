@@ -6,6 +6,24 @@ KDE/BigLinux e serviços do sistema mantêm seus responsáveis. As intervençõe
 seguem contratos específicos de identidade, coordenação e confirmação.
 O diagnóstico de reinício abrupto permanece **indeterminado**.
 
+## Continuidade da auditoria e custo de monitoramento — 09/12
+
+Em 19.036 amostras de 30 boots, a auditoria atingiu o limite ativo
+e parou em 08/12 às 17h59. A linha do tempo ficou a 516 bytes de seu teto
+de 32 MiB. O p95 do coletor nos sete dias observados foi 1,24 s.
+
+| Prioridade | Entrega | Critério de aceite |
+| --- | --- | --- |
+| P0 | Segmentos SQLite limitados e publicação da última amostra | Abrir novo segmento no limiar, manter os bytes antigos, preservar paginação, marcadores e inventário de referência |
+| P0 | Janela térmica curta e independente da linha do tempo detalhada | Detectar pico no mesmo boot e sensor mesmo quando a linha do tempo está cheia, mostrar cobertura ausente ou antiga |
+| P1 | Medir fases de coleta e economizar apresentação oculta | Separar duração da varredura de processos e tmpfs, evitar reconstruir tabelas de processos com a janela oculta ou minimizada |
+| P1 | Instrumentar a admissão | Registrar decisão, motivos categorizados, páginas de swap e duração da medição. Avaliar limiares com dados de jornadas reais antes de qualquer mudança na margem |
+| P1 | Acompanhar capacidade dos temporários | Preservar a migração das quatro raízes saturadas. Medir a recorrência do teto do cadastro de 16 raízes e dos tetos de histórico |
+
+A validação de performance exige jornadas comparáveis com Codex e Claude Code.
+As metas incluem reduzir o p95 do coletor e a latência de admissão e manter a
+cobertura térmica. O ganho e a causa física dos cortes dependem de observação.
+
 ## Pedidos de encerramento e falhas de consulta — 11/11
 
 O dossiê agora reconhece o reinício normal registrado pelo logind, além de

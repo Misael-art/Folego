@@ -56,7 +56,8 @@ def test_timeline_syncs_each_normal_sample_before_reporting_success(tmp_path, mo
 
     def sync(fd):
         real_fsync(fd)
-        if stat.S_ISREG(os.fstat(fd).st_mode):
+        timeline = folder / f"{BOOT}.jsonl"
+        if timeline.exists() and os.path.samestat(timeline.stat(), os.fstat(fd)):
             durable_rows[:] = (folder / f"{BOOT}.jsonl").read_text().splitlines()
 
     monkeypatch.setattr(host_timeline.os, "fsync", sync)
@@ -229,6 +230,24 @@ def test_capacity_warns_before_history_stops_without_rotating_any_bytes(tmp_path
     assert report['capacity']['near_limit'] is True
     assert report['capacity']['at_limit'] is False
     assert path.read_bytes() == original
+
+
+def test_thermal_window_retains_peak_when_full_timeline_cannot_record(tmp_path, monkeypatch):
+    from folego.adapters import thermal_window
+
+    folder = tmp_path / "timeline"
+    monkeypatch.setattr(thermal_window, "_path", lambda: tmp_path / "thermal-window.json")
+    recorder = HostTimelineRecorder(folder)
+    recorder.record(_snapshot(100))
+    path = folder / f"{BOOT}.jsonl"
+    original = path.read_bytes()
+    monkeypatch.setattr(host_timeline, "_TOTAL_LIMIT", len(original))
+    recorder.record(replace(_snapshot(115), temperature_c=95))
+    HostTimelineRecorder(folder).record(_snapshot(130))
+    assert recorder.last_error and path.read_bytes() == original
+    assert thermal_window.recent(_snapshot(135)) == {"quality": "ok", "peak_c": 95, "age_s": 5}
+    assert thermal_window.recent(_snapshot(240))["quality"] == "stale"
+    assert thermal_window.recent(_snapshot(400))["quality"] == "missing"
 
 
 def test_old_overflow_stays_readable_and_archive_resumes_collection(tmp_path, monkeypatch):

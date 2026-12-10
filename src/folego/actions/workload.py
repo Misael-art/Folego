@@ -36,18 +36,23 @@ def _recent_thermal_peak(snapshot):
     unreadable one is reported instead of being taken as cool.
     """
     from ..adapters.host_timeline import read_timeline
+    from ..adapters.thermal_window import recent
+    window = recent(snapshot)
+    if window["quality"] in ("ok", "stale"):
+        return window["peak_c"], None, window
     report = read_timeline(boot_id=snapshot.boot_id, limit=60, tail_bytes=96 * 1024)
     if report["quality"] == "missing":
-        return None, None
+        problem = "Janela térmica recente ilegível" if window["quality"] == "unknown" else None
+        return None, problem, window
     if report["quality"] == "unknown":
-        return None, "Histórico térmico recente ilegível"
+        return None, "Histórico térmico recente ilegível", window
     now_ns = int(snapshot.mono * 1e9)
     values = [row["temperature_c"] for row in report["samples"]
               if row.get("temperature_sensor") == snapshot.temperature_sensor
               and type(row.get("temperature_c")) in (int, float)
               and type(row.get("mono_ns")) is int
               and 0 <= now_ns - row["mono_ns"] <= THERMAL_RECENT_S * 1_000_000_000]
-    return max(values, default=None), None
+    return max(values, default=None), None, window
 
 
 @contextmanager
@@ -126,12 +131,14 @@ def capacity(ram_mib, disk_mib, dest):
         deck = (Path(paths.sys_root()) / "class/dmi/id/product_name").read_text().strip() == "Jupiter"
     except OSError:
         deck = False
+    started = time.monotonic()
     before = _swap(root)
     time.sleep(1)
     snapshot = MetricsCollector().collect()
     uuid.UUID(snapshot.boot_id)
     after = _swap(root)
     unknown, wait = [], []
+    thermal_history = None
     previous = _previous(snapshot, namespace)
     if previous and previous["state"] in ("inventário incerto", "SID reutilizado"):
         unknown.append("Reserva anterior sem identidade verificável")
@@ -168,7 +175,7 @@ def capacity(ram_mib, disk_mib, dest):
     else:
         limit = snapshot.thermal_passive_c - 10
         limit = min(90, limit) if deck else limit
-        peak, problem = _recent_thermal_peak(snapshot)
+        peak, problem, thermal_history = _recent_thermal_peak(snapshot)
         if problem:
             unknown.append(problem)
         if snapshot.temperature_c >= limit:
@@ -190,14 +197,20 @@ def capacity(ram_mib, disk_mib, dest):
     return {"decision": "unknown" if unknown else "wait" if wait else "ready", "reasons": unknown + wait,
             "previous": previous, "boot_id": snapshot.boot_id, "namespace": namespace,
             "observed_mono": snapshot.mono, "ram_reserve_mib": reserve, "disk_available_mib": free,
-            "temporary_root": str(tmp_root),
+            "temporary_root": str(tmp_root), "thermal_history": thermal_history,
+            "measurement_s": round(time.monotonic() - started, 3),
+            "swap_pages": {"in": after[0] - before[0], "out": after[1] - before[1]}
+            if all(b >= a for a, b in zip(before, after)) else None,
             "retry_after_s": 20 if (unknown or wait) and not storage_blocked else None}
 
 
 def launch(args, argv, store):
+    from ..adapters.host_audit import record_admission
+
     with _reservation():
         result = capacity(args.ram_mib, args.disk_mib, args.destination)
         if result["decision"] != "ready":
+            record_admission(result)
             reasons = result["reasons"]
             if (retry := result["retry_after_s"]) is not None:
                 reasons = [*reasons, f"reavaliar em {retry} s"]
@@ -226,4 +239,5 @@ def launch(args, argv, store):
             os.close(reader)
             if writer is not None:
                 os.close(writer)
-        return child, session, env["FOLEGO_RUN_MANIFEST"]
+    record_admission(result)
+    return child, session, env["FOLEGO_RUN_MANIFEST"]

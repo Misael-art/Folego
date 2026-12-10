@@ -1,5 +1,24 @@
 # Passagem para o próximo agente — atualizada em 26/11/2026
 
+## Continuidade da auditoria e proteção térmica — 09/12/2026
+
+O incremento da prévia 0.2.0b19 mantém até oito segmentos privados de
+64 MiB, abre um sucessor ao chegar a 90% e preserva IDs, fontes e paginação
+entre os arquivos. Os segmentos antigos permanecem no local. O relatório
+mostra a última amostra e o total de segmentos. O teto exige planejamento
+de exportação antes de esgotar toda a série.
+
+A janela térmica possui orçamento próprio de 32 pontos. Cada amostra usa o
+mesmo boot e sensor, e a admissão informa o estado da cobertura. Os testes
+simulam o esgotamento da linha do tempo detalhada e a abertura de segmento
+SQLite. A CLI também registra a decisão de admissão, as páginas de swap
+observadas e o custo da medição quando o histórico está habilitado.
+
+A medição de processos e tmpfs agora tem tempos próprios. A janela oculta
+ou minimizada evita reconstruir as tabelas de processos. Os guardas de
+efeitos continuam conferindo a evidência no momento da solicitação. O
+roadmap especifica a comparação em uso real para avaliar o ganho.
+
 ## Migração dos temporários saturados no Btrfs — 09/12/2026
 
 `jobs migrate --root CAMINHO --confirmar` habilita a área de execução
