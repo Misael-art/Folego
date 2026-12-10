@@ -20,6 +20,25 @@ from .atomicfile import rename_noreplace
 from .mounts import destination_verdict
 
 
+MAX_RUNS = 256
+MAX_ROOTS = 16
+
+
+class JobTempCapacityError(OSError):
+    """A temporary job store reached a bound that needs review."""
+
+
+def _check_run_slots(root, max_runs):
+    with os.scandir(root) as entries:
+        count = 0
+        for entry in entries:
+            if entry.name not in (".retention.lock", ".retained"):
+                count += 1
+                if count >= max_runs:
+                    raise JobTempCapacityError(
+                        f"temporários: limite de execuções retidas em {root} ({max_runs}); revisão necessária")
+
+
 def phasezero_tmpdir(env) -> str | None:
     home = Path(env.get("HOME", str(Path.home())))
     config = Path(env.get("XDG_CONFIG_HOME", str(home / ".config")))
@@ -69,14 +88,7 @@ def job_root_for(result, mounts, *, root=None):
     return Path(root)
 
 
-def prepare_job_environment(env=None, *, root=None, mounts=None,
-                            min_free_bytes=64 * 1024 * 1024, max_runs=256) -> dict:
-    result = dict(os.environ if env is None else env)
-    if mounts is None:
-        mounts, error = read_mounts_checked()
-        if error:
-            raise OSError(f"temporários: montagens desconhecidas: {error}")
-    root = job_root_for(result, mounts, root=root)
+def _validate_job_root(root, mounts):
     if not root.is_absolute() or ".." in root.parts:
         raise OSError("temporários: raiz precisa ser absoluta")
     for ancestor in (root, *root.parents):
@@ -85,24 +97,45 @@ def prepare_job_environment(env=None, *, root=None, mounts=None,
     verdict = destination_verdict(root, mounts=mounts)
     if not verdict.ok:
         raise OSError(verdict.reason)
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+
+def _check_job_root_owner(root):
     info = root.stat()
-    if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
         raise OSError("temporários: raiz não é privada do UID")
-    _register_root(root, result)
+
+
+def check_job_capacity(root, env, mounts):
+    """Read the same storage bounds the launcher enforces, without reserving a slot."""
+    _validate_job_root(root, mounts)
+    try:
+        _check_job_root_owner(root)
+    except FileNotFoundError:
+        pass
+    else:
+        _check_run_slots(root, MAX_RUNS)
+    _registration_path(root, env)
+
+
+def prepare_job_environment(env=None, *, root=None, mounts=None,
+                            min_free_bytes=64 * 1024 * 1024, max_runs=MAX_RUNS) -> dict:
+    result = dict(os.environ if env is None else env)
+    if mounts is None:
+        mounts, error = read_mounts_checked()
+        if error:
+            raise OSError(f"temporários: montagens desconhecidas: {error}")
+    root = job_root_for(result, mounts, root=root)
+    _validate_job_root(root, mounts)
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _check_job_root_owner(root)
     with _root_lock(root):
-        with os.scandir(root) as entries:
-            count = 0
-            for entry in entries:
-                if entry.name not in (".retention.lock", ".retained"):
-                    count += 1
-                    if count >= max_runs:
-                        raise OSError("temporários: limite de execuções retidas; revisão manual necessária")
+        _check_run_slots(root, max_runs)
         capacity = os.statvfs(root)
         if capacity.f_bavail * (capacity.f_frsize or capacity.f_bsize) < min_free_bytes:
             raise OSError("temporários: destino sem folga mínima")
         if capacity.f_files > 0 and capacity.f_favail < 16:
             raise OSError("temporários: destino sem inodes suficientes")
+        _register_root(root, result)
         run = Path(tempfile.mkdtemp(prefix="run-", dir=root))
         for name in ("general", "pytest-root"):
             (run / name).mkdir(mode=0o700)
@@ -233,7 +266,7 @@ def _archive_completed(root, *, mounts=None):
     candidates = []
     with os.scandir(root) as entries:
         for index, entry in enumerate(entries):
-            if index >= 258:
+            if index >= MAX_RUNS + 2:
                 raise OSError("inventário de temporários excede orçamento; preservar")
             if not entry.name.startswith("run-") or not entry.is_dir(follow_symlinks=False):
                 continue
@@ -328,14 +361,14 @@ def retention_status(root):
     try:
         root.lstat()
     except FileNotFoundError:
-        return {"root": str(root), "runs": 0, "limit": 256, "state": "not-observed",
+        return {"root": str(root), "runs": 0, "limit": MAX_RUNS, "state": "not-observed",
                 "retained_count": 0, "retained_runs": []}
     from ..actions.accessibility import private_path
     private_path(root / "run.json")
     rows = []
     with os.scandir(root) as entries:
         for index, entry in enumerate(entries):
-            if index >= 258:
+            if index >= MAX_RUNS + 2:
                 raise OSError("inventário de temporários excede orçamento")
             if entry.name in (".retention.lock", ".retained"):
                 continue
@@ -365,7 +398,7 @@ def retention_status(root):
                 retained.append({"name": entry.name, "state": state})
     except FileNotFoundError:
         pass
-    return {"root": str(root), "runs": len(rows), "limit": 256, "entries": rows,
+    return {"root": str(root), "runs": len(rows), "limit": MAX_RUNS, "entries": rows,
             "retained_count": len(retained), "retained_runs": sorted(retained, key=lambda row: row["name"]),
             "archive": str(root / ".retained"), "state": "review" if len(rows) >= 240 else "observed"}
 
@@ -408,8 +441,8 @@ def retain_completed(root):
         return _archive_completed(root, mounts=mounts)
 
 
-def _register_root(root, env):
-    from ..actions.accessibility import save_object, read_object
+def _registration_path(root, env):
+    from ..actions.accessibility import read_object
     home = Path(env.get("HOME", str(Path.home())))
     state = Path(env.get("XDG_STATE_HOME", str(home / ".local/state")))
     folder = state / "folego/job-roots"
@@ -420,12 +453,22 @@ def _register_root(root, env):
         if previous != expected:
             raise OSError("registro de raiz desconhecido; preservado")
         return  # An unchanged verified registration needs no repeated fsync.
-    if folder.exists():
+    try:
         with os.scandir(folder) as entries:
             for index, _ in enumerate(entries):
-                if index >= 15:
-                    raise OSError("raízes de temporários retidas exigem revisão")
-    save_object(path, expected)
+                if index >= MAX_ROOTS - 1:
+                    raise JobTempCapacityError(
+                        f"cadastro de raízes de temporários cheio; revisão necessária em {folder}")
+    except FileNotFoundError:
+        pass
+    return path
+
+
+def _register_root(root, env):
+    from ..actions.accessibility import save_object
+
+    if path := _registration_path(root, env):
+        save_object(path, {"schema": 1, "root": str(root), "uid": os.getuid()})
 
 
 def maintain_registered(*, cursor=0):
@@ -438,12 +481,10 @@ def maintain_registered(*, cursor=0):
         with os.scandir(folder) as entries:
             for entry in entries:
                 names.append(folder / entry.name)
-                if len(names) > 16:
+                if len(names) > MAX_ROOTS:
                     raise OSError("registro de raízes excede orçamento")
     except FileNotFoundError:
         return {"archived": 0, "reason": "nenhuma raiz registrada"}
-    if len(names) > 16:
-        raise OSError("registro de raízes excede orçamento")
     if not names: return {"archived": 0, "reason": "registro vazio"}
     value = read_object(sorted(names)[cursor % len(names)])
     if not value or value.get("uid") != os.getuid() or not isinstance(value.get("root"), str):

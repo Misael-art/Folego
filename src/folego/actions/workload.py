@@ -14,7 +14,7 @@ from ..core.collector import MetricsCollector
 from ..core.policy import HealthThresholds
 from ..core.sessions import SessionError
 from ..core.tmpfs import read_mounts_checked
-from ..safely.jobtemp import job_root_for, prepare_job_environment
+from ..safely.jobtemp import JobTempCapacityError, check_job_capacity, job_root_for, prepare_job_environment
 from ..safely.mounts import destination_verdict
 from .accessibility import private_path, read_object, save_object
 
@@ -176,19 +176,32 @@ def capacity(ram_mib, disk_mib, dest):
         elif peak is not None and peak >= limit:
             wait.append(f"Pico térmico recente de {peak:g} °C (limite {limit:g} °C)")
     tmp_root = job_root_for(os.environ, mounts)
+    storage_blocked = False
+    try:
+        check_job_capacity(tmp_root, os.environ, mounts)
+    except JobTempCapacityError as exc:
+        storage_blocked = True
+        wait.insert(0, str(exc))
+    except (OSError, ValueError) as exc:
+        unknown.append(f"Raiz de temporários sem verificação: {exc}")
     free = min(_free_mib(dest, mounts), _free_mib(tmp_root, mounts))
     if free < disk_mib + 10240:
         wait.append("Espaço insuficiente para saída, temporários e reserva")
     return {"decision": "unknown" if unknown else "wait" if wait else "ready", "reasons": unknown + wait,
             "previous": previous, "boot_id": snapshot.boot_id, "namespace": namespace,
-            "observed_mono": snapshot.mono, "ram_reserve_mib": reserve, "disk_available_mib": free, "retry_after_s": 20 if unknown or wait else None}
+            "observed_mono": snapshot.mono, "ram_reserve_mib": reserve, "disk_available_mib": free,
+            "temporary_root": str(tmp_root),
+            "retry_after_s": 20 if (unknown or wait) and not storage_blocked else None}
 
 
 def launch(args, argv, store):
     with _reservation():
         result = capacity(args.ram_mib, args.disk_mib, args.destination)
         if result["decision"] != "ready":
-            raise SessionError(" · ".join(result["reasons"]) + " · reavaliar em 20 s")
+            reasons = result["reasons"]
+            if (retry := result["retry_after_s"]) is not None:
+                reasons = [*reasons, f"reavaliar em {retry} s"]
+            raise SessionError(" · ".join(reasons))
         env = prepare_job_environment()
         # EOF cancels an uncommitted start. Once released, the command survives its launcher.
         reader, writer = os.pipe()

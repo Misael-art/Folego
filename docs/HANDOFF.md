@@ -1,5 +1,28 @@
 # Passagem para o próximo agente — atualizada em 26/11/2026
 
+## Capacidade de temporários e admissão de cargas — 09/12/2026
+
+No Jupiter, quatro raízes registradas tinham 256 entradas e o cadastro já
+continha 16 raízes. Na raiz de `./dev`, 37 recibos apontavam para filhos
+com encerramento comprovado e 219 tinham divergência no número de dispositivo.
+Esses 219 pares de inodes coincidiam. A coincidência isolada não certifica
+identidade. A retenção dos 37 também foi bloqueada por falta de acesso ao
+inventário de consumidores. O disco tinha ~292 GiB livres, a reserva anterior
+estava liberada e `session capacity` chegou a indicar `ready`.
+
+Agora a consulta retorna a raiz efetiva em `temporary_root` e verifica teto da
+raiz e disponibilidade no cadastro. Um limite conhecido pede revisão em vez
+de indicar nova tentativa em 20 segundos. A alocação confirma o limite sob
+trava antes de criar o job. Validado no Jupiter, no Python 3.14.7 gerenciado,
+com 45 testes focados e consulta real das duas raízes cheias e de um caminho
+novo com o cadastro cheio. A consulta real foi somente leitura.
+
+Para restaurar capacidade de forma durável, separar posições ativas de
+histórico preservado e planejar a migração dos recibos usando identidade
+persistente do filesystem, do subvolume e do objeto. Medir retenção e retomada
+em uma árvore descartável antes de migrar qualquer raiz real. Os limites
+atuais continuam operantes até essa migração.
+
 ## Cortes abruptos de 26/11 e alívio térmico antecipado — 26/11/2026
 
 - Evidência: os boots `d643c531` (19:46), `af3e5b11` (21:30) e `7a5c768c`

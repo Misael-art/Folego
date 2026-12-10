@@ -79,6 +79,8 @@ def test_capacity_checks_estimates_pressure_and_partial_sources(tmp_path, monkey
     (root / "self/ns/pid").touch()
     (root / "vmstat").write_text("pswpin 0\npswpout 0\n")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    job_root = tmp_path / "jobs"
+    monkeypatch.setenv("FOLEGO_JOB_ROOT", str(job_root))
     monkeypatch.setenv("DECKWELLNESS_PROC_ROOT", str(root))
     monkeypatch.setenv("DECKWELLNESS_SYS_ROOT", str(tmp_path / "sys"))
     monkeypatch.setattr(workload.time, "sleep", lambda _: None)
@@ -89,6 +91,19 @@ def test_capacity_checks_estimates_pressure_and_partial_sources(tmp_path, monkey
     assert workload.capacity(2048, 256, tmp_path)["decision"] == "ready"
     assert workload.capacity(5000, 256, tmp_path)["decision"] == "wait"
     assert workload.capacity(10, 5000, tmp_path)["decision"] == "wait"
+    assert not job_root.exists()
+    from folego.safely import jobtemp
+    monkeypatch.setattr(jobtemp, "MAX_RUNS", 2)
+    job_root.mkdir(mode=0o700)
+    (job_root / "run-one").mkdir()
+    (job_root / "run-two").mkdir()
+    result = workload.capacity(10, 0, tmp_path)
+    assert result["decision"] == "wait"
+    assert result["temporary_root"] == str(job_root)
+    assert result["retry_after_s"] is None
+    assert "limite de execuções retidas" in result["reasons"][0]
+    assert sorted(p.name for p in job_root.iterdir()) == ["run-one", "run-two"]
+    assert not (tmp_path / "state").exists()
     snap = replace(snap, pressure_memory=None, temperature_c=None)
     assert workload.capacity(10, 0, tmp_path)["decision"] == "unknown"
 
@@ -104,6 +119,7 @@ def test_capacity_waits_after_a_recent_spike_hidden_by_a_cool_reading(tmp_path, 
     (root / "self/ns/pid").touch()
     (root / "vmstat").write_text("pswpin 0\npswpout 0\n")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("FOLEGO_JOB_ROOT", str(tmp_path / "jobs"))
     monkeypatch.setenv("DECKWELLNESS_PROC_ROOT", str(root))
     monkeypatch.setenv("DECKWELLNESS_SYS_ROOT", str(tmp_path / "sys"))
     monkeypatch.setattr(workload.time, "sleep", lambda _: None)
