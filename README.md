@@ -475,6 +475,33 @@ Em uma falha parcial, o resultado informa separadamente o tamanho montado e a
 configuração persistente. A configuração anterior, quando existia, é preservada
 no caminho `previous_config` devolvido pela operação para recuperação explícita.
 
+### Evidência de cortes abruptos
+
+Em **Opções → Evidência de cortes** (ou pela CLI), o Fôlego grava dois arquivos
+próprios: `/etc/systemd/journald.conf.d/60-folego-crash-evidence.conf`, que define
+journal de até 500 MB gravado a cada 15 s, e
+`/etc/default/grub.d/90-folego-crash-evidence.cfg`. O segundo inicia o kernel sem
+`nomce nowatchdog nosoftlockup tsc=nowatchdog`. A operação pede autenticação,
+reinicia o journald e regenera o GRUB. O kernel muda no próximo boot. Desligar
+remove os dois arquivos e repete o processo. `/etc/default/grub` e `journald.conf`
+não são editados. Conteúdo diferente nesses caminhos bloqueia as duas direções.
+
+```bash
+./dev run disk crash-evidence status
+./dev run disk crash-evidence enable --confirmar   # ou disable --confirmar
+```
+
+Se o recibo de uma alteração estiver pendente ou não puder ser verificado, a
+opção bloqueia novas alterações e mostra o estado observado. A consulta de
+estado apenas lê a configuração e o recibo do último pedido.
+
+### Revisão dos espaços de QA
+
+No checkout, `./dev qa-status` mostra o inventário retido, os limites e os
+resultados superados para revisão. Use `--json` para inspeção por scripts.
+A revisão mantém ativas, citadas, interrompidas, desconhecidas e as evidências
+mais recentes de cada perfil. Nenhum workspace é limpo pelo comando.
+
 ## Supervisão de entrada
 
 A aba **acessibilidade** tem **cards que são botões**: clique em teclado,

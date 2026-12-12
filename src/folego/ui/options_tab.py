@@ -35,6 +35,7 @@ class OptionsTab(QWidget):
     sound_preview = Signal(str)
     screen_energy_requested = Signal(str)
     power_guard_requested = Signal(str)
+    crash_evidence_requested = Signal(str)
     audit_changed = Signal()
     audit_history_requested = Signal()
     def __init__(self, *, jobs=None):
@@ -53,6 +54,8 @@ class OptionsTab(QWidget):
         self._screen_energy_state = {'enabled': False, 'message': 'Verificando o Plasma.'}
         self._power_guard_state = {'enabled': False, 'unavailable': True,
                                    'message': 'Verificando o perfil de energia.'}
+        self._evidence_state = {'enabled': False, 'unavailable': True,
+                                'message': 'Verificando a configuração do journal e do boot.'}
         self._cooperative_message = 'Pedido cooperativo: aguardando leitura térmica.'
         self._sound_message = 'Sons distintos por agente; alerta em 20%, fim da franquia e reposição confirmada.'
         self.jobs = jobs or TuneJobs(parent=self, argv_factory=options_argv, timeout_ms=30000)
@@ -420,11 +423,31 @@ class OptionsTab(QWidget):
         for widget in (self.power_guard_choice, self.power_guard_status, power_hint):
             power_layout.addWidget(widget)
         self.settings_box.insertWidget(1, power_group)
-        for effect_group in (screen_group, power_group, group):
+        evidence_group = QGroupBox('Evidência de cortes · diagnóstico')
+        evidence_layout = QVBoxLayout(evidence_group)
+        self.evidence_choice = QCheckBox('Guardar evidência de cortes abruptos')
+        self.evidence_choice.setAccessibleName('Evidência de cortes: journal maior e kernel com diagnóstico')
+        self.evidence_choice.setEnabled(False)
+        self.evidence_choice.clicked.connect(
+            lambda checked: self._request_evidence('enable' if checked else 'disable'))
+        self.evidence_status = QLabel('Verificando a configuração do journal e do boot.')
+        self.evidence_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.evidence_status.setWordWrap(True)
+        evidence_hint = QLabel('Mantém até 500 MB de journal gravado a cada 15 s e inicia o kernel '
+                               'sem nomce, nowatchdog, nosoftlockup e tsc=nowatchdog, para que um '
+                               'corte deixe erro de máquina ou travamento registrado. Pede a senha de '
+                               'administrador, reinicia o journald e regenera o GRUB; o kernel muda '
+                               'no próximo boot. Desligar remove os dois arquivos do Fôlego.')
+        evidence_hint.setWordWrap(True)
+        for widget in (self.evidence_choice, self.evidence_status, evidence_hint):
+            evidence_layout.addWidget(widget)
+        self.settings_box.insertWidget(2, evidence_group)
+        for effect_group in (screen_group, power_group, evidence_group, group):
             self._audit_groups.append(effect_group)
             effect_group.setEnabled(not self._audit_restricted)
         self.show_power_guard(self._power_guard_state)
         self.show_screen_energy(self._screen_energy_state)
+        self.show_crash_evidence(self._evidence_state)
         self.cooperative_status = QLabel(self._cooperative_message)
         self.cooperative_status.setTextFormat(Qt.TextFormat.PlainText)
         self.cooperative_status.setWordWrap(True)
@@ -438,6 +461,26 @@ class OptionsTab(QWidget):
             self.power_guard_choice.setChecked(bool(state.get('enabled')))
         self.power_guard_choice.setEnabled(not state.get('unavailable', False))
         self.power_guard_status.setText(state.get('message', 'Estado do perfil desconhecido'))
+
+    def _request_evidence(self, action):
+        self.evidence_choice.setEnabled(False)
+        self.evidence_status.setText('Aguardando a senha de administrador e a confirmação dos arquivos.')
+        self.crash_evidence_requested.emit(action)
+
+    def show_crash_evidence(self, state):
+        self._evidence_state = state
+        if self._stopped or not self._desktop_options: return
+        from PySide6.QtCore import QSignalBlocker
+        with QSignalBlocker(self.evidence_choice):
+            self.evidence_choice.setChecked(bool(state.get('enabled')))
+        self.evidence_choice.setEnabled(not state.get('unavailable', False))
+        self.evidence_status.setText(state.get('message', 'Estado desconhecido'))
+
+    def crash_evidence_error(self, message):
+        self._evidence_state = {'enabled': False, 'unavailable': True, 'message': message}
+        if self._stopped or not self._desktop_options: return
+        self.evidence_choice.setEnabled(False)
+        self.evidence_status.setText(message)
 
     def show_screen_energy(self, state):
         self._screen_energy_state = state

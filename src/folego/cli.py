@@ -134,6 +134,30 @@ def _door_refused(run) -> int:
     return EXIT_BY_OUTCOME.get(outcome, EXIT_REFUSED)
 
 
+def _cmd_crash_evidence(args) -> int:
+    from .actions.crash_evidence import CrashEvidence, CrashEvidenceError, to_json
+    backend = CrashEvidence()
+    try:
+        if args.evidence_action == "status":
+            report = backend.status()
+        elif not args.confirmar:
+            return _emit_gate_refusal(
+                args, "crash-evidence",
+                f"Use --confirmar para {('ativar' if args.evidence_action == 'enable' else 'desativar')}: "
+                "grava ou remove dois drop-ins, reinicia o journald e regenera o GRUB",
+                EXIT_NEEDS_CONFIRM)
+        else:
+            report = backend.set_enabled(args.evidence_action == "enable")
+    except (OSError, ValueError, CrashEvidenceError) as exc:
+        return _emit_gate_refusal(args, "crash-evidence", str(exc), EXIT_UNKNOWN)
+    print(to_json(report) if args.json else report["message"])
+    if report.get("failed"):
+        return {"refused": EXIT_REFUSED, "partial": EXIT_PARTIAL}.get(report["outcome"], EXIT_UNKNOWN)
+    if report["unavailable"]:
+        return EXIT_REFUSED if report["state"] == "foreign" else EXIT_UNKNOWN
+    return EXIT_OK if report["state"] in ("enabled", "disabled") else EXIT_PARTIAL
+
+
 def _emit_gate_refusal(args, acao: str, reason: str,
                        code: int = EXIT_REFUSED) -> int:
     """Recusa antes de plano/porta (alvo fora do plano, nenhum volume).
@@ -390,6 +414,13 @@ def build_parser() -> argparse.ArgumentParser:
     archive.add_argument("--plan", help="JSON da revisão de arquivamento")
     archive.add_argument("--confirmar", action="store_true", help="executa o plano revisado")
     archive.add_argument("--json", action="store_true", help="saída para máquinas")
+
+    evidence = disk_sub.add_parser(
+        "crash-evidence", help="evidência de cortes: journal maior e kernel sem nomce/nowatchdog; reversível")
+    evidence.add_argument("evidence_action", choices=["status", "enable", "disable"])
+    evidence.add_argument("--confirmar", action="store_true",
+                          help="com enable/disable: pede a senha de administrador (pkexec)")
+    evidence.add_argument("--json", action="store_true", help="saída para máquinas")
 
     usage = disk_sub.add_parser("usage", help="medição limitada de uma pasta no disco local")
     usage.add_argument("directory", nargs="?", help="pasta dentro da HOME (padrão: HOME)")
@@ -1014,6 +1045,7 @@ _HANDLERS = {
     "recovery": lambda args: _cmd_ntfs_recovery(args),
     "timeline": lambda args: _cmd_host_timeline(args),
     "timeline-archive": lambda args: _cmd_timeline_archive(args),
+    "crash-evidence": lambda args: _cmd_crash_evidence(args),
     "plan": _cmd_plan,
     "quarantine": _cmd_quarantine,
     "restore": _cmd_restore,

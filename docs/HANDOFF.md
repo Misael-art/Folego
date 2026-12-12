@@ -1,4 +1,24 @@
-# Passagem para o próximo agente — atualizada em 26/11/2026
+# Passagem para o próximo agente — atualizada em 12/12/2026
+
+## Harmonização do pacote e do checkout — 12/12/2026
+
+O wheel 0.2.0b19 instalado no Deck veio do SHA `a496ba2e26bc`. Ele mantém a
+migração Btrfs, o monitor térmico, os segmentos de auditoria, a recuperação
+SQLite do Codex e os perfis de controle. A opção de evidência de cortes e
+o rascunho de revisão de QA estavam somente no checkout de desenvolvimento.
+
+A prévia 0.2.0b20 reúne o monitor de evidência de cortes com o pacote anterior.
+A leitura do estado pode conciliar recibos pendentes sem gravar no disco. O
+pedido manual usa trava compartilhada entre CLI e GUI e impede substituir uma
+intenção sem resultado conhecido. O status do Deck confirmou os dois drop-ins
+existentes, o recibo de aplicação e a linha de boot sem as quatro flags.
+
+O wrapper informa `./dev qa-status` ao alcançar o limite de retenção. O novo
+comando de leitura preserva os espaços e indica evidências para revisão.
+No Deck, havia 20 espaços (273 MiB), com 18 resultados superados. A
+compilação do RetroDev Studio e o emulador mantêm seu código nos respectivos
+projetos. O launcher KDE do RetroDev Studio aponta para o checkout que contém
+a correção anterior de fallback e a correção posterior do cache do Cargo.
 
 ## Continuidade da auditoria e proteção térmica — 09/12/2026
 
@@ -18,6 +38,22 @@ A medição de processos e tmpfs agora tem tempos próprios. A janela oculta
 ou minimizada evita reconstruir as tabelas de processos. Os guardas de
 efeitos continuam conferindo a evidência no momento da solicitação. O
 roadmap especifica a comparação em uso real para avaliar o ganho.
+
+O commit `a496ba2e26bc8f9964327b2a4836c5c19283146e` foi confirmado no remoto.
+No PR #17, passaram 1.649 testes headless e 2.099 com Qt, com dois pulados
+em cada suíte, os contratos isolados, o empacotamento e o Windows. Os 215
+arquivos de runtime do wheel conferem com o mesmo SHA. No Deck, quatro
+regressões focadas passaram. O arquivamento revisado de um boot antigo
+restabeleceu a linha do tempo detalhada do boot corrente. O segundo
+segmento no host já registrou decisões reais de admissão pelo checkout.
+A prévia foi instalada offline no armazenamento privado do usuário com
+o wheel do CI e SHA-256 conferido. O KDE/Wayland carregou a GUI pelo novo
+ambiente, com Qt 6.12.0. Às 22h21 o segmento SQLite recebeu nova amostra
+da GUI e a janela térmica registrou o sensor ACPI no boot atual. Mantiveram
+os mesmos PIDs o Codex, o Claude e o supervisor de entrada. O supervisor
+já aponta para a nova versão na próxima partida natural. O recibo da
+instalação guarda a identidade do pacote e a preimagem do autostart.
+A tag pública exige a confirmação do avanço da branch de continuidade.
 
 ## Migração dos temporários saturados no Btrfs — 09/12/2026
 
@@ -65,6 +101,70 @@ histórico preservado e planejar a migração dos recibos usando identidade
 persistente do filesystem, do subvolume e do objeto. Medir retenção e retomada
 em uma árvore descartável antes de migrar qualquer raiz real. Os limites
 atuais continuam operantes até essa migração.
+
+## Lentidão antes do desligamento solicitado no Plasma — 27/11/2026
+
+O Plasma pediu o desligamento às 22:24:22 no boot `a2ef03a1`. O novo boot
+`ae5126b5` começou às 22:25. A investigação no Jupiter (checkout
+`8ae6b1c9ff42`) cruzou as amostras por minuto de `host-audit.sqlite3`, as
+sessões registradas pelo Fôlego e o journal. A linha do tempo detalhada atingiu
+o limite por boot às 18:25. O SQLite continuou registrando até 22:23:32.
+
+- Entre 20:15 e 20:34, 18 amostras tiveram mediana de 2% de CPU ocupada e
+  PSI de CPU de 0% na média de 60 s. A primeira subida apareceu entre 20:33:22
+  e 20:34:27. De 20:34 até a primeira compilação, ChatGPT liderou o uso de CPU
+  em 16 de 17 amostras, e a ocupação mediana do host subiu para 21%.
+- O SMSForge iniciou quatro compilações de `master_of_fighters` às 20:51:27,
+  21:05:08, 21:15:29 e 21:27:21. A última terminou às 21:36:33. Durante as
+  quatro, `sdcc` liderou 32 de 34 amostras e o PSI de CPU mediano foi 7,1%,
+  com máximo de 10,8%. Nos intervalos entre as compilações, a mediana foi 3,1%.
+- No trecho das 21:25–21:27, o Docker concluiu downloads de imagens do QA do
+  CopilotoApp. Em seguida o SMSForge iniciou um teste de emulação. Às 21:26:47,
+  Java liderava e o host registrou 47,8% de CPU e 77 °C. O PSI de memória na
+  média de 60 s era 0,71%.
+- De 21:40 ao fim da coleta, as 42 amostras tiveram PSI de CPU mediano de 0,3%,
+  PSI de memória mediano de 0%, cerca de 2,6 GiB de swap ocupada e ao menos
+  5,1 GiB de RAM disponível (arredondados). De 22:30 a 23:00, já no novo boot,
+  29 amostras tiveram mediana de 11,2 GiB disponíveis e swap zerada. A carga
+  de aplicações era diferente. A compilação explica a espera por CPU enquanto
+  rodava. Faltam tempos de resposta da aplicação em primeiro plano e do
+  compositor para atribuir eventual lentidão que persistiu até o desligamento.
+
+## Opção reversível de evidência de cortes — 26/11/2026
+
+- Pedido do usuário: aplicar a recomendação (journal maior e com sync curto;
+  kernel sem `nomce nowatchdog nosoftlockup tsc=nowatchdog`) como opção
+  reversível do Fôlego. `core/crash_evidence.py` define os textos e um único
+  `pkexec`. `actions/crash_evidence.py` registra a intenção em
+  `crash-evidence.json`, lê o recibo root
+  (`…/60-folego-crash-evidence.conf.result-<id>`, só o último é mantido) e
+  confirma os arquivos. Também há a CLI `disk crash-evidence` e o grupo em Opções.
+- Aplicado no host às 23:15 (op `bfa779fc…`, recibo código 0, estágio 3).
+  No boot seguinte (`a2ef03a1`), `/proc/cmdline` veio sem as quatro opções,
+  o kernel habilitou o NMI watchdog, expôs `machinecheck0` a `machinecheck7`
+  e o journal persistente confirmou o limite de 500 MiB. Para reverter, desligar
+  a opção ou usar `disk crash-evidence disable --confirmar`.
+
+## Travamento das 23h40 de 26/11/2026
+
+- O usuário observou o travamento e o reinício espontâneo do Jupiter, sem
+  acionar o botão de energia. O último registro do boot `6f0175a3` é das
+  23:40:10. O journal
+  e o wtmp não registraram desligamento ordenado. O boot seguinte começou às
+  23:49:59 no journal e o Btrfs registrou replay do log. O intervalo entre os
+  registros não determina quanto tempo o host ficou travado.
+- O histórico SQLite do Fôlego mediu 90 °C no sensor ACPI às 23:39:58.
+  A última amostra da linha do tempo, às 23:40:08, mediu 85 °C, 8,12 GiB de
+  RAM disponível, 19,7 MiB de swap e PSI de memória de 0% em 10 s. Nas duas
+  leituras o carregador estava conectado e a bateria estava em 8,418 V.
+  O sensor anuncia limite passivo de 100 °C e crítico de 105 °C.
+- Investigação por leitura do journal, wtmp, sysfs e dos dois históricos do
+  Fôlego, com checkout em `8ae6b1c9ff42`. O boot interrompido ainda usava
+  `nomce` e `nowatchdog`. Faltou um registro terminal de OOM, pânico, reset
+  da GPU ou proteção térmica. O `bootstatus` dos dois watchdogs de hardware
+  retornou zero após o reinício. A causa permanece indeterminada. Em eventual
+  recorrência, cruzar o horário observado com o journal do boot que já tem
+  os novos detectores ativos.
 
 ## Cortes abruptos de 26/11 e alívio térmico antecipado — 26/11/2026
 

@@ -13,7 +13,7 @@ wheels = [
 
 [[package]]
 name = "folego"
-version = "0.2.0b19"
+version = "0.2.0b20"
 source = { editable = "." }
 
 [package.optional-dependencies]

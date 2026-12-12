@@ -131,7 +131,8 @@ class MainWindow(QMainWindow):
                  exclusions: ExclusionList | None = None, journal=None,
                  config_store=None, grant_store=None, compact_factory=None, process_jobs=None,
                  accessibility_factory=None, startup_defaults=False,
-                 host_guard_factory=None, power_guard=None, audit_recorder=None):
+                 host_guard_factory=None, power_guard=None, audit_recorder=None,
+                 crash_evidence=None):
         super().__init__()
         self.setObjectName('mainWindow')
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
@@ -245,6 +246,13 @@ class MainWindow(QMainWindow):
         self._power_timer.start()
         self.options.power_guard_requested.connect(self._power_request)
         QTimer.singleShot(0, lambda: self._power_request('status'))
+        from ..actions.crash_evidence import CrashEvidence
+        self._evidence_controller = DesktopController(
+            self, backend=crash_evidence if crash_evidence is not None else CrashEvidence())
+        self._evidence_controller.payload.connect(self.options.show_crash_evidence)
+        self._evidence_controller.failed.connect(self.options.crash_evidence_error)
+        self.options.crash_evidence_requested.connect(self._evidence_request)
+        QTimer.singleShot(0, lambda: self._evidence_request('status'))
         self._pressure_controller = DesktopController(self, backend=PressureBackend())
         self._pressure_controller.payload.connect(self.options.show_cooperative_state)
         self._pressure_controller.failed.connect(self.options.cooperative_error)
@@ -432,6 +440,11 @@ class MainWindow(QMainWindow):
                 self.options.start()
             if self._audit_poller is not None and self._last_snapshot is not None:
                 self._audit_poller.request()  # Reset persisted-sample cadence after a profile switch.
+
+    def _evidence_request(self, action):
+        if self._quitting or self._audit_restricted and action != 'status': return
+        if self._evidence_controller.future is None:
+            self._evidence_controller.request(action)
 
     def _power_request(self, action, value=None):
         if self._quitting or self._audit_restricted and action != 'status': return
@@ -1167,6 +1180,7 @@ class MainWindow(QMainWindow):
             self._power_timer.stop()
             self._screen_controller.close()
             self._power_controller.close()
+            self._evidence_controller.close()
             self._pressure_controller.close()
             if self._poller is not None:
                 self._poller.stop()

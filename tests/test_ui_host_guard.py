@@ -147,3 +147,29 @@ def test_cooperative_request_follows_held_relief_without_waking_screen(qapp, mon
     assert sent == [("publish", "danger"), ("publish", "critical"), ("clear", None)]
     assert win._screen_thermal_level == 0
     win.close()
+
+
+def test_crash_evidence_option_requests_effect_and_shows_confirmed_state(qapp):
+    calls = []
+
+    class Backend:
+        def close(self): pass
+        def perform(self, action, value=None):
+            calls.append(action)
+            return {"state": "enabled" if action == "enable" else "disabled",
+                    "enabled": action == "enable", "message": f"estado {action}"}
+
+    win = MainWindow(crash_evidence=Backend())
+    win.options.build_desktop_options()
+    win.options.show_crash_evidence({"enabled": False, "message": "Desligada"})
+    assert win.options.evidence_choice.isEnabled()
+    win.options.evidence_choice.click()
+    for _ in range(200):
+        qapp.processEvents()
+        if win.options.evidence_status.text() == "estado enable":
+            break
+        import time; time.sleep(.01)
+    assert "enable" in calls
+    assert win.options.evidence_choice.isChecked()
+    assert win.options.evidence_status.text() == "estado enable"
+    win.close()

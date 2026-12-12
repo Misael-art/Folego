@@ -1,10 +1,20 @@
 # Roadmap de resiliência do host
 
-Atualizado em 11/11/2026. O Fôlego observa, explica e protege sua coleta e as
+Atualizado em 12/12/2026. O Fôlego observa, explica e protege sua coleta e as
 capacidades com recuperação autorizada. PhaseZero, SteamZero, RetroFE,
 KDE/BigLinux e serviços do sistema mantêm seus responsáveis. As intervenções
 seguem contratos específicos de identidade, coordenação e confirmação.
 O diagnóstico de reinício abrupto permanece **indeterminado**.
+
+## Continuidade entre desenvolvimento e prévia — 12/12
+
+- A prévia integrada inclui a opção de evidência de cortes e os controles de
+  auditoria, temperatura e admissão da b19. Conferir o conteúdo do wheel com o
+  SHA do CI e validar leitura e apresentação no host a cada atualização.
+- O inventário de QA identifica a lotação de raízes e as evidências que
+  precisam ser preservadas. Uma operação de realocação de QA continua pendente
+  de identidade verificável, destino persistente, recibo, restauração e
+  validação com uma árvore descartável.
 
 ## Continuidade da auditoria e custo de monitoramento — 09/12
 
