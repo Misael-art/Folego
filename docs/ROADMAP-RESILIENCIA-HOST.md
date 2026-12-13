@@ -49,6 +49,27 @@ SQLite continuou em outro segmento e permitiu reconstruir parte do episódio.
 
 ### Próximas verificações em uso normal
 
+A prévia 0.2.0b21 implementa os primeiros passos dessa investigação.
+A frequência mediana é comparada com uma referência recente sob alta
+ocupação, no mesmo boot e na mesma condição de alimentação. A queda precisa
+persistir por 15 s. A linha do tempo prioriza uma amostra quando há queda
+sustentada ou inventário de mais de 1 s com CPU acima de 85%, com uma
+antecipação por minuto. Os limites e a janela de contingência continuam válidos.
+
+O coletor recorrente espaça inventários de processos e tmpfs depois de duas
+leituras caras, sem reutilizar dados antigos como atuais. Energia, temperatura
+e PSI continuam na cadência normal. A auditoria registra o pior atraso do
+timer da interface do Fôlego em 60 s e uma consulta de leitura ao KWin em KDE
+Wayland. A consulta mede resposta D-Bus. Outras aplicações continuam cobertas
+por métricas de carga e pelo marcador manual de lentidão.
+
+O diagnóstico correlaciona partidas repetidas das duas units de filtro do
+BigLinux no journal da sessão. O alívio cooperativo também pode usar a queda
+sustentada de frequência. Depois do recibo de entrega, a GUI exige duas
+amostras comparáveis das mesmas árvores para relatar redução de CPU.
+Trocas de processos, leituras parciais e falta de recibo deixam a redução
+sem confirmação. A diferença observada não atribui a redução ao aviso.
+
 1. **P0** Conferir no próximo boot natural a continuidade das seis amostras
    de contingência e o intervalo até o último evento. Validar com o responsável
    do sistema a preservação de pstore e o início da coleta antes da GUI.
