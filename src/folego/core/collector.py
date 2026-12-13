@@ -51,6 +51,7 @@ class MetricsCollector:
     _slow_inventories: int = field(default=0, init=False, repr=False)
     _frequency: FrequencyTracker = field(default_factory=FrequencyTracker, init=False, repr=False)
     _prev_mono: float | None = field(default=None, init=False, repr=False)
+    _prev_process_mono: float | None = field(default=None, init=False, repr=False)
     _prev_cpu: CpuTimes | None = field(default=None, init=False, repr=False)
     _prev_procs: dict[tuple[int, int], tuple[int, int]] = field(
         default_factory=dict, init=False, repr=False)
@@ -106,7 +107,6 @@ class MetricsCollector:
                             missing="stat de CPU ausente")
 
         scan, process_scan_ms, volumes, tmpfs_scan_ms = self._inventory(root, started, add, errors)
-        procs = list(scan.procs) if scan else []
         zram = read_optional(
             "zram", self._sys() / "block" / "zram0" / "mm_stat",
             sysfs.read_zram_mm_stat(self._sys()), missing="zram0 ausente")
@@ -131,7 +131,7 @@ class MetricsCollector:
         elapsed = (None if self._prev_mono is None
                    else max(0.0, finished - self._prev_mono))
         cpu_busy_frac = self._cpu_fraction(cpu, elapsed)
-        procs, io_seen = self._with_deltas(procs, elapsed, scan is None or scan.error is not None)
+        procs, io_seen = self._process_deltas(scan, finished)
         self._prev_cpu = cpu
         self._prev_mono = finished
         if procs:
@@ -234,6 +234,17 @@ class MetricsCollector:
         if total_delta <= 0:
             return None
         return max(0.0, min(1.0, busy_delta / total_delta))
+
+    def _process_deltas(self, scan, now):
+        if scan is None:
+            # Keep counters from the previous real scan without publishing them.
+            return [], 0
+        previous = self._prev_process_mono
+        elapsed = now - previous if previous is not None else None
+        self._prev_process_mono = now
+        if elapsed is not None and not 0 < elapsed <= 60:
+            elapsed = None
+        return self._with_deltas(scan.procs, elapsed, scan.error is not None)
 
     def _with_deltas(self, procs, elapsed, scan_failed):
         ticks = self.ticks_per_sec or _clock_ticks()

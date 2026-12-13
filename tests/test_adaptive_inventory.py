@@ -18,3 +18,16 @@ def test_adaptive_inventory_reports_skips_and_resumes(monkeypatch, tmp_path):
     assert observed == {"processes": "missing", "tmpfs": "missing"}
     assert inventory(130)[1] == 100
     assert inventory(135)[1] == 100
+
+
+def test_adaptive_gap_keeps_process_deltas_on_real_scans():
+    from dataclasses import replace
+    from folego.core.snapshot import ProcInfo
+
+    monitor = collector.MetricsCollector(ticks_per_sec=100)
+    process = ProcInfo(99, "codex", "R", 1, 99, 99, 0, 0, 35, 1000, 0, 1000, ())
+    assert monitor._process_deltas(procfs.ProcScan((process,)), 100)[0][0].cpu_frac is None
+    assert monitor._process_deltas(None, 105) == ([], 0)
+    advanced = replace(process, utime=2500)
+    assert monitor._process_deltas(procfs.ProcScan((advanced,)), 125)[0][0].cpu_frac == 100
+    assert monitor._process_deltas(procfs.ProcScan((advanced,)), 200)[0][0].cpu_frac is None
