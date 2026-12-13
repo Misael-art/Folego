@@ -226,6 +226,8 @@ class HostHealthPanel(QWidget):
             unknown = sum(item.get("quality") != "ok" for item in inventory)
             service_text = (f"Nenhuma falha ou loop observado · {len(inventory)} units identificadas"
                             + (f" · {unknown} sem leitura confiável" if unknown else ""))
+        for row in services.get("churn", {}).get("items", ()):
+            service_text += f"\n{row['unit']} · {row['starts']} partidas observadas em 5 min"
         self.rows["service"].setText(service_text)
         self.rows["service"].setToolTip("\n".join(
             f"{item['unit']} · {item.get('owner', 'responsável desconhecido')} · "

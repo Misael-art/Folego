@@ -1095,6 +1095,8 @@ def _cmd_host_health(args) -> int:
               f"qualidade {ntfs['quality']}")
         for row in report["services"]["items"]:
             print(f"Serviço: {row['unit']} · reinícios {row.get('restarts', '—')}")
+        for row in report["services"].get("churn", {}).get("items", ()):
+            print(f"{row['unit']} · {row['starts']} partidas observadas em 5 min")
         print(f"Boot anterior: {report['boots'].get('previous_end', 'desconhecido')} "
               f"({report['boots'].get('reason', '')})")
         items = report['boots'].get('items', [])
