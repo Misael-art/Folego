@@ -138,13 +138,65 @@ def latest_attention(*, runtime=None, clock=time.time):
         return None
 
 
+def _usage(snapshot, request):
+    from .agents import footprint
+
+    if (snapshot is None or snapshot.boot_id != request["boot_id"]
+            or snapshot.is_stale(20) or snapshot.source("processes").status != "ok"):
+        return None
+    identities = set()
+    groups = footprint(snapshot.procs, identities=identities)
+    if not groups or any(g["cpu_measured"] != g["procs"] for g in groups.values()):
+        return None
+    return identities, sum(g["cpu_pct"] for g in groups.values())
+
+
+class ReliefObservation:
+    def __init__(self):
+        self.request_id = None
+        self.before = None
+        self.first_low = None
+
+    def baseline(self, request, snapshot):
+        if request["id"] != self.request_id:
+            self.request_id = request["id"]
+            self.before = _usage(snapshot, request)
+            self.first_low = None
+
+    def observe(self, request, delivery, snapshot):
+        if (request["id"] != self.request_id or not delivery or snapshot is None
+                or not self.before or snapshot.ts - delivery["received_at"] < 15):
+            return None
+        usage = _usage(snapshot, request)
+        members, before = self.before
+        if not usage or usage[0] != members or before < 25 or usage[1] > before * .7:
+            self.first_low = None
+            return None
+        if self.first_low is None or not 0 <= snapshot.mono - self.first_low <= 35:
+            self.first_low = snapshot.mono
+        if snapshot.mono - self.first_low >= 10:
+            return round(before, 1), round(usage[1], 1)
+        return None
+
+
 class PressureBackend:
+    def __init__(self):
+        self.relief = ReliefObservation()
+
     def close(self):
         return None
 
     def perform(self, action, value=None):
         if action == "publish":
-            payload = publish(value)
+            from ..audit_profile import SUSPENDED, normal_effects
+            with normal_effects() as allowed:
+                if not allowed:
+                    return {"message": SUSPENDED}
+                payload = publish(value[0] if isinstance(value, tuple) else value)
+            snapshot = None
+            if isinstance(value, tuple):
+                value, snapshot = value
+            self.relief.baseline(payload, snapshot)
             confirmed = receipt(payload) is not None
             return {"message": ("Pedido recebido por ao menos um hook; redução de carga não comprovada."
                                 if confirmed else "Pedido publicado; recebimento e redução de carga não confirmados."),
@@ -153,12 +205,21 @@ class PressureBackend:
             payload = current()
             if payload is None:
                 return {"message": "Nenhum pedido cooperativo ativo."}
-            confirmed = receipt(payload) is not None
+            delivery = receipt(payload)
+            confirmed = delivery is not None
+            observed = self.relief.observe(payload, delivery, value)
+            if observed:
+                before, after = observed
+                return {"message": f"CPU das mesmas árvores caiu de {before:g}% para {after:g}% de um núcleo "
+                                   "após o recebimento. Causa da redução indeterminada.",
+                        "request_id": payload["id"], "level": payload["level"],
+                        "delivery_confirmed": True, "observed_cpu_pct": observed}
             return {"message": ("Pedido recebido por ao menos um hook; redução de carga não comprovada."
                                 if confirmed else "Pedido publicado; recebimento e redução de carga não confirmados."),
                     "request_id": payload["id"], "level": payload["level"],
                     "delivery_confirmed": confirmed}
         if action == "clear":
             clear()
+            self.relief = ReliefObservation()
             return {"message": "Pedido cooperativo encerrado."}
         raise ValueError("Ação cooperativa desconhecida")

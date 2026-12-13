@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QMessag
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..actions.disk.planner import fmt_bytes
-from ..core.host_guard import GUIDES, boot_end_text, storage_lines
+from ..core.host_guard import GUIDES, boot_end_text, last_discharge_text, storage_lines
 
 PLAN_PENDING = "ainda não analisado — use Reconsultar o disco."
 PLAN_LOADING = "consultando o disco (dry-run, nada é escrito)…"
@@ -153,6 +153,8 @@ class HostHealthPanel(QWidget):
                        if row.get("timeline", {}).get("last") else
                        " · sem amostra local; estado anterior desconhecido"
                        if row.get("timeline", {}).get("quality") == "missing" else "")
+                    + (f" · {end}" if (end := boot_end_text(row)) else "")
+                    + (f" · {change}" if (change := last_discharge_text(row)) else "")
                     for row in boots["items"][:4])
         if issue == "thermal" and self._thermal:
             return (f"Observado: {self._thermal.get('sensor', 'sensor desconhecido')} "
@@ -224,6 +226,8 @@ class HostHealthPanel(QWidget):
             unknown = sum(item.get("quality") != "ok" for item in inventory)
             service_text = (f"Nenhuma falha ou loop observado · {len(inventory)} units identificadas"
                             + (f" · {unknown} sem leitura confiável" if unknown else ""))
+        for row in services.get("churn", {}).get("items", ()):
+            service_text += f"\n{row['unit']} · {row['starts']} partidas observadas em 5 min"
         self.rows["service"].setText(service_text)
         self.rows["service"].setToolTip("\n".join(
             f"{item['unit']} · {item.get('owner', 'responsável desconhecido')} · "
@@ -326,6 +330,11 @@ class HostHealthPanel(QWidget):
                 details.append(f"Maior CPU no pico: {top['name']} ({top['cpu_percent_of_core']:g}% de um núcleo); relação não comprovada")
             self.thermal_detail.setText(" · ".join(details))
             level = "danger" if state in ("danger", "critical") else "warning" if state in ("high", "recent_high") else "ok"
+        if thermal.get("frequency_low"):
+            self.thermal_detail.setText(self.thermal_detail.text() +
+                                        "\nQueda sustentada de frequência sob alta ocupação.")
+            if level == "ok":
+                level = "warning"
         self.thermal_card.setProperty("level", level)
         self.thermal_card.style().unpolish(self.thermal_card)
         self.thermal_card.style().polish(self.thermal_card)

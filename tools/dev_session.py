@@ -12,10 +12,10 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-MAX_RETAINED_SESSIONS = 20
 
 
 def reserve_workspace(base: Path) -> Path:
+    from folego.adapters.qa_workspaces import BUDGET_BYTES, MAX_RETAINED
     if base.is_symlink() or base.parent.is_symlink():
         raise OSError("QA roots must not be symlinks")
     from folego.core.tmpfs import read_mounts_checked
@@ -27,11 +27,11 @@ def reserve_workspace(base: Path) -> Path:
     if not verdict.ok:
         raise OSError(f"Test storage refused: {verdict.reason}")
     base.mkdir(parents=True, mode=0o700, exist_ok=True)
-    if len(list(base.iterdir())) >= MAX_RETAINED_SESSIONS:
-        raise OSError("20 QA workspaces retained; inspect them before removing completed runs. No automatic cleanup.")
+    if len(list(base.iterdir())) >= MAX_RETAINED:
+        raise OSError(f"{MAX_RETAINED} QA workspaces retained; review them with ./dev qa-status.")
     measured = subprocess.run(["du", "-sk", str(base)], check=True, capture_output=True, text=True)
-    if int(measured.stdout.split()[0]) >= 4 * 1024**2:
-        raise OSError("QA reached its 4 GiB review budget; inspect retained runs. Nothing was removed.")
+    if int(measured.stdout.split()[0]) * 1024 >= BUDGET_BYTES:
+        raise OSError("QA reached its 4 GiB review budget; see ./dev qa-status.")
     capacity = os.statvfs(base)
     if capacity.f_bavail * (capacity.f_frsize or capacity.f_bsize) < 1024**3:
         raise OSError("QA requires at least 1 GiB free")
@@ -45,7 +45,8 @@ def test_environment(run: Path) -> dict[str, str]:
     env = os.environ.copy()
     for key in ("PYTHONPATH", "PYTHONHOME", "PYTEST_ADDOPTS", "PYTEST_PLUGINS",
                 "QT_PLUGIN_PATH", "QML2_IMPORT_PATH", "DECKWELLNESS_PROC_ROOT",
-                "DECKWELLNESS_SYS_ROOT", "FOLEGO_RUN_ID", "CODEX_HOME",
+                "DECKWELLNESS_SYS_ROOT", "FOLEGO_RUN_ID", "FOLEGO_RUN_MANIFEST",
+                "FOLEGO_JOB_ROOT", "CODEX_HOME",
                 "CLAUDE_CONFIG_DIR", "GROK_HOME"):
         env.pop(key, None)
     home = run / "home"
@@ -63,6 +64,18 @@ def test_environment(run: Path) -> dict[str, str]:
 
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "qa-status":
+        from folego.actions.qa_workspaces import status
+        if args[1:] not in ([], ["--json"]):
+            raise SystemExit("Usage: ./dev qa-status [--json]")
+        report = status(ROOT)
+        if args[1:]:
+            print(json.dumps(report, ensure_ascii=False))
+        else:
+            print(report["detail"])
+            for row in report.get("runs", []):
+                print(f"{row['name']}  {row['state']}  {row['reason']}")
+        return 2 if report["state"] in ("desconhecido", "parcial") else 0
     if not args or args[0] not in ("gui", "headless"):
         raise SystemExit("Expected gui or headless profile")
     profile = args.pop(0)

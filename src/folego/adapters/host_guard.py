@@ -307,6 +307,36 @@ def _services(run, watched=_WATCHED_SERVICES) -> dict:
             "inventory": inventory}
 
 
+_FILTER_UNITS = ("biglinux-microphone-aec.service", "biglinux-microphone-mic.service")
+_UNIT_STARTED = "39f53479d3a045ac8e11786248231fbf"
+
+
+def _service_churn(run):
+    """Count recent successful activations, including manual restarts."""
+    code, out, err = run(
+        ["journalctl", "--user", "-b", "--since=-5min", "-n", "65", "-o", "json",
+         "--output-fields=USER_UNIT,_SYSTEMD_USER_UNIT,_UID,MESSAGE_ID",
+         "--no-pager", f"_UID={os.getuid()}", "_SYSTEMD_USER_UNIT=init.scope",
+         f"MESSAGE_ID={_UNIT_STARTED}", *(f"USER_UNIT={name}" for name in _FILTER_UNITS)],
+        2.0)
+    if code or len(out) > 65536:
+        return {"quality": "unknown", "items": [], "reason": err or "Consulta de partidas indisponível"}
+    counts = dict.fromkeys(_FILTER_UNITS, 0)
+    lines = out.splitlines()
+    try:
+        for line in lines:
+            row = json.loads(line)
+            if (row.get("_UID") != str(os.getuid()) or row.get("_SYSTEMD_USER_UNIT") != "init.scope"
+                    or row.get("MESSAGE_ID") != _UNIT_STARTED or row.get("USER_UNIT") not in counts):
+                raise ValueError("partida sem origem comprovada")
+            counts[row["USER_UNIT"]] += 1
+    except (ValueError, AttributeError, TypeError):
+        return {"quality": "unknown", "items": [], "reason": "Journal de partidas inválido"}
+    return {"quality": "partial" if len(lines) >= 65 else "ok", "window_s": 300,
+            "items": [{"unit": name, "starts": count, "owner": "BigLinux"}
+                      for name, count in counts.items() if count >= 4]}
+
+
 _BOOT_END_MESSAGES = {
     "System is powering down": "poweroff",
     "System is rebooting": "reboot",
@@ -364,6 +394,36 @@ def _boots(run) -> dict:
         reason += "; parte do histórico indisponível"
     return {"quality": "partial" if incomplete else "ok", "items": items,
             "previous_end": previous.get("end", "unknown"), "reason": reason}
+
+
+def _sddm_poweroff(run, boot_id: str) -> bool:
+    """Attribute only the correlated greeter → SDDM → logind chain, never its operator."""
+    pattern = (r"^(Message received from greeter: PowerOff|poweroff requested from client PID .*"
+               r"|System is powering down\.?)$")
+    code, out, _ = run(["journalctl", "-b", boot_id, "-n", "3", "-o", "json",
+                        "--output-fields=MESSAGE,_PID,_UID,_COMM,_SYSTEMD_UNIT", "-g", pattern,
+                        "--no-pager", "_UID=0", "_COMM=sddm", "_SYSTEMD_UNIT=sddm.service", "+",
+                        "_UID=0", "_COMM=systemd-logind", "_SYSTEMD_UNIT=systemd-logind.service"], 2.0)
+    if code != 0:
+        return False
+    try:
+        rows = [json.loads(line) for line in out.splitlines()]
+        if len(rows) != 3 or not all(isinstance(r, dict) and r.get("_BOOT_ID") == boot_id
+                                     and r.get("_UID") == "0" for r in rows):
+            return False
+        first, request, end = sorted(rows, key=lambda r: int(r["__MONOTONIC_TIMESTAMP"]))
+        start, middle, stop = (int(r["__MONOTONIC_TIMESTAMP"]) for r in (first, request, end))
+        pid = first["_PID"]
+        return (0 <= start < middle < stop <= start + 2_000_000
+                and first["_COMM"] == "sddm" and first["_SYSTEMD_UNIT"] == "sddm.service"
+                and isinstance(pid, str) and re.fullmatch(r"[1-9][0-9]{0,9}", pid) is not None
+                and first["MESSAGE"] == "Message received from greeter: PowerOff"
+                and all(r["_COMM"] == "systemd-logind" and r["_SYSTEMD_UNIT"] == "systemd-logind.service"
+                        for r in (request, end)) and request["_PID"] == end["_PID"]
+                and request["MESSAGE"] == f"poweroff requested from client PID {pid} ('sddm') (unit sddm.service)..."
+                and end["MESSAGE"] in ("System is powering down", "System is powering down."))
+    except (ValueError, KeyError, TypeError, OverflowError):
+        return False
 
 
 def _last_journal_entry(run, boot_id: str) -> dict:
@@ -430,6 +490,7 @@ class HostObserver:
                                                         self.record, now, boot_id)
         ntfs = _ntfs_events(run, mounts if not mounts_problem else [])
         services = _services(run, self.service_watch)
+        services["churn"] = _service_churn(run)
         timeline = read_timeline(self.timeline_dir, limit=1, boot_id=boot_id or None,
                                  tail_bytes=65536,
                                  active_boot_id=boot_id or None)
@@ -469,6 +530,9 @@ class HostObserver:
                         item["sample_to_journal_s"] = round(difference, 1)
                     else:
                         item["gap_clock"] = None
+            for item in reversed(boots["items"][:-1]):
+                if item.get("end_kind") == "poweroff" and _sddm_poweroff(run, item["boot_id"]):
+                    item["request_origin"] = "sddm-greeter"
             self._boot_cache = (boot_id, boots)
         return {"observed_at": datetime.fromtimestamp(now).astimezone().isoformat(timespec="seconds"),
                 "boot_id": boot_id, "mounts_quality": "unknown" if mounts_problem else "ok",

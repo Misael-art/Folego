@@ -130,6 +130,8 @@ def _host(tmp_path, *, mounts=1):
 
 def _run(argv, timeout):
     assert timeout <= 3
+    if argv[0] == "journalctl" and "--since=-5min" in argv:
+        return 0, "", ""
     if argv[0] == "systemctl" and "list-units" in argv:
         return 0, "codex-quota-panel.service loaded activating auto-restart\n", ""
     if argv[0] == "systemctl":
@@ -347,6 +349,33 @@ def test_thermal_guard_uses_only_matching_acpi_limits_and_fresh_samples(tmp_path
     assert failed["state"] == "unknown"
 
 
+def test_cooperative_relief_holds_the_recent_peak_that_preceded_cuts():
+    """26/11/2026: 88–92 °C spikes, a cool 59 °C reading, then 95 °C and a cut."""
+    base = dict(ts=1000, mem=MemInfo(1000, 500), swap_used_kb=0,
+                swap_total_kb=0, pressure_memory=None, pressure_io=None,
+                pressure_cpu=None, load=None, apps=(), self_rss_kb=0,
+                boot_id="boot-1", temperature_sensor="acpitz",
+                thermal_passive_c=100, thermal_critical_c=105)
+    tracker = ThermalTracker()
+    now = time.monotonic()
+    assert tracker.observe(Snapshot(**base, mono=now, temperature_c=85))["relief"] is None
+    spike = tracker.observe(Snapshot(**base, mono=now + 15, temperature_c=92))
+    assert spike["state"] == "observed" and spike["relief"] == "danger"
+    cool = tracker.observe(Snapshot(**base, mono=now + 30, temperature_c=59))
+    assert cool["relief"] == "danger"  # one cool reading does not clear the request
+    gap = tracker.observe(Snapshot(**base, mono=now + 35, temperature_c=None))
+    assert gap["state"] == "unknown" and gap["relief"] == "danger"
+    assert tracker.observe(Snapshot(**base, mono=now + 45, temperature_c=95))["relief"] == "critical"
+    assert tracker.observe(Snapshot(**base, mono=now + 200, temperature_c=60))["relief"] == "critical"
+    assert tracker.observe(Snapshot(**base, mono=now + 230, temperature_c=60))["relief"] is None
+    unknown = tracker.observe(Snapshot(**base, mono=now + 231, temperature_c=None))
+    assert "relief" not in unknown or unknown["relief"] is None
+    no_limit = ThermalTracker().observe(Snapshot(**dict(base, thermal_passive_c=None,
+                                                        thermal_critical_c=None),
+                                                 mono=now, temperature_c=99))
+    assert no_limit["relief"] is None
+
+
 def test_health_cli_reports_power_and_protection_without_writing_receipts(
         fake_home, fake_proc, tmp_path, monkeypatch, capsys):
     from folego.cli import main
@@ -388,3 +417,31 @@ def test_health_cli_reports_power_and_protection_without_writing_receipts(
     assert 'reinício registrado pelo logind' in output
     assert 'conclusão não comprovada' in output
     assert state.read_bytes() == before
+
+
+def test_poweroff_origin_requires_matching_trusted_services_pid_boot_and_time():
+    from folego.adapters.host_guard import _sddm_poweroff
+    from folego.core.host_guard import boot_end_text
+
+    boot = BOOT.replace("-", "")
+    first = {"_BOOT_ID": boot, "_UID": "0", "_COMM": "sddm", "_PID": "1232",
+             "_SYSTEMD_UNIT": "sddm.service", "__MONOTONIC_TIMESTAMP": "1234500",
+             "MESSAGE": "Message received from greeter: PowerOff"}
+    request = first | {"_COMM": "systemd-logind", "_SYSTEMD_UNIT": "systemd-logind.service",
+                       "_PID": "1001", "__MONOTONIC_TIMESTAMP": "1234600",
+                       "MESSAGE": "poweroff requested from client PID 1232 ('sddm') (unit sddm.service)..."}
+    end = request | {"MESSAGE": "System is powering down.", "__MONOTONIC_TIMESTAMP": "1234700"}
+
+    def observed(rows):
+        return _sddm_poweroff(lambda *_: (0, "\n".join(map(json.dumps, rows)), ""), boot)
+
+    assert observed([end, request, first])
+    for key, wrong in (("_UID", "1000"), ("_PID", "321"), ("_BOOT_ID", "b" * 32),
+                       ("_SYSTEMD_UNIT", "other.service"), ("MESSAGE", "PowerOff")):
+        assert not observed([first | {key: wrong}, request, end])
+    assert not observed([first, end])
+    assert not observed([first, request, end | {"__MONOTONIC_TIMESTAMP": "4000000"}])
+    assert not observed([first, request, end | {"__MONOTONIC_TIMESTAMP": "1234550"}])
+    assert "tela de login" in boot_end_text({"end_kind": "poweroff", "end": "shutdown_recorded",
+                                            "end_source": "systemd-logind.service",
+                                            "request_origin": "sddm-greeter"})

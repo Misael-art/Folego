@@ -166,6 +166,8 @@ def read_proc(root: Path, pid: int) -> ProcInfo | None:
     pid_, state, ppid, pgrp, session, utime, stime, starttime = parsed
     rss_kb = swap_kb = uid = 0
     for line in status_raw.splitlines():
+        if not line.startswith(("VmRSS:", "VmSwap:", "Uid:")):
+            continue
         parts = line.split()
         if len(parts) < 2:
             continue

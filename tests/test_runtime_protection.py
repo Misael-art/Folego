@@ -101,6 +101,20 @@ def test_job_retention_limit_preserves_previous_run_and_blocks_new_job(tmp_path)
     assert os.path.isdir(first["TMPDIR"])
 
 
+def test_full_registry_refuses_new_root_but_keeps_registered_root_available(tmp_path, monkeypatch):
+    from folego.safely import jobtemp
+
+    env = {"XDG_STATE_HOME": str(tmp_path / "state")}
+    mounts = (("/", "ext4"),)
+    registered, new = tmp_path / "registered", tmp_path / "new"
+    monkeypatch.setattr(jobtemp, "MAX_ROOTS", 1)
+    jobtemp.prepare_job_environment(env, root=registered, mounts=mounts)
+    jobtemp.check_job_capacity(registered, env, mounts)
+    with pytest.raises(jobtemp.JobTempCapacityError, match="cadastro de raízes"):
+        jobtemp.check_job_capacity(new, env, mounts)
+    assert not new.exists()
+
+
 def test_existing_phasezero_root_is_used_without_profile_changes(tmp_path):
     phasezero = tmp_path / "phasezero/agent-tmp"
     phasezero.mkdir(parents=True)

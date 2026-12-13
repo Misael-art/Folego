@@ -9,8 +9,21 @@ from .theme import TOKENS, THEMES, choose_theme, on_theme_change, choose_transpa
 
 
 def options_argv(action, target, confirm):
+    if action.startswith("downloads-"):
+        args = [sys.executable, "-m", "folego", "downloads", action.removeprefix("downloads-")]
+        if target:
+            args.append(target)
+        if confirm:
+            args.append("--confirmar")
+        return [*args, "--json"]
+    if action.startswith("audit-"):
+        return [sys.executable, "-m", "folego", "audit", action.removeprefix("audit-"), "--json"]
     if action.startswith('agent-care-'):
         argv = [sys.executable, '-m', 'folego', 'ai', action.removeprefix('agent-'), '--json']
+        if confirm: argv.append('--confirmar')
+        return argv
+    if action.startswith('codex-render-'):
+        argv = [sys.executable, '-m', 'folego', 'ai', action.removeprefix('codex-'), '--json']
         if confirm: argv.append('--confirmar')
         return argv
     if action.startswith("jobs-"):
@@ -29,9 +42,15 @@ class OptionsTab(QWidget):
     sound_preview = Signal(str)
     screen_energy_requested = Signal(str)
     power_guard_requested = Signal(str)
+    crash_evidence_requested = Signal(str)
+    audit_changed = Signal()
+    audit_history_requested = Signal()
     def __init__(self, *, jobs=None):
         super().__init__()
         self._stopped = False
+        self._audit_restricted = False
+        self._audit_pending = False
+        self._audit_groups = []
         self._care_sync_on_start = False
         self._care_generation = 0
         self._care_poller = None
@@ -42,6 +61,8 @@ class OptionsTab(QWidget):
         self._screen_energy_state = {'enabled': False, 'message': 'Verificando o Plasma.'}
         self._power_guard_state = {'enabled': False, 'unavailable': True,
                                    'message': 'Verificando o perfil de energia.'}
+        self._evidence_state = {'enabled': False, 'unavailable': True,
+                                'message': 'Verificando a configuração do journal e do boot.'}
         self._cooperative_message = 'Pedido cooperativo: aguardando leitura térmica.'
         self._sound_message = 'Sons distintos por agente; alerta em 20%, fim da franquia e reposição confirmada.'
         self.jobs = jobs or TuneJobs(parent=self, argv_factory=options_argv, timeout_ms=30000)
@@ -69,6 +90,15 @@ class OptionsTab(QWidget):
                             'Widgets opcionais conhecidos mudam no próximo início do Plasma. '
                             'Desligar restaura a configuração anterior.')
         basic_text.setWordWrap(True)
+        self.render_status = QLabel('Verificando a configuração de abertura do Codex.')
+        self.render_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.render_status.setWordWrap(True)
+        self.render_software = QPushButton('Usar renderização por software nas próximas aberturas')
+        self.render_restore = QPushButton('Restaurar configuração anterior do Codex')
+        self.render_software.setEnabled(False)
+        self.render_restore.setEnabled(False)
+        self.render_software.clicked.connect(lambda: self.change_rendering('software'))
+        self.render_restore.clicked.connect(lambda: self.change_rendering('restore'))
         self.care_choice = QCheckBox('Orientar agentes a usar o host com cuidado')
         self.care_choice.setAccessibleName('Orientação de cuidado nos IDEs e CLIs dos agentes')
         self.care_choice.clicked.connect(self.change_agent_care)
@@ -113,6 +143,29 @@ class OptionsTab(QWidget):
                       "e para a unit própria do monitor de entrada; o Fôlego aberto continua na tela.")
         text.setWordWrap(True)
         outer = QVBoxLayout(self)
+        audit_group = QGroupBox("Modo Auditor")
+        audit_layout = QVBoxLayout(audit_group)
+        self.audit_choice = QCheckBox("Ativar o Modo Auditor")
+        self.audit_choice.clicked.connect(self.change_audit_profile)
+        self.audit_status = QLabel("Guarda métricas, mudanças e falhas do host. Mantém teclado, atalhos e controle.")
+        self.audit_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.audit_status.setWordWrap(True)
+        self.audit_history = QPushButton("Abrir linha do tempo")
+        self.audit_history.clicked.connect(self.audit_history_requested.emit)
+        # Recording only observes: it can continue in the normal profile, where the tabs act.
+        self.history_choice = QCheckBox("Manter o histórico do host também fora do Modo Auditor")
+        self.history_choice.setToolTip("Grava a cada minuto RAM, swap, pressão, temperatura, disco, "
+                                       "mudanças do sistema e as instâncias de cada agente (Codex, Claude). "
+                                       "Não executa nenhuma ação; limite de 64 MiB.")
+        self.history_choice.clicked.connect(self.change_history)
+        self.history_status = QLabel()
+        self.history_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.history_status.setWordWrap(True)
+        for control in (self.audit_choice, self.audit_status, self.history_choice, self.history_status,
+                        self.audit_history):
+            audit_layout.addWidget(control)
+        self.show_history()
+        outer.addWidget(audit_group)
         area = QScrollArea()
         area.setWidgetResizable(True)
         content = QWidget()
@@ -120,6 +173,17 @@ class OptionsTab(QWidget):
         box.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         self.settings_box = box
         self.build_theme_options()
+        self.network_list = QComboBox()
+        self.network_list.setAccessibleName("Redes conectadas anteriormente")
+        self.network_list.currentIndexChanged.connect(self._select_network)
+        self.network_exempt = QCheckBox("Dispensar o limite de 70 MB nesta rede para os agentes")
+        self.network_exempt.setEnabled(False)
+        self.network_exempt.clicked.connect(self._change_network)
+        self.network_status = QLabel("O limite vale por padrão em todas as redes.")
+        self.network_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.network_status.setWordWrap(True)
+        self.network_refresh = QPushButton("Atualizar redes")
+        self.network_refresh.clicked.connect(self._refresh_networks)
         self.startup_view_choice = QComboBox()
         self.startup_view_choice.setAccessibleName('Modo de abertura do Fôlego')
         for mode, label in STARTUP_VIEWS:
@@ -135,8 +199,12 @@ class OptionsTab(QWidget):
             ("Início com a sessão", (self.choice, text, self.status, self.verify)),
             ('Sessão básica do Plasma', (self.basic_choice, basic_text,
                                          self.basic_status, self.basic_verify)),
+            ('Abertura do Codex Desktop', (self.render_status, self.render_software,
+                                                self.render_restore)),
             ('Cuidado do host pelos agentes', (self.care_choice, care_text,
                                                 self.care_status, self.care_verify)),
+            ("Downloads dos agentes por rede", (self.network_list, self.network_exempt,
+                                                self.network_status, self.network_refresh)),
             ("Operações pendentes", (self.pending, self.operation_id, self.reconcile, self.cancel,
                                      self.operation_status)),
             ("Temporários do Fôlego", (self.retention, self.retain, self.retained_runs,
@@ -147,9 +215,62 @@ class OptionsTab(QWidget):
             for widget in controls:
                 group_layout.addWidget(widget)
             box.addWidget(group)
+            if controls[0] not in (self.startup_view_choice, self.choice):
+                self._audit_groups.append(group)
         box.addStretch(1)
         area.setWidget(content)
         outer.addWidget(area)
+
+    def show_history(self):
+        from ..audit_profile import history_status
+        result = history_status()
+        self.history_choice.setChecked(result["enabled"] is True)
+        self.history_choice.setEnabled(result["ok"])
+        self.history_status.setText(
+            result.get("reason") or ("Histórico contínuo ligado: a linha do tempo segue gravando nos dois perfis."
+                                     if result["enabled"] else
+                                     "Desligado: o histórico por minuto só é gravado no Modo Auditor."))
+
+    def change_history(self, checked):
+        from ..audit_profile import configure_history
+        result = configure_history(bool(checked))
+        self.show_history()
+        if not result["ok"]:
+            self.history_status.setText(result.get("reason") or "Preferência não confirmada.")
+
+    def change_audit_profile(self, checked):
+        self._audit_pending = True
+        self.audit_choice.setEnabled(False)
+        self.jobs.run("audit-enable" if checked else "audit-disable", "", done=self._audit_saved)
+
+    def _audit_saved(self, result):
+        from ..audit_profile import status
+        self._audit_pending = False
+        self.show_audit_profile(status())
+        if not (result or {}).get("ok"):
+            self.audit_status.setText((result or {}).get("reason") or "Alteração sem confirmação. Confira a opção salva.")
+        self.audit_changed.emit()
+
+    def show_audit_profile(self, result):
+        enabled = result["enabled"]
+        self._audit_restricted = enabled is not False
+        if not self._audit_pending:
+            self.audit_choice.setTristate(enabled is None)
+            self.audit_choice.setCheckState(Qt.CheckState.PartiallyChecked if enabled is None else
+                                            Qt.CheckState.Checked if enabled else Qt.CheckState.Unchecked)
+            self.audit_choice.setEnabled(enabled is not None)
+            if result.get("reason"):
+                self.audit_status.setText(result["reason"])
+            if enabled is True:
+                self.audit_status.setText("Perfil ativo. Teclado, atalhos e controle continuam disponíveis.")
+            elif enabled is False:
+                self.audit_status.setText("Guarda métricas, mudanças e falhas do host. Mantém teclado, atalhos e controle.")
+        for group in self._audit_groups:
+            group.setEnabled(not self._audit_restricted)
+        if self._audit_restricted:
+            self._care_timer.stop()
+        elif self.care_choice.isChecked() and self.care_choice.isEnabled():
+            self._care_timer.start()
 
     def _save_startup_view(self):
         mode = self.startup_view_choice.currentData()
@@ -242,6 +363,49 @@ class OptionsTab(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self.build_desktop_options()
+        self._refresh_networks()
+
+    def _refresh_networks(self):
+        if not self._stopped and self.network_refresh.isEnabled():
+            self._network_request("status")
+
+    def _select_network(self):
+        row = self.network_list.currentData()
+        self.network_exempt.setEnabled(bool(row))
+        self.network_exempt.setChecked(bool(row and row["exempt"]))
+
+    def _change_network(self, checked):
+        row = self.network_list.currentData()
+        if row and not self._stopped and not self._audit_restricted:
+            self._network_request("exempt" if checked else "restrict", row["uuid"])
+
+    def _network_request(self, action, key=""):
+        for control in (self.network_list, self.network_exempt, self.network_refresh):
+            control.setEnabled(False)
+        self.network_status.setText("Consultando redes…")
+        self.jobs.run("downloads-" + action, key, confirm=bool(key), done=self._show_networks)
+
+    def _show_networks(self, result):
+        if self._stopped:
+            return
+        result = result or {}
+        selected = (self.network_list.currentData() or {}).get("uuid")
+        with QSignalBlocker(self.network_list):
+            self.network_list.clear()
+            for row in sorted(result.get("networks", []), key=lambda r: not r["current"]):
+                label = f"{row['name']} · {row['kind']} · {row['uuid'][:8]}"
+                if row["current"]:
+                    label += " · atual"
+                if row["exempt"]:
+                    label += " · exceção"
+                self.network_list.addItem(label, row)
+                if row["uuid"] == selected:
+                    self.network_list.setCurrentIndex(self.network_list.count() - 1)
+        self.network_list.setEnabled(bool(self.network_list.count()))
+        self.network_refresh.setEnabled(True)
+        self._select_network()
+        self.network_status.setText(result.get("message") or result.get("reason") or
+                                    "Consulta inconclusiva. Atualize antes de repetir.")
 
     def build_desktop_options(self):
         if self._desktop_options: return
@@ -322,8 +486,31 @@ class OptionsTab(QWidget):
         for widget in (self.power_guard_choice, self.power_guard_status, power_hint):
             power_layout.addWidget(widget)
         self.settings_box.insertWidget(1, power_group)
+        evidence_group = QGroupBox('Evidência de cortes · diagnóstico')
+        evidence_layout = QVBoxLayout(evidence_group)
+        self.evidence_choice = QCheckBox('Guardar evidência de cortes abruptos')
+        self.evidence_choice.setAccessibleName('Evidência de cortes: journal maior e kernel com diagnóstico')
+        self.evidence_choice.setEnabled(False)
+        self.evidence_choice.clicked.connect(
+            lambda checked: self._request_evidence('enable' if checked else 'disable'))
+        self.evidence_status = QLabel('Verificando a configuração do journal e do boot.')
+        self.evidence_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.evidence_status.setWordWrap(True)
+        evidence_hint = QLabel('Mantém até 500 MB de journal gravado a cada 15 s e inicia o kernel '
+                               'sem nomce, nowatchdog, nosoftlockup e tsc=nowatchdog, para que um '
+                               'corte deixe erro de máquina ou travamento registrado. Pede a senha de '
+                               'administrador, reinicia o journald e regenera o GRUB; o kernel muda '
+                               'no próximo boot. Desligar remove os dois arquivos do Fôlego.')
+        evidence_hint.setWordWrap(True)
+        for widget in (self.evidence_choice, self.evidence_status, evidence_hint):
+            evidence_layout.addWidget(widget)
+        self.settings_box.insertWidget(2, evidence_group)
+        for effect_group in (screen_group, power_group, evidence_group, group):
+            self._audit_groups.append(effect_group)
+            effect_group.setEnabled(not self._audit_restricted)
         self.show_power_guard(self._power_guard_state)
         self.show_screen_energy(self._screen_energy_state)
+        self.show_crash_evidence(self._evidence_state)
         self.cooperative_status = QLabel(self._cooperative_message)
         self.cooperative_status.setTextFormat(Qt.TextFormat.PlainText)
         self.cooperative_status.setWordWrap(True)
@@ -337,6 +524,26 @@ class OptionsTab(QWidget):
             self.power_guard_choice.setChecked(bool(state.get('enabled')))
         self.power_guard_choice.setEnabled(not state.get('unavailable', False))
         self.power_guard_status.setText(state.get('message', 'Estado do perfil desconhecido'))
+
+    def _request_evidence(self, action):
+        self.evidence_choice.setEnabled(False)
+        self.evidence_status.setText('Aguardando a senha de administrador e a confirmação dos arquivos.')
+        self.crash_evidence_requested.emit(action)
+
+    def show_crash_evidence(self, state):
+        self._evidence_state = state
+        if self._stopped or not self._desktop_options: return
+        from PySide6.QtCore import QSignalBlocker
+        with QSignalBlocker(self.evidence_choice):
+            self.evidence_choice.setChecked(bool(state.get('enabled')))
+        self.evidence_choice.setEnabled(not state.get('unavailable', False))
+        self.evidence_status.setText(state.get('message', 'Estado desconhecido'))
+
+    def crash_evidence_error(self, message):
+        self._evidence_state = {'enabled': False, 'unavailable': True, 'message': message}
+        if self._stopped or not self._desktop_options: return
+        self.evidence_choice.setEnabled(False)
+        self.evidence_status.setText(message)
 
     def show_screen_energy(self, state):
         self._screen_energy_state = state
@@ -368,6 +575,10 @@ class OptionsTab(QWidget):
 
     def start(self, *, sync=False):
         if self._stopped: return
+        if self._audit_restricted:
+            self.choice.setEnabled(False)
+            self.jobs.run("startup-status", "", done=self.done)
+            return
         self._care_sync_on_start = sync
         self.jobs.run('agent-care-status', '', done=self.show_agent_care)
         self.choice.setEnabled(False)
@@ -378,6 +589,12 @@ class OptionsTab(QWidget):
             self.jobs.run('startup-basic-status', '', done=self.show_basic_session)
         self.jobs.run("review-pending", "", done=self.show_pending)
         self.jobs.run("jobs-status", "", done=self.show_retention)
+        self.jobs.run('codex-render-status', '', done=self.show_rendering)
+
+    def change_rendering(self, mode):
+        self.render_software.setEnabled(False)
+        self.render_restore.setEnabled(False)
+        self.jobs.run('codex-render-' + mode, '', confirm=True, done=self.show_rendering)
 
     def change_basic_session(self, checked):
         self.basic_choice.setEnabled(False)
@@ -397,6 +614,8 @@ class OptionsTab(QWidget):
             text += '\nItens adiados: ' + ', '.join(payload['targets'])
         if payload.get('preserved'):
             text += '\nItens sem classificação, preservados: ' + ', '.join(payload['preserved'])
+        if payload.get('kept'):
+            text += '\nMantidos ligados por escolha sua: ' + ', '.join(payload['kept'])
         widgets = payload.get('widgets') or {}
         if widgets.get('message'):
             text += '\n' + widgets['message']
@@ -405,6 +624,24 @@ class OptionsTab(QWidget):
         if payload.get('operation_id'):
             text += '\nOperação: ' + payload['operation_id']
         self.basic_status.setText(text)
+
+    def show_rendering(self, payload):
+        if self._stopped: return
+        payload = payload or {}
+        state = payload.get('state')
+        self.render_status.setText(payload.get('message') or payload.get('reason')
+                                   or 'Configuração indisponível; arquivo preservado.')
+        self.render_status.setText(self.render_status.text() + '\n'
+                                  + 'Vale nas próximas aberturas pelo launcher do Codex Desktop; '
+                                    'o launcher Web separado não é alterado. Aplicativos e tarefas continuam abertos.')
+        if payload.get('operation_id'):
+            self.render_status.setText(self.render_status.text() + '\nOperação: '
+                                       + str(payload['operation_id']))
+        self.render_software.setEnabled(state in ('unchanged', 'software')
+                                       and payload.get('can_apply') is True)
+        self.render_restore.setEnabled(state in ('software', 'pending')
+                                      and payload.get('can_restore') is True
+                                      and bool(payload.get('operation_id')))
 
     def show_pending(self, payload):
         if self._stopped: return
@@ -516,7 +753,7 @@ class OptionsTab(QWidget):
                                  'Resultado desconhecido; diretrizes preservadas.')
         if payload.get('operation_id'):
             self.care_status.setText(self.care_status.text() + '\nOperação: ' + str(payload['operation_id']))
-        if enabled is True and payload.get('state') not in ('pending', 'conflict'):
+        if enabled is True and not self._audit_restricted and payload.get('state') not in ('pending', 'conflict'):
             self._care_timer.start()
         else:
             self._care_timer.stop()
