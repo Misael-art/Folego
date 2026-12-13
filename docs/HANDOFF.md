@@ -1,5 +1,43 @@
 # Passagem para o próximo agente — atualizada em 13/12/2026
 
+## Prévia 0.2.0b21 ativa no Jupiter — 13/12/2026
+
+O [PR 17](https://github.com/Misael-art/Folego/pull/17) reúne seis incrementos
+separados. A candidata publicada para revisão é
+`062dfc57f7a94ecd83652a6953cd960c3fb844a3`. Os [checks Linux e de
+empacotamento](https://github.com/Misael-art/Folego/actions/runs/49179773088)
+e o [check Windows](https://github.com/Misael-art/Folego/actions/runs/49179772965)
+passaram. As revisões opcionais foram puladas.
+
+- `./dev check` com Python 3.14.7, um núcleo, cota de 80%, teto de
+  2.048 MiB e estimativa de disco de 512 MiB. Núcleo com 1.674 aprovados
+  em 78,93 s (`run-h6ymqdup`) e Qt com 2.126 aprovados em 320,51 s
+  (`run-kbygiw4k`), dois pulados em cada perfil. Atividade de swap zerada
+  nas amostras desta validação. Uma execução anterior falhou por
+  respostas ausentes no journal simulado. Outra foi interrompida antes
+  de preservar os deltas entre inventários adaptativos. Ambas mantidas
+  como evidência, sem entrar no aceite. Cinco execuções aprovadas e
+  superadas foram realocadas no mesmo volume.
+- O wheel do CI teve 221 arquivos de execução comparados ao Git.
+  SHA-256 `1948a91d20db1f6a355ea5e82e9f406b66f513ada8afbc3d16241addbce4f1ee`.
+  A fonte completa teve 1.091 arquivos comparados ao mesmo commit.
+  Artefatos, hashes e verificações em `.scratch/release-b21/`.
+- A GUI instalada iniciou no KDE com `NRestarts=0`. O monitor de entrada
+  conservou a instância anterior. O ambiente b20 e a cópia do autostart
+  estão preservados para reversão. O recibo está em
+  `~/.local/share/folego/releases/0.2.0b21/receipt.json`.
+  Uma janela própria em Wayland verificou os dois perfis de rede com
+  configuração descartável e alternou restrição, exceção e restrição.
+  A auditoria ativa confirmou leituras das oito CPUs lógicas e do KWin.
+  A linha do tempo saturada já recuperou a última amostra pela janela
+  de contingência, com qualidade parcial. Sem ensaio de corte ou de longa
+  duração após a instalação.
+- [Rascunho da prévia](https://github.com/Misael-art/Folego/releases/tag/untagged-96d4fe9d83e93a3866c5)
+  com wheel, sdist, fonte e `SHA256SUMS` conferidos no GitHub. A publicação
+  aguarda o avanço autorizado da branch de continuidade
+  `codex/audit-profile` para o SHA da candidata. O hook exige a tag anotada
+  vinculada ao SHA aprovado e já presente nessa branch.
+
 ## Reinício, agentes e downloads por rede — 13/12/2026
 
 O [diagnóstico e as prioridades](ROADMAP-RESILIENCIA-HOST.md) cobrem 23.431
