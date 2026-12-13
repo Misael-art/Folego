@@ -18,7 +18,7 @@ def summarize(rows):
     for key in ("cpu_pct", "rss_kb", "io_write_bps"):
         result["monitor_" + key] = _stats((r.get("monitor") or {}).get(key) for r in rows)
     agents = {}
-    for provider in ("codex", "claude", "automation"):
+    for provider in sorted({key for row in rows for key in (row.get("agents") or {})}):
         found = [r["agents"][provider] for r in rows if provider in (r.get("agents") or {})]
         if found:
             group = {k: _stats(v.get(k) for v in found) for k in ("procs", "rss_kb", "top")}
@@ -43,10 +43,16 @@ def describe(row):
              f"temperatura {number(row.get('temperature_c'))} °C",
              "Espera em 10 s · " + " · ".join(f"{label} {number(row.get(key))}%"
               for label, key in (("CPU", "psi_cpu_avg10"), ("RAM", "psi_mem_avg10"), ("I/O", "psi_io_avg10")))]
+    frequencies = row.get("cpu_frequency_khz")
+    if frequencies and all(type(v) is int and v > 0 for v in frequencies):
+        lines.append(f"Frequência informada pela CPU · {min(frequencies)/1000:.0f} a "
+                     f"{max(frequencies)/1000:.0f} MHz em {len(frequencies)} CPUs lógicas")
     for name, agent in (row.get("agents") or {}).items():
         count = agent["procs"]
         lines.append(f"{name} · {agent['top']} raiz(es), {count} processos · "
                      f"RSS somada {number(agent['rss_kb'], 1024)} MiB · CPU {number(agent.get('cpu_pct'))}% de um núcleo")
+        if agent.get("cpu_measured") != count:
+            lines.append(f"  Cobertura de CPU {agent.get('cpu_measured', '?')}/{count} processos")
         for label, direction in (("Leitura", "read"), ("Escrita", "write")):
             measured = agent.get(f"io_{direction}_measured")
             coverage = "desconhecida" if measured is None else f"{measured}/{count}"
@@ -57,6 +63,8 @@ def describe(row):
     if row.get("process_scan_ms") is not None or row.get("tmpfs_scan_ms") is not None:
         lines.append(f"  Processos {number(row.get('process_scan_ms'))} ms · "
                      f"temporários {number(row.get('tmpfs_scan_ms'))} ms")
+    if row.get("agent_scopes_partial"):
+        lines.append("Cobertura parcial dos grupos dos agentes.")
     for scope in row.get("scopes") or []:
         lines.append(f"Grupo {scope['unit']} · {number(scope['memory_bytes'], 1024**2)} MiB · "
                      f"CPU {number(scope['cpu_pct'])}% (grupo completo)")

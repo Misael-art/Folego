@@ -378,3 +378,34 @@ def test_temperature_trips_in_boot_summary_require_an_identified_healthy_sensor(
         "acpitz", 100, 105)
     recorder.record(replace(sample, mono=115, temperature_sensor=None))
     assert summarize_boot_timeline(folder, BOOT)["last"]["thermal_passive_c"] is None
+
+
+def test_saturated_archive_has_a_bounded_private_tail_across_reboots(tmp_path, monkeypatch):
+    folder = tmp_path / "timeline"
+    recorder = HostTimelineRecorder(folder)
+    monkeypatch.setattr(host_timeline, "_TOTAL_LIMIT", 1)
+    for mono in range(100, 300, 15):
+        recorder.record(_snapshot(mono))
+    assert recorder.last_error and not list(folder.iterdir())
+    tail = host_timeline._tail_path(folder)
+    assert tail.stat().st_mode & 0o777 == 0o600
+    next_boot = "c325bc6f-a6f8-4093-8b2d-5c10008de2e5"
+    HostTimelineRecorder(folder).record(_snapshot(20, next_boot))
+    report = read_timeline(folder, boot_id=BOOT)
+    assert report["quality"] == "partial" and len(report["samples"]) == 6
+    assert summarize_boot_timeline(folder, BOOT)["last"]["mono_ns"] == 295 * 10**9
+    assert read_timeline(folder, active_boot_id=next_boot)["samples"][-1]["boot_id"] == next_boot
+    tail.write_text('{"schema": 500}')
+    recorder.record(_snapshot(340))
+    assert "indisponível" in recorder.last_error and tail.read_text() == '{"schema": 500}'
+
+
+def test_cpu_frequency_coverage_is_explicit(tmp_path):
+    from folego.core.sysfs import cpu_frequencies
+    folder = tmp_path / "devices/system/cpu/cpu0/cpufreq"
+    folder.mkdir(parents=True)
+    (folder / "scaling_cur_freq").write_text("1400000")
+    assert cpu_frequencies(tmp_path, 1) == (1400000,)
+    assert cpu_frequencies(tmp_path, 2) is None
+    (folder / "scaling_cur_freq").write_text("0")
+    assert cpu_frequencies(tmp_path, 1) is None

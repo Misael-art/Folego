@@ -142,6 +142,8 @@ class MetricsCollector:
         add("battery", battery_quality.status, battery_quality.detail)
         external_power, power_quality = sysfs.read_external_power(self._sys())
         add("external_power", power_quality.status, power_quality.detail)
+        cpu_count = self.cpu_count or os.cpu_count() or 1
+        frequencies = sysfs.cpu_frequencies(self._sys(), cpu_count)
         finished = self.clock()
         elapsed = (None if self._prev_mono is None
                    else max(0.0, finished - self._prev_mono))
@@ -195,7 +197,8 @@ class MetricsCollector:
             zram=zram,
             cpu=cpu,
             cpu_busy_frac=cpu_busy_frac,
-            cpu_count=self.cpu_count or os.cpu_count() or 1,
+            cpu_count=cpu_count,
+            cpu_frequency_khz=frequencies,
             process_scan_ms=round(process_scan_ms, 2),
             tmpfs_scan_ms=round(tmpfs_scan_ms, 2),
         )

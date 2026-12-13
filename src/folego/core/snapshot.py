@@ -189,6 +189,7 @@ class Snapshot:
     gui_tick_delay_ms: float | None = None
     process_scan_ms: float | None = None
     tmpfs_scan_ms: float | None = None
+    cpu_frequency_khz: tuple[int, ...] | None = None
 
     @property
     def ts_iso(self) -> str:

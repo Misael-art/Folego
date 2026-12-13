@@ -59,3 +59,14 @@ def test_helpers_and_mcp_detection_follow_program_names():
     assert agents.is_mcp_server(proc(5, "mcp-remote", 0, ("/x/bin/mcp-remote",)))
     assert not agents.is_mcp_server(proc(6, "bash", 0, ("/bin/bash", "-c", "echo mcp-remote")))
     assert not agents.is_mcp_server(proc(7, "ChatGPT", 0, ("/usr/lib/chatgpt/ChatGPT --type=utility mcp-x",)))
+
+
+def test_nested_agent_does_not_mask_a_sibling_and_cli_packages_are_identified():
+    from folego.core.workload_history import summarize
+    processes = [proc(11, "opencode"), proc(2, "codex", ppid=11), proc(12, "build", ppid=11),
+                 proc(20, "node", args=("node", "/opt/node_modules/@google/gemini-cli/dist/index.js")),
+                 proc(21, "node", args=("node", "-e", "mention /@google/gemini-cli/"))]
+    protected = agents.detect(processes, cwd_fn=lambda pid: None)
+    assert protected.protects(12) and protected.protects(20) and not protected.protects(21)
+    report = summarize([{"agents": agents.footprint(processes)}])
+    assert set(report["agents"]) == {"codex", "opencode", "gemini"}

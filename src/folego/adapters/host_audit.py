@@ -543,6 +543,7 @@ class HostAuditRecorder:
                        thermal_passive_c=snapshot.thermal_passive_c,
                        thermal_critical_c=snapshot.thermal_critical_c,
                        disk_capacity=_disk_capacity())
+        metrics["agent_scopes_partial"] = self._scopes.partial or metrics["agents"] is None
         try:
             # Record metrics before probing slower sources. Each source commits
             # independently, so an interruption retains the completed evidence.

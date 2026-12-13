@@ -26,6 +26,17 @@ MIB = 1024 ** 2
 THERMAL_RECENT_S = 240
 
 
+def _heavy_process(proc):
+    if proc.state == "Z":
+        return False
+    if proc.comm in HEAVY:
+        return True
+    if proc.comm == "java" and "smsforge.ForgeSMS" in proc.cmdline:
+        return any(arg.startswith("-Dsmsforge.session=") for arg in proc.cmdline)
+    return any(arg == "pytest" or arg.endswith(("/pytest", "/pytest.py"))
+               for arg in proc.cmdline[:3])
+
+
 def _state():
     return paths.state_dir() / "foreground-work.json"
 
@@ -155,9 +166,7 @@ def capacity(ram_mib, disk_mib, dest):
         wait.append(previous["state"])
     if snapshot.source("processes").status != "ok":
         unknown.append("Inventário de processos incompleto")
-    busy = sorted({p.comm for p in snapshot.procs if p.state != "Z" and
-                   (p.comm in HEAVY or "pytest" in p.cmdline[:3] or
-                    any(arg.endswith(("/pytest", "/pytest.py")) for arg in p.cmdline[:3]))})
+    busy = sorted({p.comm for p in snapshot.procs if _heavy_process(p)})
     if busy:
         wait.append("Outra carga local: " + ", ".join(busy))
     mem = snapshot.mem

@@ -158,3 +158,28 @@ def test_scope_cpu_requires_same_cgroup_identity_and_monotonic_window(tmp_path, 
     row, = scopes.sample(_snapshot(110))
     assert row["cpu_pct"] == 10 and row["memory_bytes"] == 4096
     assert scopes.sample(_snapshot(500))[0]["cpu_pct"] is None
+
+
+def test_multiple_groups_per_provider_survive_missing_first_member(tmp_path, monkeypatch):
+    from folego.adapters import workload_scopes
+    monkeypatch.setenv("DECKWELLNESS_SYS_ROOT", str(tmp_path))
+    groups = {10: None, 11: "/desktop.scope", 12: "/terminal.scope", 13: "/terminal.scope"}
+    monkeypatch.setattr(workload_scopes, "_member", lambda p, root: groups[p.pid])
+    for name in ("desktop.scope", "terminal.scope"):
+        folder = tmp_path / "fs/cgroup" / name
+        folder.mkdir(parents=True)
+        (folder / "memory.current").write_text("1024")
+        (folder / "cpu.stat").write_text("usage_usec 42")
+    sample = replace(_snapshot(100), procs=tuple(proc(pid, "codex") for pid in groups))
+    tracker = workload_scopes.WorkloadScopes()
+    rows = tracker.sample(sample)
+    assert tracker.partial
+    assert [row["unit"] for row in rows] == ["desktop.scope", "terminal.scope"]
+    assert all(row["observed"] == ["codex"] for row in rows)
+
+
+def test_smsforge_emulation_is_a_heavy_participant():
+    args = ("java", "-Dsmsforge.session=e1", "-cp", "bridge.jar", "smsforge.ForgeSMS")
+    assert workload._heavy_process(proc(10, "java", args=args))
+    assert not workload._heavy_process(proc(10, "java", args=("java", "other")))
+    assert not workload._heavy_process(replace(proc(10, "java", args=args), state="Z"))

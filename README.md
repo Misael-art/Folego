@@ -119,7 +119,11 @@ lento agora**. A aba abre os cinco minutos de cada lado do marcador no mesmo boo
 Mantenha a coleta durante o trabalho para preencher o período posterior. Para
 reabrir o episódio, selecione o marcador e clique em **Ver cinco minutos antes e
 depois**. As amostras mostram espera por CPU, memória e disco, custo do coletor,
-RSS e processos do Codex e do Claude Code/Claude Desktop. A cobertura de I/O indica
+RSS e processos do Codex, Claude, OpenCode, Gemini CLI, Cursor Agent, Copilot
+e Qoder CLI reconhecidos pelo executável ou pacote. A auditoria consulta até
+32 processos principais e 12 grupos distintos dos agentes por amostra.
+Ela identifica grupos com cobertura parcial e mostra a frequência informada
+pelo kernel quando todas as CPUs lógicas têm leitura. A cobertura de I/O indica
 quantos processos tinham duas leituras comparáveis. O consumo do cgroup inclui
 todos os membros do grupo. RSS somada pode contar páginas compartilhadas mais
 de uma vez, e o atraso do timer da GUI mede despacho de eventos.
@@ -418,8 +422,11 @@ externa são sincronizadas com o disco assim que observadas, usando a mesma cole
 Eventos entre leituras podem escapar. A CLI
 `disk timeline` lê até 80 amostras recentes, ou de um boot preservado com
 `--boot-id`. O histórico possui limites de
-4 MiB por boot e 32 MiB no total; ao atingir o limite, a gravação para e o
-registro existente é preservado. A falha de gravação aparece na Central, e
+4 MiB por boot e 32 MiB no total. Ao atingir um limite, o Fôlego preserva os
+arquivos e grava as seis amostras mais recentes de cada um dos dois últimos
+boots afetados em uma janela privada de até 64 KiB. A consulta por boot
+indica cobertura parcial enquanto essa janela fornece as últimas leituras.
+O aviso de saturação aparece na Central, e a
 capacidade a partir de 85% do limite aparece na aba Disco e na CLI. A leitura
 principal da GUI ocorre a cada 5 segundos; o alerta de pressão usa o PSI já
 coletado, exige leituras sustentadas e limita avisos na bandeja a um por tipo
@@ -671,6 +678,32 @@ Problemas reproduzíveis e propostas bem delimitadas são bem-vindos em
 O código do Fôlego é disponibilizado sob a [licença MIT](LICENSE).
 Dependências mantêm suas próprias licenças; veja [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md),
 incluindo os avisos de Qt/PySide6.
+
+### Downloads dos agentes por rede
+
+Em **Opções → Downloads dos agentes por rede**, escolha um perfil e marque
+a caixa para dispensar o download manual acima de 70 MB naquela rede.
+Desmarque para restaurar a regra. **Atualizar redes** consulta os perfis já
+usados do NetworkManager. A lista distingue nomes iguais pelo início do UUID.
+Um perfil Ethernet reutilizado em locais diferentes compartilha a escolha.
+O Fôlego salva localmente apenas os UUIDs das exceções.
+
+A regra se aplica a agentes participantes em projetos que aceitam essa
+exceção. O limite considera o tamanho total de um pacote dividido. A escolha
+atua na decisão de iniciar a transferência. A velocidade em MB/s continua sob
+controle do aplicativo de download. Redes novas, rotas ambíguas, VPN ativa
+detectada, falhas de leitura e Modo Auditor mantêm o padrão manual.
+
+```bash
+folego downloads status
+folego downloads exempt UUID --confirmar
+folego downloads restrict UUID --confirmar
+folego downloads check --json
+```
+
+O agente consulta `check` imediatamente antes da transferência e novamente ao
+trocar de rede. A exceção exige saída zero, `ok: true` e `exempt: true`. Essa
+consulta omite os nomes e identificadores dos perfis.
 
 ### Orientação de cuidado nos agentes
 
