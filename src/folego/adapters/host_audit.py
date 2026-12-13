@@ -706,7 +706,7 @@ def history(*, source=None, boot=None, since=None, until=None, before_id=None, c
 def watch():
     """Foreground collector for a session without the GUI."""
     with InstanceLock():
-        collector = MetricsCollector()
+        collector = MetricsCollector(adaptive=True)
         timeline, audit = HostTimelineRecorder(), HostAuditRecorder()
         collector.collect()  # Prime the CPU deltas used in the first persisted sample.
         while audit_profile.records():

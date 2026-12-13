@@ -42,7 +42,7 @@ def main() -> int:
         from .adapters.host_timeline import HostTimelineRecorder, record_snapshot
 
         def resource_collector():
-            collector = MetricsCollector()
+            collector = MetricsCollector(adaptive=True)
             recorder = HostTimelineRecorder()
 
             def collect():
