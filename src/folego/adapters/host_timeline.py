@@ -203,6 +203,7 @@ class HostTimelineRecorder:
         self._last_mono = -float("inf")
         self._last_fallback = -float("inf")
         self._written = 0
+        self._last_load_evidence = -float("inf")
         self._last_external_power = None
         self._voltage_critical = False
         self.last_error = ""
@@ -217,6 +218,7 @@ class HostTimelineRecorder:
             self._last_mono = -float("inf")
             self._last_fallback = -float("inf")
             self._written = 0
+            self._last_load_evidence = -float("inf")
             self._last_external_power = None
             self._voltage_critical = False
         self._thermal.record(snapshot)
@@ -235,9 +237,17 @@ class HostTimelineRecorder:
             critical = False
         if online is not None and self._last_external_power is not None and online != self._last_external_power:
             events.append("external-power-connected" if online else "external-power-disconnected")
-        if not events and snapshot.mono - self._last_mono < self.interval_s:
+        load_evidence = (snapshot.cpu_frequency_state == "low"
+                         or (snapshot.cpu_busy_frac or 0) >= .85
+                         and (snapshot.process_scan_ms or 0) >= 1000)
+        urgent = load_evidence and snapshot.mono - self._last_load_evidence >= 60
+        if not (events or urgent) and snapshot.mono - self._last_mono < self.interval_s:
             self._remember_power(online, critical)
             return
+        load_event = ("sustained_frequency_drop" if snapshot.cpu_frequency_state == "low"
+                      else "expensive_inventory_under_load")
+        if urgent:
+            self._last_load_evidence = snapshot.mono
         item = None
         try:
             if self.directory.is_symlink():
@@ -256,6 +266,8 @@ class HostTimelineRecorder:
             item = _sample(snapshot)
             if events:
                 item["power_events"] = events
+            if urgent:
+                item["load_event"] = load_event
             raw = (json.dumps(item, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
             if size + len(raw) > _TOTAL_LIMIT:
                 raise _TimelineFull("limite de 32 MiB de histórico alcançado")
@@ -279,7 +291,7 @@ class HostTimelineRecorder:
             finally:
                 os.close(fd)
         except _TimelineFull as exc:
-            if not events and snapshot.mono - self._last_fallback < self.interval_s:
+            if not (events or urgent) and snapshot.mono - self._last_fallback < self.interval_s:
                 return
             self.last_error = str(exc)
             self._last_fallback = snapshot.mono
@@ -288,6 +300,8 @@ class HostTimelineRecorder:
                     item = _sample(snapshot)
                 if events:
                     item["power_events"] = events
+                if urgent:
+                    item["load_event"] = load_event
                 _save_tail(self.directory, item)
                 self._remember_power(online, critical)
                 self.last_error += " · últimas amostras preservadas em janela limitada"
@@ -544,7 +558,7 @@ def summarize_boot_timeline(directory: Path, boot_id: str) -> dict:
               "temperature_c", "temperature_sensor", "thermal_passive_c", "thermal_critical_c",
               "battery_percent", "battery_status", "battery_voltage_uv",
               "battery_voltage_min_design_uv", "battery_current_ua", "battery_power_uw",
-              "external_power_online", "power_events", "top_cpu", "agents", "monitor")
+              "external_power_online", "power_events", "load_event", "top_cpu", "agents", "monitor")
     power_event = next((row for row in reversed(rows)
                         if row.get("schema") == 2 and row.get("power_events")), None)
     return {"quality": quality, "reason": reason,

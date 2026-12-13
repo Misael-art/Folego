@@ -409,3 +409,16 @@ def test_cpu_frequency_coverage_is_explicit(tmp_path):
     assert cpu_frequencies(tmp_path, 2) is None
     (folder / "scaling_cur_freq").write_text("0")
     assert cpu_frequencies(tmp_path, 1) is None
+
+
+def test_priority_load_sample_is_synced_between_periodic_samples(tmp_path, monkeypatch):
+    folder = tmp_path / "timeline"
+    monkeypatch.setattr(host_timeline, "_TOTAL_LIMIT", 1)
+    recorder = HostTimelineRecorder(folder)
+    recorder.record(_snapshot(100))
+    for now in (105, 110):
+        recorder.record(replace(_snapshot(now), cpu_busy_frac=.97, process_scan_ms=2155))
+    rows = read_timeline(folder, boot_id=BOOT)["samples"]
+    assert len(rows) == 2
+    assert rows[-1]["load_event"] == "expensive_inventory_under_load"
+    assert rows[-1]["mono_ns"] == 105 * 10**9
