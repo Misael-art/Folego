@@ -130,6 +130,8 @@ def _host(tmp_path, *, mounts=1):
 
 def _run(argv, timeout):
     assert timeout <= 3
+    if argv[0] == "journalctl" and "--since=-5min" in argv:
+        return 0, "", ""
     if argv[0] == "systemctl" and "list-units" in argv:
         return 0, "codex-quota-panel.service loaded activating auto-restart\n", ""
     if argv[0] == "systemctl":
