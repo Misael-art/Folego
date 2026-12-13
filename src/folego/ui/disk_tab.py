@@ -328,6 +328,11 @@ class HostHealthPanel(QWidget):
                 details.append(f"Maior CPU no pico: {top['name']} ({top['cpu_percent_of_core']:g}% de um núcleo); relação não comprovada")
             self.thermal_detail.setText(" · ".join(details))
             level = "danger" if state in ("danger", "critical") else "warning" if state in ("high", "recent_high") else "ok"
+        if thermal.get("frequency_low"):
+            self.thermal_detail.setText(self.thermal_detail.text() +
+                                        "\nQueda sustentada de frequência sob alta ocupação.")
+            if level == "ok":
+                level = "warning"
         self.thermal_card.setProperty("level", level)
         self.thermal_card.style().unpolish(self.thermal_card)
         self.thermal_card.style().polish(self.thermal_card)

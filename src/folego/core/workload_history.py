@@ -47,6 +47,8 @@ def describe(row):
     if frequencies and all(type(v) is int and v > 0 for v in frequencies):
         lines.append(f"Frequência informada pela CPU · {min(frequencies)/1000:.0f} a "
                      f"{max(frequencies)/1000:.0f} MHz em {len(frequencies)} CPUs lógicas")
+    if row.get("cpu_frequency_state") == "low":
+        lines.append("Queda sustentada de frequência sob alta ocupação.")
     for name, agent in (row.get("agents") or {}).items():
         count = agent["procs"]
         lines.append(f"{name} · {agent['top']} raiz(es), {count} processos · "

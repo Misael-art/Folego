@@ -796,6 +796,7 @@ class MainWindow(QMainWindow):
             self._audit_poller.request()
         self._show_power_status()
         thermal = self._thermal_tracker.observe(snapshot)
+        thermal["frequency_low"] = snapshot.cpu_frequency_state == "low"
         self.disk.show_thermal(thermal)
         self.tray.show_thermal(thermal)
         if not self._paused:

@@ -159,6 +159,7 @@ def _sample(snapshot: Snapshot) -> dict:
                                   if math.isfinite(snapshot.duration_s) and snapshot.duration_s > 0 else None),
             "process_scan_ms": snapshot.process_scan_ms,
             "cpu_busy_frac": snapshot.cpu_busy_frac,
+            "cpu_frequency_state": snapshot.cpu_frequency_state,
             "cpu_frequency_khz": snapshot.cpu_frequency_khz,
             # Sparse: in schema 2, an unlisted source is OK. Old schema has
             # no quality proof at all. This saves space at the fixed 4 MiB cap.
@@ -537,7 +538,7 @@ def summarize_boot_timeline(directory: Path, boot_id: str) -> dict:
         if type(a) is int and type(b) is int and b > a:
             gaps.append(round((b - a) / 1_000_000_000, 2))
     fields = ("at", "mono_ns", "collector_read_ms", "process_scan_ms", "cpu_busy_frac",
-              "cpu_frequency_khz", "source_issues",
+              "cpu_frequency_khz", "cpu_frequency_state", "source_issues",
               "mem_available_kb", "swap_used_kb", "psi_mem_avg10", "psi_mem_avg60",
               "psi_io_avg10", "psi_io_avg60", "psi_cpu_avg10", "psi_cpu_avg60",
               "temperature_c", "temperature_sensor", "thermal_passive_c", "thermal_critical_c",

@@ -12,6 +12,7 @@ from typing import Callable
 
 from .. import paths
 from . import procfs, sysfs, tmpfs as tmpfs_read
+from .cpu_frequency import FrequencyTracker
 from .snapshot import (AppRSS, CpuTimes, ERROR, MISSING, OK, PARTIAL,
                        ProcInfo, Snapshot, SourceQuality)
 
@@ -45,6 +46,7 @@ class MetricsCollector:
     wall_clock: Callable[[], float] = time.time
     ticks_per_sec: int = 0          # 0 = SC_CLK_TCK do host
     cpu_count: int = 0              # 0 = os.cpu_count()
+    _frequency: FrequencyTracker = field(default_factory=FrequencyTracker, init=False, repr=False)
     _prev_mono: float | None = field(default=None, init=False, repr=False)
     _prev_cpu: CpuTimes | None = field(default=None, init=False, repr=False)
     _prev_procs: dict[tuple[int, int], tuple[int, int]] = field(
@@ -199,6 +201,10 @@ class MetricsCollector:
             cpu_busy_frac=cpu_busy_frac,
             cpu_count=cpu_count,
             cpu_frequency_khz=frequencies,
+            cpu_frequency_state=self._frequency.observe(
+                boot=boot_id, now=finished,
+                online=external_power if power_quality.status == OK else None,
+                busy=cpu_busy_frac, frequencies=frequencies),
             process_scan_ms=round(process_scan_ms, 2),
             tmpfs_scan_ms=round(tmpfs_scan_ms, 2),
         )
