@@ -287,6 +287,12 @@ def build_parser() -> argparse.ArgumentParser:
     history.add_argument("--changes", action="store_true", help="focar mudanças e incidentes")
     history.add_argument("--json", action="store_true")
 
+    downloads = commands.add_parser("downloads", help="exceções de download dos agentes por perfil de rede")
+    downloads.add_argument("sub", choices=("status", "check", "exempt", "restrict"))
+    downloads.add_argument("profile", nargs="?", help="UUID do perfil do NetworkManager")
+    downloads.add_argument("--confirmar", action="store_true")
+    downloads.add_argument("--json", action="store_true")
+
     ai = commands.add_parser("ai", help="cotas, diagnóstico e recuperação pelo responsável Web")
     ai.add_argument("sub", choices=["status", "recover-web", "reset-note", "limit-note",
                                     "render-status", "render-software", "render-restore", "care-status", "care-enable", "care-disable",
@@ -3094,6 +3100,29 @@ def _cmd_audit(args):
 
 def _dispatch(ns, argv) -> int:
     """Dispatch without importing Qt in CLI invocations."""
+    if ns.command == "downloads":
+        from .actions import download_networks
+        from .orchestration import CoordinatorBusy
+        try:
+            if ns.sub in ("status", "check"):
+                result = download_networks.status()
+                if ns.sub == "check":
+                    result.pop("networks")
+            elif not ns.confirmar or not ns.profile:
+                return _emit_gate_refusal(ns, "downloads", "Informe UUID e --confirmar", EXIT_NEEDS_CONFIRM)
+            else:
+                result = download_networks.configure(ns.profile, ns.sub == "exempt")
+        except (OSError, ValueError, CoordinatorBusy) as exc:
+            result = dict(ok=False, exempt=False, manual_above_bytes=download_networks.LIMIT_BYTES,
+                          message=f"Restrição mantida nesta consulta. {exc}")
+        if ns.json:
+            print(json.dumps(result, ensure_ascii=False))
+        else:
+            print(result["message"])
+            for row in result.get("networks", []):
+                rule = "exceção" if row["exempt"] else "restrita"
+                print(row["uuid"], row["kind"], row["name"], rule, "· atual" if row["current"] else "")
+        return EXIT_OK if result["ok"] else EXIT_REFUSED
     if ns.command == "audit":
         return _cmd_audit(ns)
     if ns.command == "performance":

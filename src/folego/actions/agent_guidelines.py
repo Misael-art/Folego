@@ -40,21 +40,29 @@ WORKLOAD_GUIDE = ('- Em sessões locais do Codex ou Claude Code, quando o Fôleg
                   'e execute folego session run com as mesmas estimativas e -- COMANDO. '
                   'Use o executável do ambiente gerenciado do Fôlego. A reserva é revalidada no início. '
                   'Se a visão do host for parcial, preserve a sessão e adie a carga.\n')
-BLOCK = ORIGINAL_BLOCK[:-len(END + b'\n')] + WORKLOAD_GUIDE.encode() + END + b'\n'
+WORKLOAD_BLOCK = ORIGINAL_BLOCK[:-len(END + b'\n')] + WORKLOAD_GUIDE.encode() + END + b'\n'
+DOWNLOAD_GUIDE = (
+    '- Quando o projeto aplicar a regra de download manual acima de 70 MB e aceitar exceção por rede, '
+    'consulte folego downloads check --json no host imediatamente antes de cada transferência. '
+    'Só dispense essa regra se a consulta concluir com sucesso e ok e exempt forem ambos true. '
+    'Em caso de troca de rede, consulte novamente. Preserve as demais regras e autorizações.\n')
+BLOCK = WORKLOAD_BLOCK[:-len(END + b'\n')] + DOWNLOAD_GUIDE.encode() + END + b'\n'
+EDITIONS = {1: ORIGINAL_BLOCK, 2: WORKLOAD_BLOCK, 3: BLOCK}
 
 
 def _block(entry):
     edition = entry.get('edition', 1)
-    if type(edition) is not int or edition not in (1, 2):
+    if type(edition) is not int or edition not in EDITIONS:
         raise ValueError('Versão desconhecida da orientação; preservada')
-    return ORIGINAL_BLOCK if edition == 1 else BLOCK
+    return EDITIONS[edition]
 
 
-def _upgrade(before):
+def _upgrade(before, edition):
     raw = _bytes(before)
-    if raw.count(ORIGINAL_BLOCK) != 1 or raw.count(BEGIN) != 1 or raw.count(END) != 1:
+    previous = next((block for n, block in EDITIONS.items() if n < edition and block in raw), None)
+    if previous is None or raw.count(BEGIN) != 1 or raw.count(END) != 1:
         raise ValueError('Orientação anterior divergente; preservada')
-    return _file(raw.replace(ORIGINAL_BLOCK, BLOCK, 1), before['mode'])
+    return _file(raw.replace(previous, EDITIONS[edition], 1), before['mode'])
 
 
 LEGACY_BEGIN = b'<!-- BEGIN HOST RESOURCE CHECK -->'
@@ -197,9 +205,9 @@ class AgentGuidelines:
             entry = next(e for e in row['entries'] if e['path'] == change['path'])
             expected = self._added(entry) if row['enabled'] else self._removed(entry, change['before'])
             if change.get('upgrade') is True:
-                if not row['enabled'] or entry.get('edition') != 2:
+                if not row['enabled'] or entry.get('edition') not in (2, 3):
                     raise ValueError('Atualização de orientação incompatível')
-                expected = _upgrade(change['before'])
+                expected = _upgrade(change['before'], entry['edition'])
             if expected != change['after']:
                 raise ValueError('Efeito não corresponde à orientação identificada')
         return row
@@ -240,9 +248,11 @@ class AgentGuidelines:
         data = _bytes(current)
         if current == entry.get('legacy'):
             return entry['before']
-        if entry.get('edition') == 2 and ORIGINAL_BLOCK in data:
-            # Interruption before this v1 file was upgraded.
-            entry = {**entry, 'edition': 1}
+        for edition, previous in EDITIONS.items():
+            if edition < entry.get('edition', 1) and previous in data:
+                # Interrupted before this file was upgraded.
+                entry = {**entry, 'edition': edition}
+                break
         block = _block(entry)
         added = AgentGuidelines._added(entry)
         if current == added:
@@ -372,11 +382,11 @@ class AgentGuidelines:
                     raw = _bytes(snap) if snap['kind'] == 'file' else b''
                     if raw.count(_block(entry)) != 1 or raw.count(BEGIN) != 1 or raw.count(END) != 1:
                         raise ValueError('Orientação gerenciada mudou; consulta necessária')
-                    if entry.get('edition', 1) == 1:
-                        desired = _upgrade(snap)
+                    if entry.get('edition', 1) < 3:
+                        desired = _upgrade(snap, 3)
                         if len(_bytes(desired)) > 65536:
                             raise ValueError('Diretrizes excedem orçamento de 64 KiB')
-                        entry['edition'] = 2
+                        entry['edition'] = 3
                         changes.append({'path': entry['path'], 'before': snap, 'after': desired, 'upgrade': True})
                 known = {e['path'] for e in entries}
                 for name, client in catalog.items():
@@ -388,7 +398,7 @@ class AgentGuidelines:
                     if BEGIN in raw or END in raw or LEGACY_BEGIN in raw or LEGACY_END in raw:
                         if name not in legacy:
                             raise ValueError('Orientação preexistente sem recibo; preservada')
-                    entry = {'path': name, 'client': client, 'edition': 2,
+                    entry = {'path': name, 'client': client, 'edition': 3,
                              'before': legacy[name][0] if name in legacy else current}
                     if name in legacy:
                         entry['legacy'] = legacy[name][1]

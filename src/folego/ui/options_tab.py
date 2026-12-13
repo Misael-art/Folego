@@ -9,6 +9,13 @@ from .theme import TOKENS, THEMES, choose_theme, on_theme_change, choose_transpa
 
 
 def options_argv(action, target, confirm):
+    if action.startswith("downloads-"):
+        args = [sys.executable, "-m", "folego", "downloads", action.removeprefix("downloads-")]
+        if target:
+            args.append(target)
+        if confirm:
+            args.append("--confirmar")
+        return [*args, "--json"]
     if action.startswith("audit-"):
         return [sys.executable, "-m", "folego", "audit", action.removeprefix("audit-"), "--json"]
     if action.startswith('agent-care-'):
@@ -166,6 +173,17 @@ class OptionsTab(QWidget):
         box.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         self.settings_box = box
         self.build_theme_options()
+        self.network_list = QComboBox()
+        self.network_list.setAccessibleName("Redes conectadas anteriormente")
+        self.network_list.currentIndexChanged.connect(self._select_network)
+        self.network_exempt = QCheckBox("Dispensar o limite de 70 MB nesta rede para os agentes")
+        self.network_exempt.setEnabled(False)
+        self.network_exempt.clicked.connect(self._change_network)
+        self.network_status = QLabel("O limite vale por padrão em todas as redes.")
+        self.network_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.network_status.setWordWrap(True)
+        self.network_refresh = QPushButton("Atualizar redes")
+        self.network_refresh.clicked.connect(self._refresh_networks)
         self.startup_view_choice = QComboBox()
         self.startup_view_choice.setAccessibleName('Modo de abertura do Fôlego')
         for mode, label in STARTUP_VIEWS:
@@ -185,6 +203,8 @@ class OptionsTab(QWidget):
                                                 self.render_restore)),
             ('Cuidado do host pelos agentes', (self.care_choice, care_text,
                                                 self.care_status, self.care_verify)),
+            ("Downloads dos agentes por rede", (self.network_list, self.network_exempt,
+                                                self.network_status, self.network_refresh)),
             ("Operações pendentes", (self.pending, self.operation_id, self.reconcile, self.cancel,
                                      self.operation_status)),
             ("Temporários do Fôlego", (self.retention, self.retain, self.retained_runs,
@@ -343,6 +363,49 @@ class OptionsTab(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self.build_desktop_options()
+        self._refresh_networks()
+
+    def _refresh_networks(self):
+        if not self._stopped and self.network_refresh.isEnabled():
+            self._network_request("status")
+
+    def _select_network(self):
+        row = self.network_list.currentData()
+        self.network_exempt.setEnabled(bool(row))
+        self.network_exempt.setChecked(bool(row and row["exempt"]))
+
+    def _change_network(self, checked):
+        row = self.network_list.currentData()
+        if row and not self._stopped and not self._audit_restricted:
+            self._network_request("exempt" if checked else "restrict", row["uuid"])
+
+    def _network_request(self, action, key=""):
+        for control in (self.network_list, self.network_exempt, self.network_refresh):
+            control.setEnabled(False)
+        self.network_status.setText("Consultando redes…")
+        self.jobs.run("downloads-" + action, key, confirm=bool(key), done=self._show_networks)
+
+    def _show_networks(self, result):
+        if self._stopped:
+            return
+        result = result or {}
+        selected = (self.network_list.currentData() or {}).get("uuid")
+        with QSignalBlocker(self.network_list):
+            self.network_list.clear()
+            for row in sorted(result.get("networks", []), key=lambda r: not r["current"]):
+                label = f"{row['name']} · {row['kind']} · {row['uuid'][:8]}"
+                if row["current"]:
+                    label += " · atual"
+                if row["exempt"]:
+                    label += " · exceção"
+                self.network_list.addItem(label, row)
+                if row["uuid"] == selected:
+                    self.network_list.setCurrentIndex(self.network_list.count() - 1)
+        self.network_list.setEnabled(bool(self.network_list.count()))
+        self.network_refresh.setEnabled(True)
+        self._select_network()
+        self.network_status.setText(result.get("message") or result.get("reason") or
+                                    "Consulta inconclusiva. Atualize antes de repetir.")
 
     def build_desktop_options(self):
         if self._desktop_options: return
