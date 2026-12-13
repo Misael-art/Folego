@@ -32,11 +32,12 @@ passaram. As revisões opcionais foram puladas.
   A linha do tempo saturada já recuperou a última amostra pela janela
   de contingência, com qualidade parcial. Sem ensaio de corte ou de longa
   duração após a instalação.
-- [Rascunho da prévia](https://github.com/Misael-art/Folego/releases/tag/untagged-96d4fe9d83e93a3866c5)
-  com wheel, sdist, fonte e `SHA256SUMS` conferidos no GitHub. A publicação
-  aguarda o avanço autorizado da branch de continuidade
-  `codex/audit-profile` para o SHA da candidata. O hook exige a tag anotada
-  vinculada ao SHA aprovado e já presente nessa branch.
+- [Prévia v0.2.0b21 publicada](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b21)
+  às 20h55 de 13/12, com wheel, sdist, fonte e `SHA256SUMS` conferidos
+  no GitHub. A branch de continuidade `codex/audit-profile` avançou por
+  fast-forward de `dd343ea` até o SHA testado `062dfc5`. A tag anotada
+  `6a7ad67eec3065420ab23e732d44bbeeb8480420` aponta para esse mesmo commit.
+  O PR 17 segue aberto.
 
 ## Reinício, agentes e downloads por rede — 13/12/2026
 
