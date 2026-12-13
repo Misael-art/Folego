@@ -11,6 +11,7 @@ import subprocess
 import time
 import json
 import sys
+from collections import deque
 from concurrent.futures import Future
 
 from PySide6.QtGui import QGuiApplication, QKeySequence, QPainter, QPainterPath, QShortcut
@@ -346,6 +347,8 @@ class MainWindow(QMainWindow):
         self._freshness_timer = QTimer(self)
         self._last_gui_tick = time.monotonic()
         self._gui_tick_delay_ms = None
+        self._gui_delay_samples = deque(maxlen=64)
+        self._gui_delay_peak_ms = None
         self._freshness_timer.setInterval(1000)
         self._freshness_timer.timeout.connect(self._freshness_tick)
         self._freshness_timer.start()
@@ -397,7 +400,8 @@ class MainWindow(QMainWindow):
     def _record_audit(self):
         from dataclasses import replace
         snapshot = self._last_snapshot
-        self._audit_recorder.record(replace(snapshot, gui_tick_delay_ms=self._gui_tick_delay_ms))
+        self._audit_recorder.record(replace(snapshot, gui_tick_delay_ms=self._gui_tick_delay_ms,
+                                            gui_delay_peak_ms=self._gui_delay_peak_ms))
         return self._audit_recorder.error
 
     def _refresh_profile(self):
@@ -733,6 +737,10 @@ class MainWindow(QMainWindow):
         interval = self._freshness_timer.interval()
         self._gui_tick_delay_ms = round(max(0, (now - self._last_gui_tick) * 1000 - interval), 1)
         self._last_gui_tick = now
+        self._gui_delay_samples.append((now, self._gui_tick_delay_ms))
+        while now - self._gui_delay_samples[0][0] > 60:
+            self._gui_delay_samples.popleft()
+        self._gui_delay_peak_ms = max(value for _, value in self._gui_delay_samples)
         self._refresh_freshness(now)
 
     def _refresh_freshness(self, now_mono=None):

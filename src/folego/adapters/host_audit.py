@@ -486,8 +486,23 @@ def _record_source(db, boot, at, name, probe, *, journal=False):
                (name, at, quality, reason, confirmed, old_boot, inventory))
 
 
+def _kwin_reply_ms():
+    """Time a read-only request to the compositor's event loop."""
+    start = time.monotonic()
+    try:
+        result = bounded_command(
+            ("busctl", "--user", "--timeout=400ms", "get-property", "org.kde.KWin",
+             "/KWin", "org.kde.KWin", "showingDesktop"), timeout=.5, max_bytes=1024)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode or result.stdout.strip() not in ("b true", "b false"):
+        return None
+    return round((time.monotonic() - start) * 1000, 1)
+
+
 class HostAuditRecorder:
-    def __init__(self):
+    def __init__(self, *, observe_desktop=False):
+        self.observe_desktop = observe_desktop
         self._last = -float("inf")
         self._last_package = -float("inf")
         self._boot = None
@@ -538,11 +553,16 @@ class HostAuditRecorder:
             self._last_package = mono
         metrics = _sample(snapshot)
         metrics.update(scopes=self._scopes.sample(snapshot), timeline_capacity=self._timeline_capacity(snapshot),
-                       gui_tick_delay_ms=snapshot.gui_tick_delay_ms, cpu_busy_frac=snapshot.cpu_busy_frac,
+                       gui_tick_delay_ms=snapshot.gui_tick_delay_ms,
+                       gui_delay_peak_ms=snapshot.gui_delay_peak_ms,
+                       cpu_busy_frac=snapshot.cpu_busy_frac,
                        process_scan_ms=snapshot.process_scan_ms, tmpfs_scan_ms=snapshot.tmpfs_scan_ms,
                        thermal_passive_c=snapshot.thermal_passive_c,
                        thermal_critical_c=snapshot.thermal_critical_c,
                        disk_capacity=_disk_capacity())
+        if self.observe_desktop and os.environ.get("WAYLAND_DISPLAY") and "KDE" in os.environ.get(
+                "XDG_CURRENT_DESKTOP", "").upper().split(":"):
+            metrics["kwin_reply_ms"] = _kwin_reply_ms()
         metrics["agent_scopes_partial"] = self._scopes.partial or metrics["agents"] is None
         try:
             # Record metrics before probing slower sources. Each source commits

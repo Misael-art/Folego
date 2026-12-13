@@ -54,7 +54,7 @@ def main() -> int:
         win = MainWindow(collector_factory=resource_collector, accessibility_factory=Supervisor,
                          startup_defaults=True,
                          host_guard_factory=lambda: HostObserver(record=True),
-                         audit_recorder=HostAuditRecorder())
+                         audit_recorder=HostAuditRecorder(observe_desktop=True))
         win.start()
         win.show_startup_view()
         try:

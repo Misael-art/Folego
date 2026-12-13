@@ -12,7 +12,7 @@ def _stats(values):
 
 def summarize(rows):
     """Aggregate a *single boot/window*. Missing fields in legacy rows stay missing."""
-    fields = ("gui_tick_delay_ms", "collector_read_ms", "process_scan_ms", "tmpfs_scan_ms", "mem_available_kb", "psi_cpu_avg10", "psi_mem_avg10",
+    fields = ("gui_tick_delay_ms", "gui_delay_peak_ms", "kwin_reply_ms", "collector_read_ms", "process_scan_ms", "tmpfs_scan_ms", "mem_available_kb", "psi_cpu_avg10", "psi_mem_avg10",
               "psi_io_avg10", "temperature_c")
     result = {k: _stats(row.get(k) for row in rows) for k in fields}
     for key in ("cpu_pct", "rss_kb", "io_write_bps"):
@@ -59,6 +59,9 @@ def describe(row):
             measured = agent.get(f"io_{direction}_measured")
             coverage = "desconhecida" if measured is None else f"{measured}/{count}"
             lines.append(f"  {label} {number(agent.get(f'io_{direction}_bps'), 1024)} KiB/s · cobertura {coverage}")
+    if row.get("gui_delay_peak_ms") is not None or "kwin_reply_ms" in row:
+        lines.append(f"Atraso máximo do Fôlego em 60 s: {number(row.get('gui_delay_peak_ms'))} ms · "
+                     f"Resposta D-Bus do KWin: {number(row.get('kwin_reply_ms'))} ms")
     monitor = row.get("monitor") or {}
     lines.append(f"Fôlego · leitura {number(row.get('collector_read_ms'))} ms · "
                  f"RSS {number(monitor.get('rss_kb'), 1024)} MiB · CPU {number(monitor.get('cpu_pct'))}%")
