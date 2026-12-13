@@ -174,7 +174,7 @@ def provider_of(proc: ProcInfo) -> str | None:
     return None
 
 
-def footprint(procs: Iterable[ProcInfo]) -> dict[str, dict]:
+def footprint(procs: Iterable[ProcInfo], *, identities=None) -> dict[str, dict]:
     """Count and size each agent's process trees, for the host history.
 
     Each process belongs to its nearest agent root (itself included), so a Codex
@@ -214,6 +214,8 @@ def footprint(procs: Iterable[ProcInfo]) -> dict[str, dict]:
                                            "cpu_pct": None, "cpu_measured": 0,
                                            "io_read_bps": None, "io_write_bps": None,
                                            "io_read_measured": 0, "io_write_measured": 0})
+        if identities is not None:
+            identities.add((provider, proc.pid, proc.starttime))
         row["procs"] += 1
         row["rss_kb"] += proc.rss_kb
         if proc.cpu_frac is not None:

@@ -618,6 +618,10 @@ class MainWindow(QMainWindow):
         self._wake_screen()
 
     def _pressure_request(self, action, value=None):
+        if action == "publish":
+            value = value, self._last_snapshot
+        elif action == "status":
+            value = self._last_snapshot
         if self._pressure_controller.future is None:
             self._pressure_controller.request(action, value)
         else:
@@ -632,7 +636,7 @@ class MainWindow(QMainWindow):
     def _observe_cooperative_pressure(self, level):
         now = time.monotonic()
         if level:
-            if level != self._relief_level or now - self._pressure_last_sent >= 45:
+            if level != self._relief_level or now - self._pressure_last_sent >= 75:
                 self._pressure_request('publish', 'critical' if level == 2 else 'danger')
                 self._pressure_last_sent = now
                 self._pressure_last_status = now
@@ -814,8 +818,8 @@ class MainWindow(QMainWindow):
         level = {'danger': 1, 'critical': 2}.get(thermal.get('state'), 0)
         if not self._audit_restricted:
             # The request anticipates the cut from the held recent peak.
-            self._observe_cooperative_pressure(
-                {'danger': 1, 'critical': 2}.get(thermal.get('relief'), 0))
+            relief = {'danger': 1, 'critical': 2}.get(thermal.get('relief'), 0)
+            self._observe_cooperative_pressure(max(relief, int(thermal["frequency_low"])))
         if level > self._screen_thermal_level:
             self._wake_screen()
         self._screen_thermal_level = level
