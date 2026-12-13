@@ -1,4 +1,51 @@
-# Passagem para o próximo agente — atualizada em 12/12/2026
+# Passagem para o próximo agente — atualizada em 13/12/2026
+
+## Reinício, agentes e downloads por rede — 13/12/2026
+
+O [diagnóstico e as prioridades](ROADMAP-RESILIENCIA-HOST.md) cobrem 23.431
+amostras e 37 boots. A degradação ficou evidente entre 19h15 e 19h16.
+O corte antes do boot das 19h25 permanece sem causa comprovada. A janela
+privada de contingência preserva os pontos mais recentes quando a linha
+do tempo satura. Conferir após atualização e próximo boot natural a qualidade,
+as lacunas e a frequência por CPU. Comparar o custo do próprio monitor com
+a mediana de leitura dos processos antes de automatizar qualquer alívio.
+
+O código reconhece mais agentes e grupos simultâneos, corrige a proteção de
+descendentes e detecta a emulação Java do SMSForge na admissão. O incremento
+`bb6ae39` usa o histórico de perfis do NetworkManager e grava somente UUIDs
+de exceções. A regra encontrada exige download manual acima de 70 MB.
+O efeito depende de agente participante e projeto que aceite a exceção.
+Não foi identificado limitador de velocidade no Fôlego. Para tratar MB/s,
+identificar primeiro o aplicativo que impõe a taxa. Sem instalação, alteração
+dos outros projetos, liberação de rede pessoal ou reinício da sessão.
+
+No Jupiter com Python 3.14.7 gerenciado, usei `folego session capacity` e
+`folego session run`, um núcleo, cota de CPU de 80% e temporários em disco.
+As suítes completas tiveram 2.048 MiB para memória e reserva de 512 MiB de
+disco. O acompanhamento registrou mais de 8 GiB disponíveis, sem troca
+contínua e temperatura abaixo do ponto preventivo de 90 °C.
+
+- `./dev test` focado em rede, diretrizes, histórico, agentes, admissão,
+  opções, desempenho e auditoria passou 125 testes em 13,22 s no
+  `run-2st6llmf` após corrigir o PID de uma fixture.
+- `./dev test-headless` passou 1.668 com dois pulados em 77,38 s no
+  `run-gdfacrpt`. Depois refinei o orçamento de leitura da janela e o
+  tratamento de preferências grandes. A suíte completa `./dev test` com Qt
+  offscreen passou 2.120 com dois pulados em 311,33 s no `run-zrvwdp9j`.
+  `git diff --check` passou.
+- No KDE/Wayland real, com HOME e XDG descartáveis, a aba Opções listou
+  dois perfis reais. Marcar e desmarcar a rede atual alterou a consulta
+  da CLI de restrita para liberada e de volta a restrita. Não houve
+  transferência real, troca física de rede nem ensaio de corte.
+- QA voltou a 20 espaços. Quatro execuções encerradas, aprovadas e
+  superadas permanecem em `.scratch/dev-tests-reviewed/20261213-resilience`
+  no mesmo volume. Conferir `./dev qa-status` antes do próximo lote.
+
+SHA de código `66cd4571c83f03941659e911f38986e10544fe9b` confirmado no
+[PR 17](https://github.com/Misael-art/Folego/pull/17). Na consulta após o
+envio, os checks de Windows e núcleo estavam em execução, havia trabalhos
+na fila e a revisão opcional Sourcery foi pulada. Conferir o SHA final do
+PR antes de empacotar. Sem merge ou publicação de prévia nesta etapa.
 
 ## Harmonização do pacote e do checkout — 12/12/2026
 
