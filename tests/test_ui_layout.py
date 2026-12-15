@@ -66,6 +66,44 @@ def test_the_window_fits_the_required_sizes(window, qapp, size):
         assert tab.minimumSizeHint().width() <= size[0], window.tabs.tabText(index)
 
 
+def test_options_and_disk_sections_fit_the_small_window(window, qapp):
+    from PySide6.QtCore import QPoint
+
+    sidebar = window.tabs.tabBar()
+    window.resize(800, 600)
+    window.show()
+    window.tabs.setCurrentWidget(window.options)
+    qapp.processEvents()
+    assert sidebar.rect().contains(sidebar.tabRect(window.tabs.indexOf(window.options)))
+    sections = window.options.sections
+    expected = ("Aparência", "Sessão", "Agentes", "Energia", "Diagnóstico")
+    assert tuple(sections.tabText(i) for i in range(sections.count())) == expected
+    assert sections.tabBar().rect().contains(sections.tabBar().tabRect(sections.count() - 1))
+    for index, control in enumerate((window.options.theme_choice, window.options.startup_view_choice,
+                                     window.options.render_status, window.options.screen_energy_choice,
+                                     window.options.audit_choice)):
+        sections.setCurrentIndex(index)
+        qapp.processEvents()
+        assert control.isVisible()
+        assert sections.currentWidget().horizontalScrollBar().maximum() == 0
+
+    window.dashboard.host_button.click()
+    assert window.tabs.currentWidget() is window.disk
+    assert window.disk.host_health.isVisible()
+    window._jump("disco")
+    assert window.disk.refresh_button.isVisible()
+    window.disk.sections.setCurrentIndex(2)
+    assert window.disk.quarantine_list_button.isVisible()
+    assert not window.disk.purge_button.isEnabled()
+
+    window.tabs.setCurrentWidget(window.audit)
+    qapp.processEvents()
+    for widget in (window.audit.table, window.audit.details, window.audit.context_button):
+        assert widget.isVisible()
+        assert window.rect().contains(widget.mapTo(window, QPoint()))
+        assert window.rect().contains(widget.mapTo(window, widget.rect().bottomRight()))
+
+
 @pytest.mark.parametrize("transparency,edge_alpha", [(0, 255), (50, 128)])
 def test_central_window_has_actual_transparent_rounded_corners(window, qapp,
                                                                 transparency, edge_alpha):

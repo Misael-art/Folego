@@ -1,5 +1,23 @@
 # Passagem para o próximo agente — atualizada em 15/12/2026
 
+## Navegação, Opções, Auditoria e Disco — 15/12/2026
+
+- A barra lateral destaca a aba ativa e mantém a explicação de itens
+  bloqueados pelo Modo Auditor. O aviso abre Opções diretamente em Diagnóstico.
+- Opções reúne as preferências em Aparência, Sessão, Agentes, Energia e
+  Diagnóstico. Cada seção tem sua própria rolagem.
+- Auditoria oferece espaço ajustável entre a linha do tempo e os detalhes do
+  registro. Disco organiza saúde do host, análise e quarentena em seções
+  próprias. Os atalhos da Central abrem a seção correspondente.
+- A sintaxe Python e `git diff --check` passaram no Deck. O launcher adiou o
+  lote de interface e o lote de dois testes focados por falta de reserva de RAM
+  após o pico estimado e paginação ativa. Ficam pendentes os testes de
+  geometria, navegação, Modo Auditor e Disco, seguidos de inspeção em
+  KDE/Wayland. A validação anterior da Central consta abaixo.
+- O remoto do PR #17 segue em `5a20c4919f2ca4d7e031c6f4fafb295dbda56798`.
+  A publicação depende de uma sessão GitHub com acesso de escrita. Consumo por
+  agente segue como próximo assunto após a verificação deste lote.
+
 ## Refinamento visual da Central — 15/12/2026
 
 Código `4667c51ad43580e059ce9f502b21457871bb343c` na branch
@@ -15,7 +33,8 @@ Código `4667c51ad43580e059ce9f502b21457871bb343c` na branch
 - O lote de `./dev test` cobriu Central, janela principal, layout, mini,
   compacto e temas em Qt offscreen. Resultado de 173 testes aprovados e
   dois fora do filtro, em 99,31 s, no Python 3.14.7. Log em
-  `.scratch/dev-tests/run-06tds1mb/pytest.log`. A suíte integral do projeto
+  `.scratch/dev-tests-reviewed/20261215-central.xuiaV5Qz/run-06tds1mb/pytest.log`.
+  A suíte integral do projeto
   ficou pendente. O launcher sinalizou paginação ativa durante a admissão.
 - Em KDE/Wayland no Jupiter, Qt 6.12.0 e escala de 135%, o KWin ajustou a
   janela pedida de 800 × 600 para 800 × 553. Com amostras simuladas, o botão

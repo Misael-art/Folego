@@ -284,7 +284,7 @@ class DashboardTab(QWidget):
         self.power_status.setAccessibleName('Alimentação e proteção de energia')
         self.host_button = QPushButton("Ver saúde")
         self.host_button.setAccessibleName("Abrir os detalhes de saúde do host na aba Disco")
-        self.host_button.clicked.connect(lambda: self._jump("disco"))
+        self.host_button.clicked.connect(lambda: self._jump("saude_host"))
         self.copy_button = QPushButton("Copiar diagnóstico")
         self.copy_button.setAccessibleName(
             "Copiar um diagnóstico legível, sem comandos nem credenciais")

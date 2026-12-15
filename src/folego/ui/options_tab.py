@@ -2,7 +2,8 @@
 import sys
 from PySide6.QtCore import Qt, Signal, QSignalBlocker, QTimer
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QLineEdit, QLabel, QPushButton,
-                              QVBoxLayout, QHBoxLayout, QScrollArea, QGroupBox, QLayout, QWidget, QSlider)
+                              QVBoxLayout, QHBoxLayout, QScrollArea, QGroupBox, QWidget, QSlider,
+                              QTabWidget)
 from .tune_jobs import TuneJobs
 from .desktop_preferences import STARTUP_VIEWS, set_startup_view, startup_view
 from .theme import TOKENS, THEMES, choose_theme, on_theme_change, choose_transparency, apply_theme, theme_swatch
@@ -143,6 +144,24 @@ class OptionsTab(QWidget):
                       "e para a unit própria do monitor de entrada; o Fôlego aberto continua na tela.")
         text.setWordWrap(True)
         outer = QVBoxLayout(self)
+        self.sections = QTabWidget()
+        self.sections.setAccessibleName("Categorias de opções")
+        self._section_layouts = {}
+        for title in ("Aparência", "Sessão", "Agentes", "Energia", "Diagnóstico"):
+            area = QScrollArea()
+            area.setAccessibleName(title)
+            area.setWidgetResizable(True)
+            area.setFrameShape(QScrollArea.Shape.NoFrame)
+            content = QWidget()
+            layout = QVBoxLayout(content)
+            layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+            area.setWidget(content)
+            self.sections.addTab(area, title)
+            self._section_layouts[title] = layout
+            if title == "Diagnóstico":
+                self._diagnostics_area = area
+        outer.addWidget(self.sections)
+
         audit_group = QGroupBox("Modo Auditor")
         audit_layout = QVBoxLayout(audit_group)
         self.audit_choice = QCheckBox("Ativar o Modo Auditor")
@@ -165,13 +184,7 @@ class OptionsTab(QWidget):
                         self.audit_history):
             audit_layout.addWidget(control)
         self.show_history()
-        outer.addWidget(audit_group)
-        area = QScrollArea()
-        area.setWidgetResizable(True)
-        content = QWidget()
-        box = QVBoxLayout(content)
-        box.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
-        self.settings_box = box
+        self._section_layouts["Diagnóstico"].addWidget(audit_group)
         self.build_theme_options()
         self.network_list = QComboBox()
         self.network_list.setAccessibleName("Redes conectadas anteriormente")
@@ -194,32 +207,33 @@ class OptionsTab(QWidget):
         self.startup_view_status = QLabel('A escolha vale na próxima abertura do Fôlego.')
         self.startup_view_status.setTextFormat(Qt.TextFormat.PlainText)
         self.startup_view_status.setWordWrap(True)
-        for title, controls in (
-            ('Modo de abertura', (self.startup_view_choice, self.startup_view_status)),
-            ("Início com a sessão", (self.choice, text, self.status, self.verify)),
-            ('Sessão básica do Plasma', (self.basic_choice, basic_text,
+        for section, title, controls in (
+            ("Sessão", 'Modo de abertura', (self.startup_view_choice, self.startup_view_status)),
+            ("Sessão", "Início com a sessão", (self.choice, text, self.status, self.verify)),
+            ("Sessão", 'Sessão básica do Plasma', (self.basic_choice, basic_text,
                                          self.basic_status, self.basic_verify)),
-            ('Abertura do Codex Desktop', (self.render_status, self.render_software,
+            ("Agentes", 'Abertura do Codex Desktop', (self.render_status, self.render_software,
                                                 self.render_restore)),
-            ('Cuidado do host pelos agentes', (self.care_choice, care_text,
+            ("Agentes", 'Cuidado do host pelos agentes', (self.care_choice, care_text,
                                                 self.care_status, self.care_verify)),
-            ("Downloads dos agentes por rede", (self.network_list, self.network_exempt,
+            ("Agentes", "Downloads dos agentes por rede", (self.network_list, self.network_exempt,
                                                 self.network_status, self.network_refresh)),
-            ("Operações pendentes", (self.pending, self.operation_id, self.reconcile, self.cancel,
+            ("Diagnóstico", "Operações pendentes", (self.pending, self.operation_id, self.reconcile, self.cancel,
                                      self.operation_status)),
-            ("Temporários do Fôlego", (self.retention, self.retain, self.retained_runs,
+            ("Diagnóstico", "Temporários do Fôlego", (self.retention, self.retain, self.retained_runs,
                                        self.recover_run_button)),
         ):
             group = QGroupBox(title)
             group_layout = QVBoxLayout(group)
             for widget in controls:
                 group_layout.addWidget(widget)
-            box.addWidget(group)
+            self._section_layouts[section].addWidget(group)
             if controls[0] not in (self.startup_view_choice, self.choice):
                 self._audit_groups.append(group)
-        box.addStretch(1)
-        area.setWidget(content)
-        outer.addWidget(area)
+
+    def show_audit_options(self):
+        self.sections.setCurrentWidget(self._diagnostics_area)
+        self._diagnostics_area.verticalScrollBar().setValue(0)
 
     def show_history(self):
         from ..audit_profile import history_status
@@ -315,7 +329,7 @@ class OptionsTab(QWidget):
         opacity_hint.setWordWrap(True)
         for widget in (self.theme_choice, self.theme_description, self.background_label,
                        self.background_slider, opacity_hint, hint, self.theme_status): layout.addWidget(widget)
-        self.settings_box.addWidget(group)
+        self._section_layouts["Aparência"].addWidget(group)
         self.sync_theme()
         on_theme_change(self, self.sync_theme)
         self.theme_choice.currentIndexChanged.connect(self.change_theme)
@@ -447,7 +461,7 @@ class OptionsTab(QWidget):
         self.test_sound.clicked.connect(lambda: self.sound_preview.emit(self.sound_kind.currentData()))
         preview.addWidget(self.sound_kind, 1); preview.addWidget(self.test_sound)
         layout.addLayout(preview); layout.addWidget(self.sound_status)
-        self.settings_box.insertWidget(1, group)
+        self._section_layouts["Aparência"].addWidget(group)
         screen_group = QGroupBox('Economia da tela · Steam Deck')
         screen_layout = QVBoxLayout(screen_group)
         self.screen_energy_choice = QCheckBox('Apagar a tela interna após inatividade')
@@ -468,7 +482,7 @@ class OptionsTab(QWidget):
         screen_layout.addWidget(self.screen_energy_choice)
         screen_layout.addWidget(self.screen_energy_status)
         screen_layout.addWidget(screen_hint)
-        self.settings_box.insertWidget(0, screen_group)
+        self._section_layouts["Energia"].addWidget(screen_group)
         power_group = QGroupBox('Bateria · perfil de energia')
         power_layout = QVBoxLayout(power_group)
         self.power_guard_choice = QCheckBox('Reduzir o perfil de energia quando a voltagem cair')
@@ -485,7 +499,7 @@ class OptionsTab(QWidget):
         power_hint.setWordWrap(True)
         for widget in (self.power_guard_choice, self.power_guard_status, power_hint):
             power_layout.addWidget(widget)
-        self.settings_box.insertWidget(1, power_group)
+        self._section_layouts["Energia"].addWidget(power_group)
         evidence_group = QGroupBox('Evidência de cortes · diagnóstico')
         evidence_layout = QVBoxLayout(evidence_group)
         self.evidence_choice = QCheckBox('Guardar evidência de cortes abruptos')
@@ -504,7 +518,7 @@ class OptionsTab(QWidget):
         evidence_hint.setWordWrap(True)
         for widget in (self.evidence_choice, self.evidence_status, evidence_hint):
             evidence_layout.addWidget(widget)
-        self.settings_box.insertWidget(2, evidence_group)
+        self._section_layouts["Diagnóstico"].insertWidget(1, evidence_group)
         for effect_group in (screen_group, power_group, evidence_group, group):
             self._audit_groups.append(effect_group)
             effect_group.setEnabled(not self._audit_restricted)

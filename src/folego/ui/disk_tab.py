@@ -15,7 +15,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox,
-                               QPushButton, QScrollArea, QTableWidget,
+                               QPushButton, QScrollArea, QTabWidget, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..actions.disk.planner import fmt_bytes
@@ -431,6 +431,8 @@ class DiskTab(QWidget):
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.status = QLabel("")
         self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        self.status.setAccessibleName("Resultado da operação de disco")
 
         self.refresh_button = QPushButton("Reconsultar o disco")
         self.refresh_button.clicked.connect(self.refresh)
@@ -478,37 +480,47 @@ class DiskTab(QWidget):
 
         self.host_health = HostHealthPanel()
         self.host_health.refresh_requested.connect(self.host_refresh_requested.emit)
-        plan_title = QLabel("Análise do disco")
-        quarantine_title = QLabel("Quarentena reversível")
-        for title in (plan_title, quarantine_title):
-            title.setObjectName("section")
         self.table.hide()
         self.quarantine_table.hide()
-        content = QWidget()
-        layout = QVBoxLayout(content)
-        layout.addWidget(self.host_health)
-        layout.addWidget(self.usage_button, 0, Qt.AlignmentFlag.AlignLeft)
-        layout.addWidget(self.usage_summary)
-        layout.addWidget(self.usage_table)
-        layout.addWidget(plan_title)
-        layout.addWidget(self.summary)
-        layout.addLayout(bar)
-        layout.addWidget(self.table, 2)
-        layout.addWidget(quarantine_title)
-        layout.addWidget(self.quarantine_summary)
-        layout.addLayout(q_bar)
-        layout.addWidget(self.quarantine_table, 1)
-        layout.addWidget(self.purge_button, 0, Qt.AlignmentFlag.AlignLeft)
-        layout.addWidget(self.status)
-        layout.addStretch(1)
 
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setWidget(content)
+        self.sections = QTabWidget()
+        self.sections.setAccessibleName("Seções de disco")
+        self._health_area, health = self._add_section("Saúde do host")
+        health.addWidget(self.host_health)
+        health.addStretch(1)
+
+        self._analysis_area, analysis = self._add_section("Análise")
+        analysis.addWidget(self.summary)
+        analysis.addLayout(bar)
+        analysis.addWidget(self.table, 1)
+        analysis.addWidget(self.usage_button, 0, Qt.AlignmentFlag.AlignLeft)
+        analysis.addWidget(self.usage_summary)
+        analysis.addWidget(self.usage_table, 1)
+
+        _, quarantine = self._add_section("Quarentena")
+        quarantine.addWidget(self.quarantine_summary)
+        quarantine.addLayout(q_bar)
+        quarantine.addWidget(self.quarantine_table, 1)
+        quarantine.addWidget(self.purge_button, 0, Qt.AlignmentFlag.AlignLeft)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.addWidget(self.scroll)
+        outer.addWidget(self.sections)
+        outer.addWidget(self.status)
+
+    def _add_section(self, title):
+        area = QScrollArea()
+        area.setAccessibleName(title)
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        area.setWidget(content)
+        self.sections.addTab(area, title)
+        return area, layout
+
+    def show_section(self, *, analysis=False):
+        self.sections.setCurrentWidget(self._analysis_area if analysis else self._health_area)
 
     def show_host_report(self, report: dict):
         self.host_health.show_report(report)

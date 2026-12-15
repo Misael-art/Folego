@@ -60,7 +60,7 @@ TABS = (("central", "dashboard"), ("ajustes", "tunings"),
         ("desempenho", "performance"), ("órfãos", "orphans"), ("disco", "disk"), ("temporários", "tmpfs"), ("acessibilidade", "accessibility"),
         ("auditoria", "audit"), ("prompts", "custom_prompts"), ("opções", "options"))
 JUMPS = {"memoria": "performance", "ajustes": "tunings", "orfaos": "orphans",
-         "disco": "disk", "tmpfs": "tmpfs", "accessibility": "accessibility"}
+         "disco": "disk", "saude_host": "disk", "tmpfs": "tmpfs", "accessibility": "accessibility"}
 AUDIT_TAB_TIP = ("Indisponível no Modo Auditor, que só observa o host. "
                  "Para usar, desligue o Modo Auditor em Opções.")
 NOTICE_MS = 8000
@@ -286,6 +286,8 @@ class MainWindow(QMainWindow):
 
         self.tabs = QTabWidget()
         self.tabs.setTabBar(SidebarTabBar())
+        self.tabs.tabBar().setObjectName("navigationTabs")
+        self.tabs.tabBar().setAccessibleName("Navegação principal do Fôlego")
         self.tabs.tabBar().disabled_tab_clicked.connect(
             lambda index: self._explain_unavailable(self.tabs.tabText(index)))
         # navegação lateral, como no padrão de painéis de manutenção; os títulos continuam os mesmos
@@ -942,6 +944,8 @@ class MainWindow(QMainWindow):
             return
         index = self.tabs.indexOf(getattr(self, attribute))
         if self.tabs.isTabEnabled(index):
+            if attribute == "disk":
+                self.disk.show_section(analysis=target == "disco")
             self.tabs.setCurrentWidget(getattr(self, attribute))
         else:
             self._explain_unavailable(self.tabs.tabText(index))
@@ -961,6 +965,8 @@ class MainWindow(QMainWindow):
         self._notice_timer.stop()
         self.restriction_notice.hide()
         self._open_options()
+        if self._audit_restricted:
+            self.options.show_audit_options()
 
     def raise_to_user(self):
         if not self.isVisible():
