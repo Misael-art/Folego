@@ -1,4 +1,30 @@
-# Passagem para o próximo agente — atualizada em 14/12/2026
+# Passagem para o próximo agente — atualizada em 15/12/2026
+
+## Refinamento visual da Central — 15/12/2026
+
+Código `4667c51ad43580e059ce9f502b21457871bb343c` na branch
+`codex/thermal-relief-20261126` do [PR 17](https://github.com/Misael-art/Folego/pull/17).
+
+- A Central mostra sensor, leitura e limite térmico junto à ação **Ver processos
+  ativos**. A recomendação usa o mesmo texto do relatório de saúde. A ação
+  navega para Desempenho. A barra de cada cartão acompanha a gravidade, e o
+  medidor de folga usa a cor de destaque do tema.
+- O mini e o compacto compartilham o aviso térmico ou de bateria. Pausa, erro
+  de coleta e amostra antiga têm estados próprios. A Central retira as
+  sugestões quando a amostra perde a validade.
+- O lote de `./dev test` cobriu Central, janela principal, layout, mini,
+  compacto e temas em Qt offscreen. Resultado de 173 testes aprovados e
+  dois fora do filtro, em 99,31 s, no Python 3.14.7. Log em
+  `.scratch/dev-tests/run-06tds1mb/pytest.log`. A suíte integral do projeto
+  ficou pendente. O launcher sinalizou paginação ativa durante a admissão.
+- Em KDE/Wayland no Jupiter, Qt 6.12.0 e escala de 135%, o KWin ajustou a
+  janela pedida de 800 × 600 para 800 × 553. Com amostras simuladas, o botão
+  ficou visível, abriu Desempenho com clique simulado e foi desabilitado na
+  leitura antiga. A captura da barra confirmou normal, atenção, crítico e
+  retorno a normal. Capturas em `.scratch/central-visual.6towhYBU/`.
+  Os testes offscreen também cobriram a geometria solicitada de 800 × 600.
+- A próxima etapa do refinamento visual abrange navegação, Opções, Auditoria
+  e Disco. Consumo por agente fica para o lote seguinte.
 
 ## Consumo por agente no Fôlego — 14/12/2026
 
