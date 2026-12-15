@@ -45,6 +45,7 @@ def available_account(items, now):
 class AIStrip(QWidget):
     def __init__(self, parent=None, *, collect_fn=None, deliveries=None, opener=None, monitor=None):
         super().__init__(parent)
+        self.usage_dialog = None
         self.monitor = monitor or AIMonitor(self, collect_fn=collect_fn, deliveries=deliveries)
         self._owns_monitor = monitor is None
         self.items = self.monitor.items
@@ -233,6 +234,8 @@ class AIStrip(QWidget):
     def options_menu(self, provider):
         menu = QMenu(self.buttons[provider])
         menu.addAction('Atualizar dados', self.refresh)
+        if provider in ('codex', 'web'):
+            menu.addAction('Consumo por agente…', lambda: self.usage(provider, self.display_accounts.get(provider)))
         menu.addAction('Contas, uso e renovação…', lambda: QTimer.singleShot(0, lambda: self.details(provider)))
         menu.addAction('Definir dia da renovação mensal…', lambda: self.billing(provider))
         urls = {'codex': 'https://chatgpt.com/codex/settings/usage',
@@ -243,6 +246,24 @@ class AIStrip(QWidget):
             # The launcher has no deep link or external API; the plan check stays a user click there.
             menu.addAction('Abrir Limits no Codex Web', lambda: self.open_agent('web'))
         return menu
+
+    def usage(self, provider='codex', account=None):
+        from .agent_usage import AgentUsageDialog
+        if self.account_menu is not None:
+            self.account_menu.close()
+        if self.usage_dialog is not None:
+            self.usage_dialog.close()
+        dialog = AgentUsageDialog(self.items, provider, account, self)
+        self.usage_dialog = dialog
+        self.monitor.quotas_ready.connect(dialog.accounts_ready)
+        dialog.finished.connect(self._usage_finished)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _usage_finished(self, _result):
+        if self.sender() is self.usage_dialog:
+            self.usage_dialog = None
 
     def details(self, provider, anchor=None):
         if self.account_menu is not None:
@@ -263,6 +284,7 @@ class AIStrip(QWidget):
         panel.reset_note_requested.connect(lambda p, a: (menu.close(), self.reset_note(p, a)))
         panel.limit_note_requested.connect(lambda p, a: (menu.close(), self.reset_note(p, a, limit=True)))
         panel.refresh_requested.connect(self.refresh)
+        panel.usage_requested.connect(self.usage)
         action = QWidgetAction(menu)
         action.setDefaultWidget(panel)
         menu.addAction(action)
@@ -464,6 +486,8 @@ class AIStrip(QWidget):
         super().hideEvent(event)
 
     def shutdown(self):
+        if self.usage_dialog is not None:
+            self.usage_dialog.close()
         if self.account_menu is not None: self.account_menu.close()
         self.freshness.stop()
         self.reset_blink.stop()

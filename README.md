@@ -202,6 +202,33 @@ Uma cota desconhecida não é tratada como zero. O anel faz uma transição suav
 ao receber um novo percentual; uma cota que volta aparece com uma transição curta
 e a reposição confirmada usa o aviso sonoro existente. Entregas para revisitar
 fazem a borda interna pulsar.
+
+No mini, clique em **Codex** ou **Web** e depois em **Consumo por agente**.
+Também disponível em **Contas e cotas de IA**. Escolha uma conta por origem.
+**Última chamada** mostra o registro mais recente de cada conversa.
+**Ao vivo** compara os contadores a cada 10 s enquanto o painel está aberto.
+Use **Reiniciar medição** antes de uma tarefa. Trocar a conta reinicia apenas
+a medição daquela origem. A parcela indica quanto cada linha representa no
+total estimado visível daquela tabela. Fica oculta se houver faixas ou modelos
+sem tarifa. **Total da conversa** simula o histórico pelo último modelo.
+
+A entrada nova exclui o cache. O cálculo multiplica entrada nova, cache e
+saída pelas respectivas [tarifas Standard Plus/Pro](https://learn.chatgpt.com/docs/pricing?codex-pricing-plans=individual)
+de 14/12/2026, por milhão de tokens. Raciocínio já integra a saída.
+Os créditos são estimativas para comparação local. Plano, velocidade e ferramentas
+podem alterar o débito real. No Web os tokens são aproximados e o túnel pode
+omitir o cache. Nesse caso, **—** significa desconhecido e a faixa simula
+toda a entrada em cache ou toda nova. O painel não atribui a queda da cota
+da conta a um agente nem presume cotas independentes.
+
+A leitura local usa até 32 conversas recentes não arquivadas com consumo por
+origem e os últimos 512 KiB de cada arquivo de sessão. Dados incompletos,
+contadores incompatíveis e trocas de modelo observadas no intervalo ficam
+fora da soma. Modelos sem o prefixo `chatgpt-web/` no perfil Web, ou com esse
+prefixo no instalado, ficam como **sem rota confirmada**. Passe o mouse sobre
+qualquer linha para ver o modelo registrado. Os nomes vêm dos apelidos e nomes das conversas. Use
+**Ocultar nomes** para substituí-los por identificadores curtos.
+
 Quando a resposta final de um agente Codex Web relata
 `McpServerError: Session terminated`, o Fôlego marca a entrega com `!` vermelho,
 mostra aviso na janela e na bandeja disponível e acende a tela se a economia

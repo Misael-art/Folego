@@ -984,6 +984,7 @@ class CompactWindow(QWidget):
             action = self.accounts_menu.addAction(' · '.join([name, status, *extras]))
             action.triggered.connect(lambda checked=False, p=provider: QTimer.singleShot(
                 0, lambda: self.ai_strip.details(p, anchor=self.control_button)))
+        self.accounts_menu.addAction('Consumo por agente…', lambda: self.ai_strip.usage())
 
     def _sync_theme_menu(self):
         for action in self.theme_actions.actions():
