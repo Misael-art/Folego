@@ -1,4 +1,58 @@
-# Passagem para o próximo agente — atualizada em 13/12/2026
+# Passagem para o próximo agente — atualizada em 14/12/2026
+
+## Consumo por agente no Fôlego — 14/12/2026
+
+Código `f995178699bb6db45a04c21204b77306e0c78173` confirmado no
+[PR 17](https://github.com/Misael-art/Folego/pull/17). Na consulta do SHA de código, dois checks passaram,
+dois estavam em execução, seis na fila e dois opcionais foram pulados.
+Sem merge ou nova release. Checkout Folego sem escopo próprio do ai-memory.
+Continuidade neste arquivo. RTK ausente no PATH.
+
+- No mini, **Codex** ou **Web** → **Consumo por agente**. O menu **Contas e
+  cotas de IA** também abre a comparação. Cada tabela respeita a conta
+  selecionada no inventário existente. A leitura local em segundo plano usa
+  índice SQLite e eventos `token_count`. Não reler históricos inteiros ou
+  usar o título bruto da primeira mensagem. Ver limites e tarifas no README.
+- `cached_input_tokens` já integra a entrada. A saída já inclui raciocínio.
+  O túnel 6.2.2 pode emitir estimativas sem cache discriminado, que aparecem
+  com zero no registro. Nesse caso, usar faixa com a entrada inteira em cache
+  ou toda nova. Excluir da soma as rotas divergentes do perfil.
+  A parcela compara apenas linhas precificadas sem faixas da mesma tabela.
+  O saldo do plano não informa o débito exato de cada conversa.
+- Jupiter, Linux, Python 3.14.7, Qt 6.12.0. Execuções sequenciais com o
+  launcher participante do Fôlego, reserva de 460 MiB de RAM e 180 MiB de disco
+  para cada operação. Adiados os lotes durante paginação e cargas concorrentes.
+  Registro de raízes cheio, reutilizada a raiz do projeto em
+  `.dev/runtime/general/folego-jobs`. Três execuções antigas aprovadas e
+  superadas, sem consumidores ou locks ativos, preservadas por movimentação
+  para `.scratch/dev-tests-reviewed/20261214-agents`.
+- `./dev test-headless tests/test_agent_usage.py tests/test_ai_accounts.py tests/test_ai_sessions.py`
+  com 77 aprovados em 0,67 s (`run-fpuigy0o`).
+  `./dev test tests/test_ui_agent_usage.py tests/test_ui_ai_account_panel.py tests/test_ui_mini_ai_strip.py tests/test_ui_compact.py tests/test_ui_ai_quota_rings.py tests/test_agent_usage.py`
+  com 89 aprovados em 28,45 s (`run-fvrh83kx`). Suíte completa local não repetida.
+- Qt offscreen em 762 × 560. Na primeira simulação Wayland o menu fechou
+  antes do segundo clique. Repetição com os componentes no mesmo pai,
+  como no compacto, e eventos Qt no botão do mini e no botão de consumo.
+  Janela exposta em KDE Wayland a 1180 × 740 com pacote instalado, controles
+  de conta alimentados pelo inventário local e disponibilidade do mini simulada.
+  Leitura real dos dois perfis, três períodos, reinício e reabertura pelo Web.
+  Amostra de 30 s com quatro conversas nativas ativas e nenhuma variação Web
+  observada. Sem envio de mensagem. Não mede cobrança, autenticação ou tráfego
+  do túnel. Capturas e dados de uso permanecem fora do Git.
+- Pacote local `0.2.0b21+agentes.f995178699`, criado offline a partir do
+  commit acima, 223 arquivos de execução conferidos. A primeira ativação
+  reverteu para b21 por processos auxiliares no instante da inspeção de 2 s.
+  Recibo da tentativa preservado. Na repetição, a ativação aguardou os auxiliares
+  terminarem antes de aplicar a mesma verificação de identidade e cgroup.
+  Interface ativa com recibo confirmado, atalhos da área de trabalho, menu
+  e autostart apontando para o pacote. Monitor de entrada com mesmo PID e
+  instante de início, 33 de 33 processos acompanhados preservados na troca.
+  Para reversão, verificar o recibo e os três arquivos `*-before.desktop` na
+  pasta da versão em `~/.local/share/folego/releases/`. Restaurar somente as
+  entradas gerenciadas correspondentes à versão ativa, recarregar as units
+  do usuário e reiniciar apenas `app-folego@autostart.service`. Manter o
+  ambiente anterior da b21. Rever os checks do PR antes de qualquer marco de
+  distribuição e revalidar as tarifas se houver mudança.
 
 ## Prévia 0.2.0b21 ativa no Jupiter — 13/12/2026
 
