@@ -1253,31 +1253,30 @@ class CompactWindow(QWidget):
         signal = signal or title_signal.compute(snapshot)
         self.signal_label.setText(signal.text)
         from .dashboard_tab import headroom_pct
-        self.gauge.set_state(headroom_pct(snapshot), signal.level)
-        from .dashboard_tab import VERDICT
-        verdict, role = VERDICT.get(signal.level, VERDICT["unknown"])
-        self.status_label.setText(verdict)
-        themed_style(self.status_label, lambda: f"color:{getattr(TOKENS, role)};font-weight:600;")
+        valid = not (self._paused or signal.unavailable_label)
+        self.gauge.set_state(headroom_pct(snapshot) if valid else None,
+                             signal.level if valid else "unknown")
         memory = "RAM —"
         self.free_label.setText("RAM sem leitura")
-        if snapshot.mem is not None and snapshot.mem.mem_total_kb > 0:
+        if valid and snapshot.mem is not None and snapshot.mem.mem_total_kb > 0:
             used = 1 - snapshot.mem.mem_available_kb / snapshot.mem.mem_total_kb
             memory = f"RAM {used * 100:.0f}%"
             free = snapshot.mem.mem_available_kb / title_signal.MB
             self.free_label.setText(f"{title_signal.fmt1(free)} GB livres")
-        cpu = "CPU —" if snapshot.cpu_busy_frac is None else f"CPU {snapshot.cpu_busy_frac * 100:.0f}%"
+        cpu = (f"CPU {snapshot.cpu_busy_frac * 100:.0f}%"
+               if valid and snapshot.cpu_busy_frac is not None else "CPU —")
         swap = "Swap ?" if not snapshot.swap_known else "Swap —"
-        if snapshot.swap_known and snapshot.swap_total_kb:
+        if valid and snapshot.swap_known and snapshot.swap_total_kb:
             swap = f"Swap {snapshot.swap_used_kb * 100 // snapshot.swap_total_kb}%"
         measured = [v for v in snapshot.tmpfs if v.quality == "ok" and v.total_bytes]
-        temp = f"Tmp {max(v.used_frac for v in measured) * 100:.0f}%" if measured else "Tmp —"
-        thermal = '— °C' if snapshot.temperature_c is None else f'{snapshot.temperature_c:.0f} °C'
-        if snapshot.temperature_c is not None and snapshot.temperature_sensor == 'acpitz':
+        temp = f"Tmp {max(v.used_frac for v in measured) * 100:.0f}%" if valid and measured else "Tmp —"
+        thermal = f'{snapshot.temperature_c:.0f} °C' if valid and snapshot.temperature_c is not None else '— °C'
+        if valid and snapshot.temperature_c is not None and snapshot.temperature_sensor == 'acpitz':
             thermal = f'ACPI {thermal}'
-        fan = '— RPM' if snapshot.fan_rpm is None else f'{snapshot.fan_rpm} RPM'
+        fan = f'{snapshot.fan_rpm} RPM' if valid and snapshot.fan_rpm is not None else '— RPM'
         self._detail_values = memory, cpu, thermal, fan, swap, temp
         self._render_details()
-        self._show_battery(snapshot)
+        self._show_battery(snapshot if valid else None)
         self.detail_label.setToolTip('CPU = uso agregado dos núcleos'
                                      + '\nTemperatura · ' + (snapshot.temperature_sensor or 'sensor não disponível')
                                      + (' (zona do sistema; não confirma temperatura da CPU)'
@@ -1285,7 +1284,7 @@ class CompactWindow(QWidget):
                                      + '\nCooler · ' + (snapshot.fan_sensor or 'RPM indisponível neste host')
                                      + '\nTmp = ocupação dos temporários em memória')
         alerts = []
-        for volume in snapshot.tmpfs:
+        for volume in snapshot.tmpfs if valid else ():
             if volume.quality != "ok":
                 alerts.append(f"{volume.path}: capacidade desconhecida")
             elif volume.is_runtime and (volume.used_frac >= .9 or
@@ -1294,10 +1293,10 @@ class CompactWindow(QWidget):
         degraded = [item.name for item in snapshot.sources
                     if item.status != "ok" and not (item.name in ('battery', 'external_power')
                                                     and item.status == 'missing')]
-        if degraded:
+        if valid and degraded:
             alerts.append("Coleta parcial: " + ", ".join(degraded[:3]))
         if signal.level == "unknown":
-            alerts.append("Leitura desconhecida/antiga; aguardando nova observação")
+            alerts.append(signal.text.removeprefix("Fôlego ⚪ · "))
         self.alert_label.setText("\n".join(alerts))
         self.alert_label.setVisible(bool(alerts))
         self._mini_latest = (snapshot, signal, tuple(alerts))
@@ -1313,7 +1312,7 @@ class CompactWindow(QWidget):
         verdict, role = VERDICT.get(signal.level, VERDICT['unknown'])
         verdict = {'Saudável': 'OK', 'Desconhecido': 'Sem dados'}.get(verdict, verdict)
         stale = snapshot.is_stale(thresholds.stale_after_s)
-        valid = not stale and not self._paused
+        valid = not (stale or self._paused or signal.unavailable_label)
         temperature = (snapshot.temperature_c if valid and
                        snapshot.source('temperature').status == 'ok' else None)
         if temperature is not None and not math.isfinite(temperature):
@@ -1346,20 +1345,20 @@ class CompactWindow(QWidget):
             thermal_notes.append(f'Bateria em {snapshot.battery.percent}%, descarregando')
         if self._paused:
             verdict, role = 'Pausado', 'muted'
-        elif temperature is not None and limit is not None and temperature >= limit - thresholds.thermal_margin_c:
+        elif signal.unavailable_label:
+            verdict, role = signal.unavailable_label, 'muted'
+        elif temperature_role == 'danger':
             if snapshot.thermal_critical_c is not None and temperature >= snapshot.thermal_critical_c:
                 verdict, role = 'Crítico', 'danger'
-            elif limit is not None and temperature >= limit:
+            else:
                 verdict, role = 'Calor alto', 'danger'
-            elif limit is not None and temperature >= limit - thresholds.thermal_margin_c:
-                verdict, role = 'Quente', 'warning'
         elif battery_sag:
             verdict, role = f'Bateria {voltage_text(snapshot.battery)}', 'danger'
         elif battery_low:
             verdict, role = f'Bateria {snapshot.battery.percent}%', 'danger'
-        self.mini_status.setText(f'● {verdict}')
-        self.mini_status.setAccessibleName(f'Estado do Fôlego: {verdict}')
-        themed_style(self.mini_status, lambda: f'color:{getattr(TOKENS, role)};font-weight:700;')
+        elif temperature_role == 'warning' and role != 'danger':
+            verdict, role = 'Quente', 'warning'
+        self._set_reading_status(verdict, role)
         cpu = (snapshot.cpu_busy_frac if valid and snapshot.source('cpu').status == 'ok'
                else None)
         memory = (snapshot.mem if valid and snapshot.source('meminfo').status == 'ok'
@@ -1421,8 +1420,16 @@ class CompactWindow(QWidget):
             f'{self.mini_temperature.accessibleDescription()} · {thermal_detail}'
             + ('\nZona térmica do sistema (ACPI)' if source == 'ACPI' else ''))
         self.mini_status.setToolTip('\n'.join([signal.text, *thermal_notes, *alerts]))
+        self.status_label.setToolTip(self.mini_status.toolTip())
         if self._dock_mode == 'mini' and self.feedback_label.isVisible():
             self._show_mini_feedback(self.feedback_label.text())
+
+    def _set_reading_status(self, verdict, role):
+        self.status_label.setText(verdict)
+        themed_style(self.status_label, lambda: f'color:{getattr(TOKENS, role)};font-weight:600;')
+        self.mini_status.setText(f'● {verdict}')
+        self.mini_status.setAccessibleName(f'Estado do Fôlego: {verdict}')
+        themed_style(self.mini_status, lambda: f'color:{getattr(TOKENS, role)};font-weight:700;')
 
     def _set_mini_metric(self, label, text, role, *, color=None):
         state = {'ok': 'Normal', 'warning': 'Atenção', 'danger': 'Crítico',
@@ -1497,7 +1504,8 @@ class CompactWindow(QWidget):
         return f'color:{self._battery_color()};font-weight:700;'
 
     def _show_battery(self, snapshot, *, now_mono=None):
-        battery = (snapshot.battery if snapshot.source('battery').status == 'ok'
+        battery = (snapshot.battery if snapshot is not None and not self._paused
+                   and snapshot.source('battery').status == 'ok'
                    and not snapshot.is_stale(15.0, now_mono) else None)
         if battery is None:
             self._battery_text = self._voltage_text = ''
@@ -1576,9 +1584,7 @@ class CompactWindow(QWidget):
         self._render_mode()
         if changed:
             state = 'Pausado' if paused else 'Aguardando'
-            self.mini_status.setText(f'● {state}')
-            self.mini_status.setAccessibleName(f'Estado do Fôlego: {state}')
-            themed_style(self.mini_status, lambda: f'color:{TOKENS.muted};font-weight:700;')
+            self._set_reading_status(state, 'muted')
             for label, text in ((self.mini_cpu, '—'),
                                 (self.mini_temperature, '— °C'),
                                 (self.mini_memory, '—'), (self.mini_battery, '—')):

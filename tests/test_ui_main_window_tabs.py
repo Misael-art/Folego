@@ -68,11 +68,13 @@ def test_collection_failure_and_monitoring_pause_remove_old_green_health(window)
     view.show_error("permission denied")
     assert view._last_signal.level == "unknown"
     assert "permission denied" in view.windowTitle()
+    assert "Coleta indisponível" in view.dashboard.headline.text()
     view.apply_snapshot(snap())
     assert view._last_signal.level == "green"
     view.pause_watching()
     assert view._last_signal.level == "unknown"
     assert "monitoramento pausado" in view.windowTitle()
+    assert "Monitoramento pausado" in view.dashboard.headline.text()
     view.apply_snapshot(snap())  # a sample already queued before pause
     assert view._last_signal.level == "unknown"
 
@@ -160,6 +162,34 @@ def test_memory_primary_action_opens_a_real_investigation_tab(window):
     assert "Dar fôlego" in window.dashboard.primary_button.text()
     window.dashboard.primary_button.click()
     assert window.tabs.currentWidget() is window.performance
+
+
+def test_thermal_action_stays_visible_at_800_by_600_and_opens_performance(window, qapp):
+    import time
+    from dataclasses import replace
+
+    from PySide6.QtCore import QPoint
+
+    window.resize(800, 600)
+    window.show()
+    sample = replace(snap(apps=()), mono=time.monotonic(), temperature_c=101,
+                     temperature_sensor="acpitz", thermal_passive_c=100,
+                     thermal_critical_c=105)
+    window.apply_snapshot(sample)
+    qapp.processEvents()
+    tab = window.dashboard
+    button = tab.primary_button
+    assert "ACPI 101 °C atingiu o limite passivo 100 °C" in tab.hero_alert.text()
+    assert button.text() == "Ver processos ativos"
+    assert button.toolTip() == tab.hero_alert.text() == tab.rows[0].suggestion.text
+    assert tab.hero_alert.isVisible() and button.isVisible()
+    assert tab.hero_alert.mapTo(window, QPoint()).y() < button.mapTo(window, QPoint()).y()
+    assert window.rect().contains(button.mapTo(window, button.rect().bottomRight()))
+    button.click()
+    assert window.tabs.currentWidget() is window.performance
+    window._refresh_freshness(now_mono=sample.mono + 30)
+    assert "Leitura antiga" in tab.headline.text()
+    assert not button.isEnabled() and tab.rows == [] and tab.gauge.value is None
 
 
 def test_dragging_the_memory_action_does_not_start_a_flow(window, qapp):

@@ -4,6 +4,8 @@ The panel receives plain data and a jump callback — it never measures, never
 reads /proc and never mutates. That boundary is the test: a suggestion click
 only changes which tab is visible.
 """
+import time
+
 import pytest
 
 from PySide6.QtCore import QCoreApplication, QEvent
@@ -18,7 +20,8 @@ def snap(*, available_kb=5_000_000, total_kb=14_374_304, psi10=0.0,
          swap_used_kb=0, swap_total_kb=7_208_724, self_rss_kb=96_000,
          apps=(AppRSS("edge", 3 * 1024 * 1024, 21),), errors=(),
          tmpfs=(), sources=()):
-    return Snapshot(ts=0.0, mem=MemInfo(total_kb, available_kb),
+    return Snapshot(ts=0.0, mono=time.monotonic() if sources else 0,
+                    mem=MemInfo(total_kb, available_kb),
                     swap_used_kb=swap_used_kb, swap_total_kb=swap_total_kb,
                     pressure_memory=Pressure(psi10, psi10, psi10, 0),
                     pressure_io=None, pressure_cpu=None, load=None,
@@ -125,6 +128,7 @@ def test_full_runtime_recommends_the_temporaries_tab(panel):
         "/run/user/1000", "tmpfs", 1000, 1000, 0, is_runtime=True),)))
     assert view.gauge.verdict == "Crítico"
     assert view.rows[0].target == "tmpfs"
+    assert view.primary_button.text() == "Abrir temporários"
     view.primary_button.click()
     assert jumps == ["tmpfs"]
     assert "dentro do orçamento" not in view.primary_button.text()
@@ -134,10 +138,14 @@ def test_missing_or_stale_memory_never_gets_a_healthy_empty_state(panel):
     from dataclasses import replace
     from folego.core.snapshot import SourceQuality
     view, _ = panel
-    for sample in (replace(snap(apps=()), mem=None),
-                   replace(snap(apps=()), mono=1, sources=(SourceQuality("meminfo", "ok"),))):
+    observed = snap(apps=(), sources=(SourceQuality("meminfo", "ok"),))
+    for sample, heading in ((replace(snap(apps=()), mem=None), "Coleta indisponível"),
+                            (replace(observed, mono=0), "Coleta indisponível"),
+                            (replace(observed, mono=1), "Leitura antiga")):
         view.show_snapshot(sample)
+        assert heading in view.headline.text()
         assert view.gauge.verdict == "Desconhecido"
+        assert not view.primary_button.isEnabled()
         assert "dentro do orçamento" not in view.no_recommendations.text()
         assert "dados válidos" in view.primary_button.text()
 
@@ -315,13 +323,20 @@ def test_headroom_is_the_smallest_free_share_and_unknown_without_data():
 
 
 def test_gauge_and_cards_say_the_level_in_words(panel):
+    from folego.ui.theme import TOKENS
+
     tab, _ = panel
+    tab.show_snapshot(snap())
+    memory = tab.cards["memoria"]
+    assert memory.bar.property("level") == "ok"
     tab.show_snapshot(snap(available_kb=1_000_000, swap_used_kb=6_800_000))
     assert tab.gauge.verdict == "Crítico"
-    assert "Crítico" in tab.gauge.accessibleDescription() and "folga" in tab.gauge.accessibleDescription()
-    memory = tab.cards["memoria"]
+    assert "Crítico" in tab.headline.text()
+    assert tab.gauge.accessibleDescription() == f"{tab.gauge.value}% de folga"
+    assert tab.gauge.color == TOKENS.accent
     assert memory.value.text() == "93%" and memory.detail.text().startswith("crítico")
     assert memory.property("level") == "danger"
+    assert memory.bar.property("level") == "danger"
     assert tab.cards["swap"].detail.text().startswith("crítico")
     assert tab.cards["cpu"].value.text() == "—"
     assert "menor folga" in tab.verdict_line.text()

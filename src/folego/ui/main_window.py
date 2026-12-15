@@ -761,7 +761,9 @@ class MainWindow(QMainWindow):
         if self._paused or self._collection_error:
             reason = ("monitoramento pausado; saúde não comprovada" if self._paused
                       else f"falha de coleta: {self._collection_error}")
-            signal = title_signal.TitleSignal("unknown", "⚪", f"Fôlego ⚪ · {reason}")
+            label = "Monitoramento pausado" if self._paused else "Coleta indisponível"
+            signal = title_signal.TitleSignal("unknown", "⚪", f"Fôlego ⚪ · {reason}",
+                                              unavailable_label=label)
         elif snapshot.mono > 0 and snapshot.age_s(now) > self._thresholds.stale_after_s:
             signal = title_signal.compute(snapshot, self._thresholds, now_mono=now)
         else:

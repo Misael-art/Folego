@@ -344,10 +344,15 @@ def test_mini_bar_is_one_line_and_every_form_has_a_direct_route(qapp):
     view.show_snapshot(hot)
     assert 'Crítico' in view.mini_status.text()
     assert 'Limite térmico crítico' in view.mini_status.toolTip()
+    assert view.status_label.text() == 'Crítico'
+    view.show_snapshot(replace(hot, temperature_c=101))
+    assert view.mini_status.text() == '● Calor alto'
+    assert view.status_label.text() == 'Calor alto'
     low = replace(sample, battery=BatteryInfo(9, 'Discharging'),
                   sources=sample.sources + (SourceQuality('battery', 'ok'),))
     view.show_snapshot(low)
     assert 'Bateria 9%' in view.mini_status.text()
+    assert view.status_label.text() == 'Bateria 9%'
     view._shortcut_result('Posicionamento não confirmado')
     assert 'Aviso' in view.mini_status.text()
     assert 'Posicionamento não confirmado' in view.mini_status.toolTip()
@@ -405,6 +410,9 @@ def test_mini_bar_hides_stale_values_and_wayland_requests_confirmed_move(qapp, m
     assert view.mini_cpu.text() == '—'
     assert view.mini_temperature.text() == '— °C'
     assert view.mini_memory.text() == '—'
+    assert view.mini_status.text() == '● Leitura antiga'
+    assert view.status_label.text() == 'Leitura antiga'
+    assert view.gauge.value is None
     assert all(label.property('level') == 'muted' for label in
                (view.mini_cpu, view.mini_temperature, view.mini_memory))
     view.set_dock_mode('right')

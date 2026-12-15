@@ -225,13 +225,13 @@ QPushButton#primary:disabled {{
     color: {TOKENS.muted};
     border-color: {TOKENS.border};
 }}
-QFrame#card[level="warning"] QProgressBar::chunk {{
+QProgressBar[level="warning"]::chunk {{
     background: {TOKENS.warning};
 }}
-QFrame#card[level="danger"] QProgressBar::chunk {{
+QProgressBar[level="danger"]::chunk {{
     background: {TOKENS.danger};
 }}
-QFrame#card[level="ok"] QProgressBar::chunk {{
+QProgressBar[level="ok"]::chunk {{
     background: {TOKENS.ok};
 }}
 QLabel#headline {{
