@@ -1,4 +1,46 @@
-# Passagem para o próximo agente — atualizada em 15/12/2026
+# Passagem para o próximo agente — atualizada em 16/12/2026
+
+## Entrada e microfone no Jupiter — 16/12/2026
+
+Código `6e76299c82d1d1f4418f79a40b02db59ba67899a` confirmado no
+[PR 17](https://github.com/Misael-art/Folego/pull/17), incluindo a correção
+de Opções em `71cd96e` e os três commits locais de interface anteriores.
+Na consulta desse SHA, Windows, Qt e CLI estavam em andamento, havia jobs
+em fila e o Sourcery foi pulado. Sem merge ou publicação de versão.
+
+- KWin 6.8.2 em Wayland, modo 1, provedor disponível e tela de toque
+  enumerada. A janela do widget chegou a deter o foco. O teste de abertura
+  reproduziu erro de inventário em desktop-placement antes do posicionamento.
+  O script privado agora dura só durante a operação. A lista Order do KWin
+  é preservada. Sem ydotool e ydotoold neste host, a entrada privada usa
+  uinput com confirmação do KWin. Nenhum dispositivo físico capturado.
+- Na sessão real, o campo Qt descartável manteve o foco e recebeu a tecla A
+  minúscula pelo botão do teclado do Fôlego a 135%. A prova final leu a regra
+  existente, vetou gravações e simulou apenas a recarga da configuração.
+  Um ensaio intermediário bloqueou o próprio D-Bus no adaptador de teste.
+  Evidência local em `.scratch/qa-keyboard.py`. Faltam toque físico, painel
+  nativo, Codex e barra do navegador. Ver [Acessibilidade](ACESSIBILIDADE.md).
+- A fonte física padrão estava em 85%, Echo em 88% e mic-biglinux em 100%.
+  O filtro de voz estava configurado e o histórico mostrava ciclos do AEC.
+  Sem gravação ou prova causal do corte. O cartão Microfone pode oferecer
+  ajuste manual do Echo para 85% com confirmação, diário e releitura. Ganhos
+  atuais preservados. Testar frase longa pela entrada do aplicativo. Não se
+  ampliaram os efeitos do monitor automático.
+- Python 3.14.7, Qt offscreen, launcher participante com um job, até 750 MiB
+  de RAM e 120 MiB de disco estimados, reserva de 4 GiB e 10 GiB. Temperatura
+  observada até 79 °C, limite preventivo 90 °C. Houve paginação e adiamentos.
+  Cinco execuções aprovadas e superadas foram preservadas no mesmo volume
+  em `.scratch/dev-tests-reviewed/20261216-input`.
+- `./dev test` em acessibilidade, áudio, perfis, mapa, teclado, atalhos,
+  regras do KWin, janela, opções, layout, auditoria, Central e compacto.
+  A primeira falha em Opções após 264 aprovações revelou a importação ausente
+  de QLayout. No lote ampliado `run-wweovdhb`, 404 aprovações e uma falha
+  por chamada de método inexistente no teste. Corrigida a chamada para
+  `jump_to`, sem retirar as verificações. `./dev test tests/test_ui_layout.py`
+  passou os 10 testes no `run-399ychfx`. `git diff --check` passou.
+- A interface instalada continua na versão local b21+agentes.f995178699.
+  Ativação pendente de autorização para reiniciar a interface. Preservar o
+  monitor, a sessão e o pacote anterior com seus recibos de reversão.
 
 ## Navegação, Opções, Auditoria e Disco — 15/12/2026
 
