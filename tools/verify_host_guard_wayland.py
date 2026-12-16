@@ -94,7 +94,8 @@ def main() -> int:
     QTest.mouseClick(win.dashboard.host_button, Qt.MouseButton.LeftButton)
     app.processEvents()
     assert win.tabs.currentWidget() is win.disk
-    area = win.disk.scroll
+    assert win.disk.host_health.isVisible()
+    area = win.disk.sections.currentWidget()
     assert area.horizontalScrollBar().maximum() == 0
     assert area.verticalScrollBar().maximum() > 0
     guide_button = next(button for button in win.disk.host_health.findChildren(QPushButton)
