@@ -3,7 +3,7 @@ import sys
 from PySide6.QtCore import Qt, Signal, QSignalBlocker, QTimer
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QLineEdit, QLabel, QPushButton,
                               QVBoxLayout, QHBoxLayout, QScrollArea, QGroupBox, QWidget, QSlider,
-                              QTabWidget)
+                              QTabWidget, QLayout)
 from .tune_jobs import TuneJobs
 from .desktop_preferences import STARTUP_VIEWS, set_startup_view, startup_view
 from .theme import TOKENS, THEMES, choose_theme, on_theme_change, choose_transparency, apply_theme, theme_swatch

@@ -90,7 +90,7 @@ def test_options_and_disk_sections_fit_the_small_window(window, qapp):
     window.dashboard.host_button.click()
     assert window.tabs.currentWidget() is window.disk
     assert window.disk.host_health.isVisible()
-    window._jump("disco")
+    window.jump_to("disco")
     assert window.disk.refresh_button.isVisible()
     window.disk.sections.setCurrentIndex(2)
     assert window.disk.quarantine_list_button.isVisible()
