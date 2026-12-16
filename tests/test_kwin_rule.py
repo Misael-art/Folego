@@ -83,3 +83,13 @@ def test_failed_read_preserves_every_rule_before_any_write(action):
         else:
             kwin_rule.remove(run=run, which=fake.which)
     assert fake.data == before and fake.reloads == 0
+
+
+def test_plasma_order_preserved_when_widget_and_keyboard_coexist():
+    fake = FakeKConfig()
+    fake.data["General", "Order"] = "personal,folego-virtual-keyboard"
+    kwin_rule.install("Fôlego — widget", 1, 2, confirmed=True, run=fake.run, which=fake.which)
+    assert fake.data["General", "Order"] == "personal,folego-virtual-keyboard,folego-widget"
+    assert ("General", "rules") not in fake.data
+    kwin_rule.remove(run=fake.run, which=fake.which)
+    assert fake.data["General", "Order"] == "personal,folego-virtual-keyboard"

@@ -3,8 +3,8 @@
 Layout follows the usual maintenance-dashboard pattern: a health gauge with the
 verdict and one primary action at the top, one card per resource, the
 recommendations, then recent activity. The gauge shows the smallest headroom
-among the measured resources; the verdict word and colour come from the same
-health report as the title, so the two never disagree.
+among the measured resources. The heading presents the verdict from the same
+health report as the title.
 
 Plain data in (Snapshot plus the counts the window already computed), jump
 requests out. This widget measures nothing and mutates nothing on purpose: the
@@ -12,6 +12,7 @@ rules live in ``core.suggestions``, so the same verdicts are testable without a
 display and reusable by the tray tooltip.
 """
 import re
+from dataclasses import replace
 
 from PySide6.QtCore import QRectF, Qt, Slot
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
@@ -63,15 +64,15 @@ def usage_level(used_frac: float, *, warning: float, critical: float) -> str:
 
 
 class HealthGauge(QWidget):
-    """Ring with the headroom number and the verdict word; static, no animation."""
+    """Static ring showing the smallest available share across resources."""
 
     def __init__(self, parent=None, *, compact: bool = False):
         super().__init__(parent)
         self._compact = compact
-        self.setMinimumSize(*((72, 72) if compact else (176, 176)))
+        self.setMinimumSize(*((72, 72) if compact else (136, 136)))
         self.value: int | None = None
         self.verdict, self._color_role = VERDICT[health.UNKNOWN]
-        self.setAccessibleName("Saúde geral")
+        self.setAccessibleName("Folga dos recursos")
         self._sync_accessible()
 
     def set_state(self, value: int | None, level: str) -> None:
@@ -82,12 +83,12 @@ class HealthGauge(QWidget):
 
     @property
     def color(self):
-        return getattr(TOKENS, self._color_role)
+        return getattr(TOKENS, self._color_role) if self._compact else TOKENS.accent
 
     def _sync_accessible(self):
         amount = "sem dados" if self.value is None else f"{self.value}% de folga"
-        self.setAccessibleDescription(f"{self.verdict}, {amount}")
-        self.setToolTip("Menor folga entre memória, swap e temporários; o veredito vem do relatório de saúde")
+        self.setAccessibleDescription(f"{self.verdict}, {amount}" if self._compact else amount)
+        self.setToolTip("Menor folga entre memória, swap e temporários")
 
     def paintEvent(self, event):
         side = min(self.width(), self.height()) - (8 if self._compact else 16)
@@ -106,7 +107,7 @@ class HealthGauge(QWidget):
             painter.drawArc(rect, 225 * 16, int(-270 * 16 * self.value / 100))
         painter.setPen(QColor(TOKENS.text))
         font = painter.font()
-        scale = 1.2 if self._compact else 2.2
+        scale = 1.2 if self._compact else 2
         font.setPointSizeF(font.pointSizeF() * scale)
         font.setBold(True)
         painter.setFont(font)
@@ -115,15 +116,12 @@ class HealthGauge(QWidget):
         font.setPointSizeF(font.pointSizeF() / scale)
         font.setBold(False)
         painter.setFont(font)
-        painter.setPen(QColor(self.color))
+        painter.setPen(QColor(TOKENS.text))
         if self._compact:
             font.setPointSizeF(font.pointSizeF() * .8)
             painter.setFont(font)
-            painter.drawText(rect.adjusted(0, side * .22, 0, side * .22), Qt.AlignmentFlag.AlignCenter,
-                             "folga")
-        else:
-            painter.drawText(rect.adjusted(0, side * 0.22, 0, side * 0.22), Qt.AlignmentFlag.AlignCenter,
-                             f"{self.verdict} · folga")
+        painter.drawText(rect.adjusted(0, side * .22, 0, side * .22), Qt.AlignmentFlag.AlignCenter,
+                         "folga")
         painter.end()
 
 
@@ -154,15 +152,19 @@ class ResourceCard(QFrame):
         if used_frac is None:
             self.value.setText("—")
             self.bar.setValue(0)
-            self.setProperty("level", "unknown")
+            role = "unknown"
         else:
             self.value.setText(f"{used_frac * 100:.0f}%")
             self.bar.setValue(round(used_frac * 100))
-            self.setProperty("level", {"ok": "ok", "atenção": "warning", "crítico": "danger"}[level])
+            role = {"ok": "ok", "atenção": "warning", "crítico": "danger"}[level]
         self.detail.setText(detail)
         self.setAccessibleDescription(f"{self.value.text()} · {detail}")
-        self.style().unpolish(self)
-        self.style().polish(self)
+        if self.property("level") != role:
+            for widget in (self, self.bar):
+                widget.setProperty("level", role)
+                widget.style().unpolish(widget)
+                widget.style().polish(widget)
+                widget.update()
 
 
 class SuggestionRow(QWidget):
@@ -236,6 +238,7 @@ class DashboardTab(QWidget):
         summary.setColumnStretch(1, 1)
         self.hero_alert = QLabel('')
         self.hero_alert.setObjectName('why')
+        self.hero_alert.setTextFormat(Qt.TextFormat.PlainText)
         self.hero_alert.setWordWrap(True)
         self.hero_alert.hide()
         self.details = QLabel("")
@@ -281,7 +284,7 @@ class DashboardTab(QWidget):
         self.power_status.setAccessibleName('Alimentação e proteção de energia')
         self.host_button = QPushButton("Ver saúde")
         self.host_button.setAccessibleName("Abrir os detalhes de saúde do host na aba Disco")
-        self.host_button.clicked.connect(lambda: self._jump("disco"))
+        self.host_button.clicked.connect(lambda: self._jump("saude_host"))
         self.copy_button = QPushButton("Copiar diagnóstico")
         self.copy_button.setAccessibleName(
             "Copiar um diagnóstico legível, sem comandos nem credenciais")
@@ -305,13 +308,13 @@ class DashboardTab(QWidget):
         hero_text.setSpacing(6)
         hero_text.addStretch(1)
         hero_text.addWidget(self.headline)
-        hero_text.addLayout(summary)
+        hero_text.addWidget(self.hero_alert)
+        hero_text.addWidget(self.primary_button, 0, Qt.AlignmentFlag.AlignLeft)
         self.verdict_line = QLabel("")
         self.verdict_line.setObjectName("why")
         self.verdict_line.setWordWrap(True)
         hero_text.addWidget(self.verdict_line)
-        hero_text.addWidget(self.hero_alert)
-        hero_text.addWidget(self.primary_button, 0, Qt.AlignmentFlag.AlignLeft)
+        hero_text.addLayout(summary)
         hero_text.addStretch(1)
         self.widget_button = QPushButton("Widget flutuante")
         self.widget_button.setObjectName("pill")
@@ -409,13 +412,21 @@ class DashboardTab(QWidget):
                       extra_notes=(), pressure_status=(), signal=None,
                       last_operation: str = ""):
         signal = signal or title_signal.compute(snapshot, self._thresholds)
+        if signal.report is not None and signal.report.stale:
+            self.invalidate_health(signal)
+            if last_operation:
+                self.show_operation(last_operation)
+            return
         verdict = VERDICT.get(signal.level, VERDICT[health.UNKNOWN])[0]
         heading = 'Coleta indisponível' if signal.level == health.UNKNOWN else verdict
         self.headline.setText(f'FÔLEGO {signal.emoji} · {heading}')
         self.headline.setToolTip(signal.text)
         self._show_summary(snapshot)
-        notices = [reason.message for reason in signal.report.reasons
-                   if reason.code in ('runtime_critical', 'tmpfs_inodes_exhausted', 'snapshot_stale')] if signal.report else []
+        reasons = signal.report.reasons if signal.report else ()
+        thermal = next((reason for reason in reasons if reason.code in (
+            'thermal_critical', 'thermal_high', 'thermal_near_limit')), None)
+        notices = [reason.message for reason in reasons
+                   if reason is thermal or reason.code in ('runtime_critical', 'tmpfs_inodes_exhausted')]
         if signal.level == health.UNKNOWN and not notices:
             notices.append(signal.text)
         pressure_names = {"cpu": "CPU", "memory": "memória", "io": "disco/I/O"}
@@ -431,14 +442,17 @@ class DashboardTab(QWidget):
         headroom = headroom_pct(snapshot)
         self.gauge.set_state(headroom, signal.level)
         self.verdict_line.setText(
-            f"{verdict}: menor folga {headroom}% entre memória, swap e temporários." if headroom is not None
-            else f"{verdict}: aguardando dados de memória, swap e temporários.")
+            "A menor folga entre memória, swap e temporários." if headroom is not None
+            else "Aguardando dados de memória, swap e temporários.")
         self._show_cards(snapshot)
         self.resources.setText(self._resources(snapshot))
         if last_operation:
             self.show_operation(last_operation)
-        self._sync_rows(suggest(snapshot, orphan_count=orphan_count,
-                                thumbnails_kb=thumbnails_kb))
+        suggestions = suggest(snapshot, orphan_count=orphan_count, thumbnails_kb=thumbnails_kb)
+        if thermal is not None:
+            suggestions = tuple(replace(item, text=thermal.message) if item.id == 'thermal' else item
+                                for item in suggestions)
+        self._sync_rows(suggestions)
         self._show_empty_state(signal, unavailable=bool(snapshot.errors))
 
         notes = [f"não foi possível ler: {e}" for e in snapshot.errors]
@@ -492,12 +506,15 @@ class DashboardTab(QWidget):
             self.primary_button.setText(button)
 
     def invalidate_health(self, signal):
-        self.headline.setText('FÔLEGO ⚪ · Coleta indisponível')
+        heading = signal.unavailable_label or "Coleta indisponível"
+        self.headline.setText(f'FÔLEGO ⚪ · {heading}')
         self.headline.setToolTip(signal.text)
         for value in self.summary_values.values():
             value.setText('—')
         self.hero_alert.setText(signal.text)
         self.hero_alert.show()
+        self.details.clear()
+        self.status.setText(signal.text)
         self.resources.setText("saúde não comprovada; aguardando nova amostra")
         self.gauge.set_state(None, health.UNKNOWN)
         self.verdict_line.setText("Saúde não comprovada; aguardando nova amostra.")
@@ -768,9 +785,17 @@ class DashboardTab(QWidget):
         self.no_recommendations.setVisible(not rows)
         if rows:
             top = rows[0].suggestion
-            self.primary_button.setText("Dar fôlego: investigar memória" if top.target == "memoria" else
-                                        f"Resolver agora: {TARGET_LABEL.get(top.target, 'aba')}")
+            if top.id == "thermal":
+                label = "Ver processos ativos"
+            elif top.target == "memoria":
+                label = "Dar fôlego: investigar memória"
+            else:
+                label = f"Abrir {TARGET_LABEL.get(top.target, 'aba')}"
+            self.primary_button.setText(label)
+            self.primary_button.setAccessibleName(label)
+            self.primary_button.setToolTip(top.text)
             self.primary_button.setEnabled(True)
         else:
-            self.primary_button.setText("Tudo dentro do orçamento")
+            self.primary_button.setAccessibleName("")
+            self.primary_button.setToolTip("")
             self.primary_button.setEnabled(False)

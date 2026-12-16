@@ -67,3 +67,51 @@ def test_widget_place_requires_unique_owned_window_and_confirmed_geometry(monkey
         tool.perform('widget-geometry')
     with pytest.raises(AssertionError, match='not confirmed'):
         tool.perform('widget-place', geometry)
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_private_keyboard_without_ydotool_rechecks_focus_and_releases(monkeypatch, changed):
+    from folego.adapters import deck_mapper, editable_text
+    focus = iter(["field", "other" if changed else "field"])
+    monkeypatch.setattr(editable_text, "foreground", lambda env: next(focus))
+    monkeypatch.setattr("folego.adapters.desktop_tools.shutil.which", lambda name: name if name == "kdotool" else None)
+    monkeypatch.setattr("folego.adapters.desktop_tools.os.access", lambda *args: True)
+    calls = []
+
+    def create(stack, name, keys):
+        stack.callback(calls.append, "closed")
+        return 42, "input77"
+
+    monkeypatch.setattr(deck_mapper, "_virtual", create)
+    monkeypatch.setattr(deck_mapper, "_ready_outputs", lambda outputs, names: outputs == [(42, "input77")])
+    monkeypatch.setattr(deck_mapper, "_emit", lambda outputs, events: calls.append(events))
+    tool = DesktopTools(env={"XDG_SESSION_TYPE": "wayland"})
+    if changed:
+        with pytest.raises(RuntimeError, match="foco mudou"):
+            tool.keys([42, 30])
+        assert not calls
+    else:
+        tool.keys([42, 30])
+        assert calls == [[(1, 42, 1), (1, 30, 1)], [(1, 30, 0), (1, 42, 0)]]
+    tool.close()
+    assert calls[-1] == "closed"
+
+
+def test_position_script_lifetime_is_independent_of_job_history(tmp_path, monkeypatch):
+    from folego import paths
+    from folego.safely import jobtemp
+    monkeypatch.setattr(paths, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(jobtemp, "prepare_job_environment", lambda *a, **kw: pytest.fail("job slot"))
+    monkeypatch.setattr("folego.adapters.desktop_tools.shutil.which", lambda name: name)
+    tool = DesktopTools(env={})
+    scripts = []
+
+    def check(binary, path, *args):
+        assert path.exists() and path.stat().st_mode & 0o777 == 0o600
+        scripts.append(path)
+        raise RuntimeError("KWin unavailable")
+
+    monkeypatch.setattr(tool, "_position_script", check)
+    with pytest.raises(RuntimeError, match="KWin unavailable"):
+        tool.position("Fôlego — widget", (1, 1, 200, 300))
+    assert not scripts[0].exists()

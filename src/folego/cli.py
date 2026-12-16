@@ -134,6 +134,30 @@ def _door_refused(run) -> int:
     return EXIT_BY_OUTCOME.get(outcome, EXIT_REFUSED)
 
 
+def _cmd_crash_evidence(args) -> int:
+    from .actions.crash_evidence import CrashEvidence, CrashEvidenceError, to_json
+    backend = CrashEvidence()
+    try:
+        if args.evidence_action == "status":
+            report = backend.status()
+        elif not args.confirmar:
+            return _emit_gate_refusal(
+                args, "crash-evidence",
+                f"Use --confirmar para {('ativar' if args.evidence_action == 'enable' else 'desativar')}: "
+                "grava ou remove dois drop-ins, reinicia o journald e regenera o GRUB",
+                EXIT_NEEDS_CONFIRM)
+        else:
+            report = backend.set_enabled(args.evidence_action == "enable")
+    except (OSError, ValueError, CrashEvidenceError) as exc:
+        return _emit_gate_refusal(args, "crash-evidence", str(exc), EXIT_UNKNOWN)
+    print(to_json(report) if args.json else report["message"])
+    if report.get("failed"):
+        return {"refused": EXIT_REFUSED, "partial": EXIT_PARTIAL}.get(report["outcome"], EXIT_UNKNOWN)
+    if report["unavailable"]:
+        return EXIT_REFUSED if report["state"] == "foreign" else EXIT_UNKNOWN
+    return EXIT_OK if report["state"] in ("enabled", "disabled") else EXIT_PARTIAL
+
+
 def _emit_gate_refusal(args, acao: str, reason: str,
                        code: int = EXIT_REFUSED) -> int:
     """Recusa antes de plano/porta (alvo fora do plano, nenhum volume).
@@ -263,6 +287,12 @@ def build_parser() -> argparse.ArgumentParser:
     history.add_argument("--changes", action="store_true", help="focar mudanças e incidentes")
     history.add_argument("--json", action="store_true")
 
+    downloads = commands.add_parser("downloads", help="exceções de download dos agentes por perfil de rede")
+    downloads.add_argument("sub", choices=("status", "check", "exempt", "restrict"))
+    downloads.add_argument("profile", nargs="?", help="UUID do perfil do NetworkManager")
+    downloads.add_argument("--confirmar", action="store_true")
+    downloads.add_argument("--json", action="store_true")
+
     ai = commands.add_parser("ai", help="cotas, diagnóstico e recuperação pelo responsável Web")
     ai.add_argument("sub", choices=["status", "recover-web", "reset-note", "limit-note",
                                     "render-status", "render-software", "render-restore", "care-status", "care-enable", "care-disable",
@@ -302,9 +332,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     jobs = commands.add_parser("jobs", help="retenção de temporários próprios; nunca adota diretórios legados")
     jobs_sub = jobs.add_subparsers(dest="sub", required=True)
-    for name in ("status", "retain", "recover"):
+    for name in ("status", "retain", "recover", "migrate"):
         command = jobs_sub.add_parser(name)
-        command.add_argument("--root", default=None)
+        command.add_argument("--root", required=name == "migrate", default=None)
         command.add_argument("--json", action="store_true")
         command.add_argument("--confirmar", action="store_true")
         if name == "recover": command.add_argument("run_id")
@@ -390,6 +420,13 @@ def build_parser() -> argparse.ArgumentParser:
     archive.add_argument("--plan", help="JSON da revisão de arquivamento")
     archive.add_argument("--confirmar", action="store_true", help="executa o plano revisado")
     archive.add_argument("--json", action="store_true", help="saída para máquinas")
+
+    evidence = disk_sub.add_parser(
+        "crash-evidence", help="evidência de cortes: journal maior e kernel sem nomce/nowatchdog; reversível")
+    evidence.add_argument("evidence_action", choices=["status", "enable", "disable"])
+    evidence.add_argument("--confirmar", action="store_true",
+                          help="com enable/disable: pede a senha de administrador (pkexec)")
+    evidence.add_argument("--json", action="store_true", help="saída para máquinas")
 
     usage = disk_sub.add_parser("usage", help="medição limitada de uma pasta no disco local")
     usage.add_argument("directory", nargs="?", help="pasta dentro da HOME (padrão: HOME)")
@@ -1014,6 +1051,7 @@ _HANDLERS = {
     "recovery": lambda args: _cmd_ntfs_recovery(args),
     "timeline": lambda args: _cmd_host_timeline(args),
     "timeline-archive": lambda args: _cmd_timeline_archive(args),
+    "crash-evidence": lambda args: _cmd_crash_evidence(args),
     "plan": _cmd_plan,
     "quarantine": _cmd_quarantine,
     "restore": _cmd_restore,
@@ -1057,6 +1095,8 @@ def _cmd_host_health(args) -> int:
               f"qualidade {ntfs['quality']}")
         for row in report["services"]["items"]:
             print(f"Serviço: {row['unit']} · reinícios {row.get('restarts', '—')}")
+        for row in report["services"].get("churn", {}).get("items", ()):
+            print(f"{row['unit']} · {row['starts']} partidas observadas em 5 min")
         print(f"Boot anterior: {report['boots'].get('previous_end', 'desconhecido')} "
               f"({report['boots'].get('reason', '')})")
         items = report['boots'].get('items', [])
@@ -1544,8 +1584,11 @@ def _session_run(args) -> int:
     else:
         try:
             from .safely.jobtemp import prepare_job_environment
-            child = subprocess.Popen(argv, start_new_session=True,
-                                     env=prepare_job_environment())
+            env = prepare_job_environment()
+            manifest = env["FOLEGO_RUN_MANIFEST"]
+            child = subprocess.Popen(
+                [sys.executable, "-m", "folego.process.job_child", manifest, "--", *argv],
+                start_new_session=True, env=env)
         except OSError as exc:
             return _session_error(args, "session.run",
                                   SessionError(f"não foi possível iniciar: {exc}"),
@@ -3059,6 +3102,29 @@ def _cmd_audit(args):
 
 def _dispatch(ns, argv) -> int:
     """Dispatch without importing Qt in CLI invocations."""
+    if ns.command == "downloads":
+        from .actions import download_networks
+        from .orchestration import CoordinatorBusy
+        try:
+            if ns.sub in ("status", "check"):
+                result = download_networks.status()
+                if ns.sub == "check":
+                    result.pop("networks")
+            elif not ns.confirmar or not ns.profile:
+                return _emit_gate_refusal(ns, "downloads", "Informe UUID e --confirmar", EXIT_NEEDS_CONFIRM)
+            else:
+                result = download_networks.configure(ns.profile, ns.sub == "exempt")
+        except (OSError, ValueError, CoordinatorBusy) as exc:
+            result = dict(ok=False, exempt=False, manual_above_bytes=download_networks.LIMIT_BYTES,
+                          message=f"Restrição mantida nesta consulta. {exc}")
+        if ns.json:
+            print(json.dumps(result, ensure_ascii=False))
+        else:
+            print(result["message"])
+            for row in result.get("networks", []):
+                rule = "exceção" if row["exempt"] else "restrita"
+                print(row["uuid"], row["kind"], row["name"], rule, "· atual" if row["current"] else "")
+        return EXIT_OK if result["ok"] else EXIT_REFUSED
     if ns.command == "audit":
         return _cmd_audit(ns)
     if ns.command == "performance":
@@ -3185,14 +3251,25 @@ def _dispatch(ns, argv) -> int:
         print(json.dumps(result, ensure_ascii=False))
         return EXIT_BY_OUTCOME.get(result.get("outcome"), EXIT_REFUSED)
     if ns.command == "jobs":
-        from .safely.jobtemp import retention_status, retain_completed, recover_retained
-        root = ns.root or os.environ.get("FOLEGO_JOB_ROOT") or str(Path(os.environ.get("TMPDIR", "/tmp")) / "folego-jobs")
+        from .safely.jobtemp import job_root_for, migrate_job_root, retention_status, retain_completed, recover_retained
         if ns.sub == "retain" and not ns.confirmar:
             return _emit_gate_refusal(ns, "jobs", "operação exige --confirmar", EXIT_NEEDS_CONFIRM)
         try:
-            result = (retention_status(root) if ns.sub == "status" else
-                      retain_completed(root) if ns.sub == "retain" else
-                      recover_retained(root, ns.run_id))
+            root = ns.root
+            if root is None:
+                from .core.tmpfs import read_mounts_checked
+                mounts, error = read_mounts_checked()
+                if error:
+                    raise OSError(error)
+                root = job_root_for(os.environ, mounts)
+            if ns.sub == "migrate":
+                result = migrate_job_root(root, confirm=ns.confirmar)
+            elif ns.sub == "status":
+                result = retention_status(root)
+            elif ns.sub == "retain":
+                result = retain_completed(root)
+            else:
+                result = recover_retained(root, ns.run_id)
         except (OSError, ValueError) as exc:
             print(json.dumps({"ok": False, "outcome": "recusa", "reason": str(exc)}, ensure_ascii=False))
             return EXIT_REFUSED

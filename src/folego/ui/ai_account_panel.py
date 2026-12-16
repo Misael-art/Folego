@@ -27,6 +27,7 @@ class AccountPanel(QWidget):
     reset_note_requested = Signal(str, str)
     limit_note_requested = Signal(str, str)
     refresh_requested = Signal()
+    usage_requested = Signal(str, str)
 
     def __init__(self, provider, items, parent=None):
         super().__init__(parent)
@@ -47,6 +48,12 @@ class AccountPanel(QWidget):
         heading = QLabel(ai.NAMES[provider] + (' · estado e uso local' if provider == 'web' else ' · uso e renovação'))
         heading.setStyleSheet('font-size:12pt;font-weight:600;')
         title.addWidget(heading, 1)
+        if provider in ('codex', 'web'):
+            usage = QPushButton('Consumo por agente')
+            usage.setObjectName('agentUsageButton')
+            usage.setToolTip('Entrada nova, cache, saída e estimativa em créditos')
+            usage.clicked.connect(lambda: self.usage_requested.emit(provider, self.selected))
+            title.addWidget(usage)
         refresh = QPushButton('↻')
         refresh.setAccessibleName('Atualizar contas')
         refresh.setFixedWidth(28)

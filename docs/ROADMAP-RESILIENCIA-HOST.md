@@ -1,10 +1,117 @@
 # Roadmap de resiliência do host
 
-Atualizado em 11/11/2026. O Fôlego observa, explica e protege sua coleta e as
+Atualizado em 13/12/2026. O Fôlego observa, explica e protege sua coleta e as
 capacidades com recuperação autorizada. PhaseZero, SteamZero, RetroFE,
 KDE/BigLinux e serviços do sistema mantêm seus responsáveis. As intervenções
 seguem contratos específicos de identidade, coordenação e confirmação.
 O diagnóstico de reinício abrupto permanece **indeterminado**.
+
+## Reinício de 13/12 e desempenho do Jupiter
+
+Horários de São Paulo. A consulta em modo de leitura dos dois segmentos de
+auditoria até 20h06 reuniu 23.431 amostras em 37 boots desde 23/11. A cobertura
+varia conforme a versão e a sessão. Desde 09/12 houve 796 consultas de
+admissão, 534 liberadas e 262 adiadas. Os motivos se sobrepõem. Houve atividade
+de swap em 212 adiamentos, pouca margem de memória em 73, concorrência em 45,
+pressão em 3 e espaço em 1. Consultas repetidas podem corresponder ao mesmo
+trabalho. A última admissão no boot investigado foi às 18h41.
+
+| Horário de 13/12 | Evidência |
+| --- | --- |
+| 16h17 | No boot anterior ao investigado houve erro de Wayland e falha no bloqueador de tela após retomada. O boot seguinte começou às 16h18. |
+| 19h15min36s a 19h16min39s | CPU do host passou de 39,6% a 96,9%. A leitura dos processos passou de 56 ms a 2.156 ms. A temperatura registrada caiu de 81 °C a 60 °C. |
+| 19h17min44s | Leitura dos processos em 2.405 ms, cerca de 46 vezes a mediana de 52 ms do boot. O tempo decorrido também inclui esperas do coletor. |
+| 19h21min53s | Última amostra com 7,59 GiB disponíveis, 53 °C, alimentação externa e bateria a 8,531 V. A leitura dos processos ocupou 1.708 dos 1.790 ms da coleta. |
+| 19h22min19s a 19h25min28s | O journal parou cerca de 26 s depois da última amostra. O boot seguinte recuperou o log do Btrfs e indicou fechamento incompleto do journal. Não há sequência normal de desligamento registrada. |
+
+Das 4.395 leituras com duração disponível desde 09/12, seis levaram pelo menos
+um segundo. Quatro ocorreram nesses minutos. Nos seis últimos pontos a CPU
+variou de 68,8% a 96,9%, com pouca espera por memória e disco. O próprio
+Fôlego passou de 2,8% de uma CPU lógica às 19h13 para 38,9% a 47,9% ao fim.
+O atraso amostrado do timer da GUI ficou entre 0 e 14 ms, sem medir a
+resposta do compositor ou das outras aplicações.
+
+Às 19h16, o processo de microfone do BigLinux liderou com 92,4% de uma CPU
+lógica. O journal mostra partidas repetidas dos filtros perto da mudança.
+Nas cinco amostras seguintes, processos ChatGPT lideraram. As árvores do
+Codex consumiram o equivalente a 2,5 a 3,9 CPUs lógicas, com cobertura parcial
+em quatro pontos. Já havia duas raízes antes da degradação. Esses valores
+podem se sobrepor. Falta uma série por serviço e frequência de CPU
+para explicar a perda de desempenho. Não há base para atribuir o corte a um
+agente, aos filtros ou ao calor. O pico de 90 °C ocorreu às 17h13.
+
+Não apareceu registro conclusivo de OOM, panic, erro de hardware, reset da GPU
+ou desligamento térmico no fim do boot. Contadores de erro Btrfs e bootstatus
+dos watchdogs consultados estavam zerados. Não foi encontrado pstore arquivado
+e a leitura direta estava restrita. Um defeito nos segundos sem coleta continua
+possível. A linha do tempo detalhada atingiu 32 MiB em 10/12. A auditoria
+SQLite continuou em outro segmento e permitiu reconstruir parte do episódio.
+
+### Próximas verificações em uso normal
+
+A prévia 0.2.0b21 implementa os primeiros passos dessa investigação.
+A frequência mediana é comparada com uma referência recente sob alta
+ocupação, no mesmo boot e na mesma condição de alimentação. A queda precisa
+persistir por 15 s. A linha do tempo prioriza uma amostra quando há queda
+sustentada ou inventário de mais de 1 s com CPU acima de 85%, com uma
+antecipação por minuto. Os limites e a janela de contingência continuam válidos.
+
+O coletor recorrente espaça inventários de processos e tmpfs depois de duas
+leituras caras, sem reutilizar dados antigos como atuais. Energia, temperatura
+e PSI continuam na cadência normal. A auditoria registra o pior atraso do
+timer da interface do Fôlego em 60 s e uma consulta de leitura ao KWin em KDE
+Wayland. A consulta mede resposta D-Bus. Outras aplicações continuam cobertas
+por métricas de carga e pelo marcador manual de lentidão.
+
+O diagnóstico correlaciona partidas repetidas das duas units de filtro do
+BigLinux no journal da sessão. O alívio cooperativo também pode usar a queda
+sustentada de frequência. Depois do recibo de entrega, a GUI exige duas
+amostras comparáveis das mesmas árvores para relatar redução de CPU.
+Trocas de processos, leituras parciais e falta de recibo deixam a redução
+sem confirmação. A diferença observada não atribui a redução ao aviso.
+
+1. **P0** Conferir no próximo boot natural a continuidade das seis amostras
+   de contingência e o intervalo até o último evento. Validar com o responsável
+   do sistema a preservação de pstore e o início da coleta antes da GUI.
+2. **P1** Cruzar frequência por CPU, atraso da interface, PSI e custo do
+   inventário. Se a leitura completa ficar cara por várias amostras, espaçar
+   apenas as consultas opcionais, preservar energia e temperatura e bloquear
+   decisões que exijam inventário fresco. Comparar p95 e lacunas em uso real.
+3. **P1** Em nova lentidão, marcar o episódio, adiar a próxima carga e reduzir
+   a concorrência da tarefa participante em ponto seguro. Medir a recuperação
+   em dois intervalos antes de retomar. Correlacionar reinícios dos filtros
+   com custo por serviço. Preservar áudio, agentes e sessão.
+4. **P2** Medir se o agente de fato reduziu o trabalho após o aviso. Ampliar
+   confirmação cooperativa por integração suportada. A detecção de processos
+   adicionais permite observação e proteção, sem controle desses clientes.
+
+## Continuidade entre desenvolvimento e prévia — 12/12
+
+- A prévia integrada inclui a opção de evidência de cortes e os controles de
+  auditoria, temperatura e admissão da b19. Conferir o conteúdo do wheel com o
+  SHA do CI e validar leitura e apresentação no host a cada atualização.
+- O inventário de QA identifica a lotação de raízes e as evidências que
+  precisam ser preservadas. Uma operação de realocação de QA continua pendente
+  de identidade verificável, destino persistente, recibo, restauração e
+  validação com uma árvore descartável.
+
+## Continuidade da auditoria e custo de monitoramento — 09/12
+
+Em 19.036 amostras de 30 boots, a auditoria atingiu o limite ativo
+e parou em 08/12 às 17h59. A linha do tempo ficou a 516 bytes de seu teto
+de 32 MiB. O p95 do coletor nos sete dias observados foi 1,24 s.
+
+| Prioridade | Entrega | Critério de aceite |
+| --- | --- | --- |
+| P0 | Segmentos SQLite limitados e publicação da última amostra | Abrir novo segmento no limiar, manter os bytes antigos, preservar paginação, marcadores e inventário de referência |
+| P0 | Janela térmica curta e independente da linha do tempo detalhada | Detectar pico no mesmo boot e sensor mesmo quando a linha do tempo está cheia, mostrar cobertura ausente ou antiga |
+| P1 | Medir fases de coleta e economizar apresentação oculta | Separar duração da varredura de processos e tmpfs, evitar reconstruir tabelas de processos com a janela oculta ou minimizada |
+| P1 | Instrumentar a admissão | Registrar decisão, motivos categorizados, páginas de swap e duração da medição. Avaliar limiares com dados de jornadas reais antes de qualquer mudança na margem |
+| P1 | Acompanhar capacidade dos temporários | Preservar a migração das quatro raízes saturadas. Medir a recorrência do teto do cadastro de 16 raízes e dos tetos de histórico |
+
+A validação de performance exige jornadas comparáveis com Codex e Claude Code.
+As metas incluem reduzir o p95 do coletor e a latência de admissão e manter a
+cobertura térmica. O ganho e a causa física dos cortes dependem de observação.
 
 ## Pedidos de encerramento e falhas de consulta — 11/11
 
@@ -79,7 +186,7 @@ anteriores à migração da energia eram voláteis e não podem ser reconstruíd
 | Prioridade | Melhoria | Estado e aceite |
 | --- | --- | --- |
 | P0 | Qualidade da energia e do histórico | **Entregue no código desta branch.** Bateria do Deck e AC separados; tensão/corrente/potência diretas quando disponíveis, com unidades explícitas e `null` na ausência. Schema 2 registra horário, monotônico por boot, qualidade e duração da fase de leitura; histórico schema 1 permanece legível sem qualidade presumida. Ignorar baterias de periféricos (`scope=Device`). Falha de escrita/capacidade continuam visíveis. Ativação da GUI depende da próxima inicialização normal. |
-| P0 | Continuidade com retenção segura | **Pendente.** O aviso de capacidade agora começa a 85% dos limites, com margem para agir; não rotaciona nem apaga. Definir janela recente por boot, preservação de incidentes e critério explícito para retirar apenas amostras próprias já encerradas e sem referência. Antes de girar qualquer arquivo, provar identidade, fechamento e integridade; usar escrita atômica/recuperável, orçamento de I/O e limite persistente. Até esse aceite, o limite atual de 4 MiB/boot e 32 MiB total bloqueia a gravação e preserva bytes. |
+| P0 | Continuidade com retenção segura | **Parcial no código.** Aviso a 85%. Aos 4 MiB por boot, 32 MiB totais ou limite de boots, preservar os arquivos e manter seis amostras para cada um dos dois últimos boots afetados em janela privada de até 64 KiB. A consulta indica cobertura parcial. Falta validar a continuidade após um boot natural e definir preservação de incidentes antes de retirar qualquer arquivo do histórico principal. |
 | P0 | Dossiê de cada reinício | **Parcial no código.** A consulta lenta já correlaciona até três boots encerrados com o último evento retido no journal e as últimas 80 amostras válidas em no máximo 64 KiB por boot. Expõe boot sem amostra, qualidade, fonte antiga sem proveniência, intervalo real por monotônico quando disponível, lacuna entre amostra e journal, além de energia, calor, PSI e custo da coleta no último ponto. CLI e cartão Disco mostram o resumo; Copiar dados leva o relatório privado. Ainda faltam a cobertura de boot antes da GUI, retenção segura e evidência contemporânea de pstore/SMART/GPU; PhaseZero e SteamZero detêm esses owners. Não adicionar polling Bluetooth/DRM ou SMART sem cursor, orçamento e fonte autorizada. |
 | P1 | Alertas de risco sustentado | **Implementado no código; validação física pendente.** Calor usa limite do sensor, pico recente e repetição limitada; bateria crítica em descarga tem aviso sonoro. PSI em 60 s exige amostras frescas e 15 s de confirmação, sem lacuna >20 s, e limita repetição na bandeja a 5 min por fonte. A Central mostra o risco sustentado mesmo sem bandeja; leitura perdida após alerta aparece como desconhecida até haver nova avaliação. As médias PSI de 60 s entram no histórico privado. Ainda falta validar entrega de aviso na sessão física; não deduzir falha térmica de CPU a 100%. |
 | P1 | Estado de serviços externos | **Implementado no código, com escopo restrito.** Uma consulta `systemctl --user show` de até 2 s observa até oito units nomeadas; padrão: duas Fôlego, duas PhaseZero e uma SteamZero legada. O observador aceita outra lista explícita de unit/owner. Cada linha traz owner, fonte, habilitação e qualidade; unit desabilitada/inativa não vira falha. A varredura já existente de até 16 units em falha/reinício continua com owner quando conhecido. O estado da sessão gráfica segue dependente do observador de tela existente; sem restart nem dependência entre projetos. |

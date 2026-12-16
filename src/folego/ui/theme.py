@@ -157,7 +157,9 @@ QTabWidget#sidebar::pane {{
     border-left: 1px solid {TOKENS.border};
     border-radius: 0;
 }}
-QTabWidget#sidebar QTabBar::tab {{
+QTabBar#navigationTabs::tab {{
+    background: transparent;
+    color: {TOKENS.text};
     min-width: 128px;
     padding: 8px 16px;
     margin: 2px 6px;
@@ -166,13 +168,22 @@ QTabWidget#sidebar QTabBar::tab {{
     border-radius: {TOKENS.radius}px;
     text-align: left;
 }}
-QTabWidget#sidebar QTabBar::tab:selected {{
+QTabBar#navigationTabs::tab:!selected:hover:enabled {{
+    background: {background(TOKENS.surface)};
+    color: {TOKENS.text};
+}}
+QTabBar#navigationTabs::tab:selected {{
     background: {background(TOKENS.surface_alt)};
     color: {TOKENS.text};
     border-left: 3px solid {TOKENS.accent};
 }}
-QTabWidget#sidebar QTabBar::tab:focus {{
-    border: 2px solid {TOKENS.focus};
+QTabBar#navigationTabs::tab:selected:focus {{
+    border: 1px solid {TOKENS.focus};
+    border-left: 3px solid {TOKENS.accent};
+}}
+QTabBar#navigationTabs::tab:disabled {{
+    color: {TOKENS.muted};
+    font-style: italic;
 }}
 QFrame#hero, QFrame#card {{
     background: {background(TOKENS.surface)};
@@ -225,13 +236,13 @@ QPushButton#primary:disabled {{
     color: {TOKENS.muted};
     border-color: {TOKENS.border};
 }}
-QFrame#card[level="warning"] QProgressBar::chunk {{
+QProgressBar[level="warning"]::chunk {{
     background: {TOKENS.warning};
 }}
-QFrame#card[level="danger"] QProgressBar::chunk {{
+QProgressBar[level="danger"]::chunk {{
     background: {TOKENS.danger};
 }}
-QFrame#card[level="ok"] QProgressBar::chunk {{
+QProgressBar[level="ok"]::chunk {{
     background: {TOKENS.ok};
 }}
 QLabel#headline {{

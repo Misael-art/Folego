@@ -187,6 +187,11 @@ class Snapshot:
     battery: BatteryInfo | None = None
     external_power_online: bool | None = None
     gui_tick_delay_ms: float | None = None
+    gui_delay_peak_ms: float | None = None
+    process_scan_ms: float | None = None
+    tmpfs_scan_ms: float | None = None
+    cpu_frequency_state: str | None = None
+    cpu_frequency_khz: tuple[int, ...] | None = None
 
     @property
     def ts_iso(self) -> str:

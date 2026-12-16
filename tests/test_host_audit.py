@@ -110,6 +110,25 @@ def test_journal_deduplicates_and_drops_message_body(monkeypatch):
     assert "sensitive" not in json.dumps(events)
 
 
+def test_audit_continues_in_new_segment_with_stable_episode_ids(monkeypatch):
+    with audit._connect(write=True) as db:
+        audit._event(db, 1000, BOOT, "metrics", "incident", "", {})
+        audit._event(db, 1010, BOOT, "metrics", "sample", "", {"payload": "x" * 64000})
+        audit._record_source(db, BOOT, 1011, "packages", lambda _: {"mesa": "1"})
+    original = audit._database().read_bytes()
+    monkeypatch.setattr(audit, "MAX_BYTES", len(original))
+    with audit._connect(write=True) as db:
+        audit._event(db, 1020, BOOT, "metrics", "sample", "", {"temperature_c": 72})
+        audit._record_source(db, BOOT, 1021, "packages", lambda _: {"mesa": "2"})
+    assert audit._database().read_bytes() == original
+    report = audit.history(source="metrics", limit=1)
+    assert report["segments"] == 2 and report["last_sample_at"] == audit._iso(1020)
+    older = audit.history(source="metrics", before_id=report["events"][0]["id"])
+    assert [event["id"] for event in older["events"]] == [1, 2]
+    assert audit.episode(1)["after"]["samples"] == 2
+    assert audit.history(source="packages")["events"][-1]["kind"] == "changed"
+
+
 def test_recorder_keeps_voltage_and_metrics_at_a_bounded_cadence(monkeypatch):
     for name in ("_mounts", "_disks", "_disk_capacity", "_packages", "_flatpak", "_services"):
         monkeypatch.setattr(audit, name, lambda *args, **kwargs: {})

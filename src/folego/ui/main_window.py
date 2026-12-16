@@ -11,6 +11,7 @@ import subprocess
 import time
 import json
 import sys
+from collections import deque
 from concurrent.futures import Future
 
 from PySide6.QtGui import QGuiApplication, QKeySequence, QPainter, QPainterPath, QShortcut
@@ -59,7 +60,7 @@ TABS = (("central", "dashboard"), ("ajustes", "tunings"),
         ("desempenho", "performance"), ("órfãos", "orphans"), ("disco", "disk"), ("temporários", "tmpfs"), ("acessibilidade", "accessibility"),
         ("auditoria", "audit"), ("prompts", "custom_prompts"), ("opções", "options"))
 JUMPS = {"memoria": "performance", "ajustes": "tunings", "orfaos": "orphans",
-         "disco": "disk", "tmpfs": "tmpfs", "accessibility": "accessibility"}
+         "disco": "disk", "saude_host": "disk", "tmpfs": "tmpfs", "accessibility": "accessibility"}
 AUDIT_TAB_TIP = ("Indisponível no Modo Auditor, que só observa o host. "
                  "Para usar, desligue o Modo Auditor em Opções.")
 NOTICE_MS = 8000
@@ -131,7 +132,8 @@ class MainWindow(QMainWindow):
                  exclusions: ExclusionList | None = None, journal=None,
                  config_store=None, grant_store=None, compact_factory=None, process_jobs=None,
                  accessibility_factory=None, startup_defaults=False,
-                 host_guard_factory=None, power_guard=None, audit_recorder=None):
+                 host_guard_factory=None, power_guard=None, audit_recorder=None,
+                 crash_evidence=None):
         super().__init__()
         self.setObjectName('mainWindow')
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
@@ -222,6 +224,7 @@ class MainWindow(QMainWindow):
             inspect_fn=input_observer.inspect if input_observer is not None else None,
             overview_fn=getattr(input_observer, "resident_overview", None), confirm_fn=confirm_fn)
         self.accessibility.report_ready.connect(self._show_accessibility)
+        self.accessibility.keyboard_requested.connect(self._open_fallback_keyboard)
         self.options = OptionsTab()
         self.audit = AuditTab(jobs=self.options.jobs)
         self.options.audit_changed.connect(self._refresh_profile)
@@ -245,6 +248,13 @@ class MainWindow(QMainWindow):
         self._power_timer.start()
         self.options.power_guard_requested.connect(self._power_request)
         QTimer.singleShot(0, lambda: self._power_request('status'))
+        from ..actions.crash_evidence import CrashEvidence
+        self._evidence_controller = DesktopController(
+            self, backend=crash_evidence if crash_evidence is not None else CrashEvidence())
+        self._evidence_controller.payload.connect(self.options.show_crash_evidence)
+        self._evidence_controller.failed.connect(self.options.crash_evidence_error)
+        self.options.crash_evidence_requested.connect(self._evidence_request)
+        QTimer.singleShot(0, lambda: self._evidence_request('status'))
         self._pressure_controller = DesktopController(self, backend=PressureBackend())
         self._pressure_controller.payload.connect(self.options.show_cooperative_state)
         self._pressure_controller.failed.connect(self.options.cooperative_error)
@@ -253,6 +263,7 @@ class MainWindow(QMainWindow):
         self._pressure_last_sent = 0.0
         self._pressure_last_status = 0.0
         self._pressure_seen = False
+        self._relief_level = 0
         self.options.screen_energy_requested.connect(self._screen_energy_request)
         self.ai_monitor.deliveries_ready.connect(self._screen_delivery_attention)
         self.ai_monitor.web_mcp_reported.connect(self._web_mcp_reported)
@@ -276,6 +287,8 @@ class MainWindow(QMainWindow):
 
         self.tabs = QTabWidget()
         self.tabs.setTabBar(SidebarTabBar())
+        self.tabs.tabBar().setObjectName("navigationTabs")
+        self.tabs.tabBar().setAccessibleName("Navegação principal do Fôlego")
         self.tabs.tabBar().disabled_tab_clicked.connect(
             lambda index: self._explain_unavailable(self.tabs.tabText(index)))
         # navegação lateral, como no padrão de painéis de manutenção; os títulos continuam os mesmos
@@ -337,6 +350,8 @@ class MainWindow(QMainWindow):
         self._freshness_timer = QTimer(self)
         self._last_gui_tick = time.monotonic()
         self._gui_tick_delay_ms = None
+        self._gui_delay_samples = deque(maxlen=64)
+        self._gui_delay_peak_ms = None
         self._freshness_timer.setInterval(1000)
         self._freshness_timer.timeout.connect(self._freshness_tick)
         self._freshness_timer.start()
@@ -388,7 +403,8 @@ class MainWindow(QMainWindow):
     def _record_audit(self):
         from dataclasses import replace
         snapshot = self._last_snapshot
-        self._audit_recorder.record(replace(snapshot, gui_tick_delay_ms=self._gui_tick_delay_ms))
+        self._audit_recorder.record(replace(snapshot, gui_tick_delay_ms=self._gui_tick_delay_ms,
+                                            gui_delay_peak_ms=self._gui_delay_peak_ms))
         return self._audit_recorder.error
 
     def _refresh_profile(self):
@@ -420,6 +436,7 @@ class MainWindow(QMainWindow):
             self._pressure_next = None
             if not previously_restricted:
                 self._pressure_request("clear")
+                self._relief_level = 0
         elif previously_restricted:
             self.ai_monitor.start(from_now=True)
             self._screen_timer.start()
@@ -430,6 +447,11 @@ class MainWindow(QMainWindow):
                 self.options.start()
             if self._audit_poller is not None and self._last_snapshot is not None:
                 self._audit_poller.request()  # Reset persisted-sample cadence after a profile switch.
+
+    def _evidence_request(self, action):
+        if self._quitting or self._audit_restricted and action != 'status': return
+        if self._evidence_controller.future is None:
+            self._evidence_controller.request(action)
 
     def _power_request(self, action, value=None):
         if self._quitting or self._audit_restricted and action != 'status': return
@@ -599,6 +621,10 @@ class MainWindow(QMainWindow):
         self._wake_screen()
 
     def _pressure_request(self, action, value=None):
+        if action == "publish":
+            value = value, self._last_snapshot
+        elif action == "status":
+            value = self._last_snapshot
         if self._pressure_controller.future is None:
             self._pressure_controller.request(action, value)
         else:
@@ -613,16 +639,17 @@ class MainWindow(QMainWindow):
     def _observe_cooperative_pressure(self, level):
         now = time.monotonic()
         if level:
-            if level != self._screen_thermal_level or now - self._pressure_last_sent >= 45:
+            if level != self._relief_level or now - self._pressure_last_sent >= 75:
                 self._pressure_request('publish', 'critical' if level == 2 else 'danger')
                 self._pressure_last_sent = now
                 self._pressure_last_status = now
             elif now - self._pressure_last_status >= 15:
                 self._pressure_request('status')
                 self._pressure_last_status = now
-        elif self._screen_thermal_level or not self._pressure_seen:
+        elif self._relief_level or not self._pressure_seen:
             self._pressure_request('clear')
         self._pressure_seen = True
+        self._relief_level = level
 
     def _start_host_guard(self):
         if self._host_guard_factory is None or self._host_guard_poller is not None:
@@ -717,6 +744,10 @@ class MainWindow(QMainWindow):
         interval = self._freshness_timer.interval()
         self._gui_tick_delay_ms = round(max(0, (now - self._last_gui_tick) * 1000 - interval), 1)
         self._last_gui_tick = now
+        self._gui_delay_samples.append((now, self._gui_tick_delay_ms))
+        while now - self._gui_delay_samples[0][0] > 60:
+            self._gui_delay_samples.popleft()
+        self._gui_delay_peak_ms = max(value for _, value in self._gui_delay_samples)
         self._refresh_freshness(now)
 
     def _refresh_freshness(self, now_mono=None):
@@ -733,7 +764,9 @@ class MainWindow(QMainWindow):
         if self._paused or self._collection_error:
             reason = ("monitoramento pausado; saúde não comprovada" if self._paused
                       else f"falha de coleta: {self._collection_error}")
-            signal = title_signal.TitleSignal("unknown", "⚪", f"Fôlego ⚪ · {reason}")
+            label = "Monitoramento pausado" if self._paused else "Coleta indisponível"
+            signal = title_signal.TitleSignal("unknown", "⚪", f"Fôlego ⚪ · {reason}",
+                                              unavailable_label=label)
         elif snapshot.mono > 0 and snapshot.age_s(now) > self._thresholds.stale_after_s:
             signal = title_signal.compute(snapshot, self._thresholds, now_mono=now)
         else:
@@ -780,6 +813,7 @@ class MainWindow(QMainWindow):
             self._audit_poller.request()
         self._show_power_status()
         thermal = self._thermal_tracker.observe(snapshot)
+        thermal["frequency_low"] = snapshot.cpu_frequency_state == "low"
         self.disk.show_thermal(thermal)
         self.tray.show_thermal(thermal)
         if not self._paused:
@@ -788,7 +822,9 @@ class MainWindow(QMainWindow):
                 self.tray.show_pressure_alert(pressure_alert)
         level = {'danger': 1, 'critical': 2}.get(thermal.get('state'), 0)
         if not self._audit_restricted:
-            self._observe_cooperative_pressure(level)
+            # The request anticipates the cut from the held recent peak.
+            relief = {'danger': 1, 'critical': 2}.get(thermal.get('relief'), 0)
+            self._observe_cooperative_pressure(max(relief, int(thermal["frequency_low"])))
         if level > self._screen_thermal_level:
             self._wake_screen()
         self._screen_thermal_level = level
@@ -799,13 +835,14 @@ class MainWindow(QMainWindow):
             # Os predicados usam uma leitura por amostra, compartilhada pelos processos.
             self._build_protection()
             candidates = self._tracker.observe(snapshot)
-            self.orphans.show_candidates(candidates)
-            self.orphans.show_groups(group_targets(
-                snapshot.procs, protected_fn=self._protection_reason))
-            self.orphans.show_investigation(active_investigation(
-                snapshot, protected_fn=self._protection_reason))
-            self.orphans.show_protections(self._sessions_view, self._exclusions_view,
-                                          error=self._protect_default or "")
+            if not self.isMinimized() and (not self.isHidden() or self.tray.tray is None):
+                self.orphans.show_candidates(candidates)
+                self.orphans.show_groups(group_targets(
+                    snapshot.procs, protected_fn=self._protection_reason))
+                self.orphans.show_investigation(active_investigation(
+                    snapshot, protected_fn=self._protection_reason))
+                self.orphans.show_protections(self._sessions_view, self._exclusions_view,
+                                              error=self._protect_default or "")
         notes = tuple(note for note in (self._tray_note, self._web_mcp_note) if note)
         self.dashboard.show_snapshot(
             snapshot, orphan_count=len(candidates),
@@ -908,6 +945,8 @@ class MainWindow(QMainWindow):
             return
         index = self.tabs.indexOf(getattr(self, attribute))
         if self.tabs.isTabEnabled(index):
+            if attribute == "disk":
+                self.disk.show_section(analysis=target == "disco")
             self.tabs.setCurrentWidget(getattr(self, attribute))
         else:
             self._explain_unavailable(self.tabs.tabText(index))
@@ -927,6 +966,8 @@ class MainWindow(QMainWindow):
         self._notice_timer.stop()
         self.restriction_notice.hide()
         self._open_options()
+        if self._audit_restricted:
+            self.options.show_audit_options()
 
     def raise_to_user(self):
         if not self.isVisible():
@@ -934,18 +975,25 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
 
-    def show_compact(self, mode=None):
-        # QAction.triggered passes its checked bool to Python callables that
-        # accept one positional argument. It is not a dock-mode request.
-        if isinstance(mode, bool):
-            mode = None
-        self._request_history()
+    def _ensure_compact(self):
         if self._compact is None:
             caps = self._caps or desktop_caps.detect(
                 session_type=os.environ.get("XDG_SESSION_TYPE"),
                 platform=QGuiApplication.platformName(),
                 tray=self.tray.tray is not None)
             self._compact = self._compact_factory(self, caps)
+
+    def _open_fallback_keyboard(self):
+        self._ensure_compact()
+        self._compact.shortcut_tabs.open_keyboard("bottom")
+        self.accessibility.status.setText("Toque no campo onde deseja digitar com o teclado do Fôlego.")
+
+    def show_compact(self, mode=None):
+        # QAction.triggered may pass its checked bool.
+        if isinstance(mode, bool):
+            mode = None
+        self._request_history()
+        self._ensure_compact()
         view = self._automation_view
         if view:
             self._compact.set_automation(
@@ -1161,6 +1209,7 @@ class MainWindow(QMainWindow):
             self._power_timer.stop()
             self._screen_controller.close()
             self._power_controller.close()
+            self._evidence_controller.close()
             self._pressure_controller.close()
             if self._poller is not None:
                 self._poller.stop()

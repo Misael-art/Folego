@@ -56,7 +56,8 @@ def test_timeline_syncs_each_normal_sample_before_reporting_success(tmp_path, mo
 
     def sync(fd):
         real_fsync(fd)
-        if stat.S_ISREG(os.fstat(fd).st_mode):
+        timeline = folder / f"{BOOT}.jsonl"
+        if timeline.exists() and os.path.samestat(timeline.stat(), os.fstat(fd)):
             durable_rows[:] = (folder / f"{BOOT}.jsonl").read_text().splitlines()
 
     monkeypatch.setattr(host_timeline.os, "fsync", sync)
@@ -137,11 +138,12 @@ def test_timeline_energy_requires_valid_sources_and_preserves_old_schema(tmp_pat
 def test_timeline_syncs_the_first_critical_reading_and_power_edges(tmp_path, monkeypatch):
     folder = tmp_path / "timeline"
     recorder = HostTimelineRecorder(folder)
+    timeline = folder / f"{BOOT}.jsonl"
     synced = []
     real_fsync = os.fsync
 
     def sync(fd):
-        if stat.S_ISREG(os.fstat(fd).st_mode):
+        if timeline.exists() and os.path.samestat(timeline.stat(), os.fstat(fd)):
             synced.append(fd)
         real_fsync(fd)
 
@@ -229,6 +231,24 @@ def test_capacity_warns_before_history_stops_without_rotating_any_bytes(tmp_path
     assert report['capacity']['near_limit'] is True
     assert report['capacity']['at_limit'] is False
     assert path.read_bytes() == original
+
+
+def test_thermal_window_retains_peak_when_full_timeline_cannot_record(tmp_path, monkeypatch):
+    from folego.adapters import thermal_window
+
+    folder = tmp_path / "timeline"
+    monkeypatch.setattr(thermal_window, "_path", lambda: tmp_path / "thermal-window.json")
+    recorder = HostTimelineRecorder(folder)
+    recorder.record(_snapshot(100))
+    path = folder / f"{BOOT}.jsonl"
+    original = path.read_bytes()
+    monkeypatch.setattr(host_timeline, "_TOTAL_LIMIT", len(original))
+    recorder.record(replace(_snapshot(115), temperature_c=95))
+    HostTimelineRecorder(folder).record(_snapshot(130))
+    assert recorder.last_error and path.read_bytes() == original
+    assert thermal_window.recent(_snapshot(135)) == {"quality": "ok", "peak_c": 95, "age_s": 5}
+    assert thermal_window.recent(_snapshot(240))["quality"] == "stale"
+    assert thermal_window.recent(_snapshot(400))["quality"] == "missing"
 
 
 def test_old_overflow_stays_readable_and_archive_resumes_collection(tmp_path, monkeypatch):
@@ -358,3 +378,47 @@ def test_temperature_trips_in_boot_summary_require_an_identified_healthy_sensor(
         "acpitz", 100, 105)
     recorder.record(replace(sample, mono=115, temperature_sensor=None))
     assert summarize_boot_timeline(folder, BOOT)["last"]["thermal_passive_c"] is None
+
+
+def test_saturated_archive_has_a_bounded_private_tail_across_reboots(tmp_path, monkeypatch):
+    folder = tmp_path / "timeline"
+    recorder = HostTimelineRecorder(folder)
+    monkeypatch.setattr(host_timeline, "_TOTAL_LIMIT", 1)
+    for mono in range(100, 300, 15):
+        recorder.record(_snapshot(mono))
+    assert recorder.last_error and not list(folder.iterdir())
+    tail = host_timeline._tail_path(folder)
+    assert tail.stat().st_mode & 0o777 == 0o600
+    next_boot = "c325bc6f-a6f8-4093-8b2d-5c10008de2e5"
+    HostTimelineRecorder(folder).record(_snapshot(20, next_boot))
+    report = read_timeline(folder, boot_id=BOOT)
+    assert report["quality"] == "partial" and len(report["samples"]) == 6
+    assert summarize_boot_timeline(folder, BOOT)["last"]["mono_ns"] == 295 * 10**9
+    assert read_timeline(folder, active_boot_id=next_boot)["samples"][-1]["boot_id"] == next_boot
+    tail.write_text('{"schema": 500}')
+    recorder.record(_snapshot(340))
+    assert "indisponível" in recorder.last_error and tail.read_text() == '{"schema": 500}'
+
+
+def test_cpu_frequency_coverage_is_explicit(tmp_path):
+    from folego.core.sysfs import cpu_frequencies
+    folder = tmp_path / "devices/system/cpu/cpu0/cpufreq"
+    folder.mkdir(parents=True)
+    (folder / "scaling_cur_freq").write_text("1400000")
+    assert cpu_frequencies(tmp_path, 1) == (1400000,)
+    assert cpu_frequencies(tmp_path, 2) is None
+    (folder / "scaling_cur_freq").write_text("0")
+    assert cpu_frequencies(tmp_path, 1) is None
+
+
+def test_priority_load_sample_is_synced_between_periodic_samples(tmp_path, monkeypatch):
+    folder = tmp_path / "timeline"
+    monkeypatch.setattr(host_timeline, "_TOTAL_LIMIT", 1)
+    recorder = HostTimelineRecorder(folder)
+    recorder.record(_snapshot(100))
+    for now in (105, 110):
+        recorder.record(replace(_snapshot(now), cpu_busy_frac=.97, process_scan_ms=2155))
+    rows = read_timeline(folder, boot_id=BOOT)["samples"]
+    assert len(rows) == 2
+    assert rows[-1]["load_event"] == "expensive_inventory_under_load"
+    assert rows[-1]["mono_ns"] == 105 * 10**9

@@ -119,7 +119,11 @@ lento agora**. A aba abre os cinco minutos de cada lado do marcador no mesmo boo
 Mantenha a coleta durante o trabalho para preencher o período posterior. Para
 reabrir o episódio, selecione o marcador e clique em **Ver cinco minutos antes e
 depois**. As amostras mostram espera por CPU, memória e disco, custo do coletor,
-RSS e processos do Codex e do Claude Code/Claude Desktop. A cobertura de I/O indica
+RSS e processos do Codex, Claude, OpenCode, Gemini CLI, Cursor Agent, Copilot
+e Qoder CLI reconhecidos pelo executável ou pacote. A auditoria consulta até
+32 processos principais e 12 grupos distintos dos agentes por amostra.
+Ela identifica grupos com cobertura parcial e mostra a frequência informada
+pelo kernel quando todas as CPUs lógicas têm leitura. A cobertura de I/O indica
 quantos processos tinham duas leituras comparáveis. O consumo do cgroup inclui
 todos os membros do grupo. RSS somada pode contar páginas compartilhadas mais
 de uma vez, e o atraso do timer da GUI mede despacho de eventos.
@@ -198,6 +202,33 @@ Uma cota desconhecida não é tratada como zero. O anel faz uma transição suav
 ao receber um novo percentual; uma cota que volta aparece com uma transição curta
 e a reposição confirmada usa o aviso sonoro existente. Entregas para revisitar
 fazem a borda interna pulsar.
+
+No mini, clique em **Codex** ou **Web** e depois em **Consumo por agente**.
+Também disponível em **Contas e cotas de IA**. Escolha uma conta por origem.
+**Última chamada** mostra o registro mais recente de cada conversa.
+**Ao vivo** compara os contadores a cada 10 s enquanto o painel está aberto.
+Use **Reiniciar medição** antes de uma tarefa. Trocar a conta reinicia apenas
+a medição daquela origem. A parcela indica quanto cada linha representa no
+total estimado visível daquela tabela. Fica oculta se houver faixas ou modelos
+sem tarifa. **Total da conversa** simula o histórico pelo último modelo.
+
+A entrada nova exclui o cache. O cálculo multiplica entrada nova, cache e
+saída pelas respectivas [tarifas Standard Plus/Pro](https://learn.chatgpt.com/docs/pricing?codex-pricing-plans=individual)
+de 14/12/2026, por milhão de tokens. Raciocínio já integra a saída.
+Os créditos são estimativas para comparação local. Plano, velocidade e ferramentas
+podem alterar o débito real. No Web os tokens são aproximados e o túnel pode
+omitir o cache. Nesse caso, **—** significa desconhecido e a faixa simula
+toda a entrada em cache ou toda nova. O painel não atribui a queda da cota
+da conta a um agente nem presume cotas independentes.
+
+A leitura local usa até 32 conversas recentes não arquivadas com consumo por
+origem e os últimos 512 KiB de cada arquivo de sessão. Dados incompletos,
+contadores incompatíveis e trocas de modelo observadas no intervalo ficam
+fora da soma. Modelos sem o prefixo `chatgpt-web/` no perfil Web, ou com esse
+prefixo no instalado, ficam como **sem rota confirmada**. Passe o mouse sobre
+qualquer linha para ver o modelo registrado. Os nomes vêm dos apelidos e nomes das conversas. Use
+**Ocultar nomes** para substituí-los por identificadores curtos.
+
 Quando a resposta final de um agente Codex Web relata
 `McpServerError: Session terminated`, o Fôlego marca a entrega com `!` vermelho,
 mostra aviso na janela e na bandeja disponível e acende a tela se a economia
@@ -418,8 +449,11 @@ externa são sincronizadas com o disco assim que observadas, usando a mesma cole
 Eventos entre leituras podem escapar. A CLI
 `disk timeline` lê até 80 amostras recentes, ou de um boot preservado com
 `--boot-id`. O histórico possui limites de
-4 MiB por boot e 32 MiB no total; ao atingir o limite, a gravação para e o
-registro existente é preservado. A falha de gravação aparece na Central, e
+4 MiB por boot e 32 MiB no total. Ao atingir um limite, o Fôlego preserva os
+arquivos e grava as seis amostras mais recentes de cada um dos dois últimos
+boots afetados em uma janela privada de até 64 KiB. A consulta por boot
+indica cobertura parcial enquanto essa janela fornece as últimas leituras.
+O aviso de saturação aparece na Central, e a
 capacidade a partir de 85% do limite aparece na aba Disco e na CLI. A leitura
 principal da GUI ocorre a cada 5 segundos; o alerta de pressão usa o PSI já
 coletado, exige leituras sustentadas e limita avisos na bandeja a um por tipo
@@ -474,6 +508,33 @@ redimensionamento. Se a evidência ainda faltar, a operação continua bloqueada
 Em uma falha parcial, o resultado informa separadamente o tamanho montado e a
 configuração persistente. A configuração anterior, quando existia, é preservada
 no caminho `previous_config` devolvido pela operação para recuperação explícita.
+
+### Evidência de cortes abruptos
+
+Em **Opções → Evidência de cortes** (ou pela CLI), o Fôlego grava dois arquivos
+próprios: `/etc/systemd/journald.conf.d/60-folego-crash-evidence.conf`, que define
+journal de até 500 MB gravado a cada 15 s, e
+`/etc/default/grub.d/90-folego-crash-evidence.cfg`. O segundo inicia o kernel sem
+`nomce nowatchdog nosoftlockup tsc=nowatchdog`. A operação pede autenticação,
+reinicia o journald e regenera o GRUB. O kernel muda no próximo boot. Desligar
+remove os dois arquivos e repete o processo. `/etc/default/grub` e `journald.conf`
+não são editados. Conteúdo diferente nesses caminhos bloqueia as duas direções.
+
+```bash
+./dev run disk crash-evidence status
+./dev run disk crash-evidence enable --confirmar   # ou disable --confirmar
+```
+
+Se o recibo de uma alteração estiver pendente ou não puder ser verificado, a
+opção bloqueia novas alterações e mostra o estado observado. A consulta de
+estado apenas lê a configuração e o recibo do último pedido.
+
+### Revisão dos espaços de QA
+
+No checkout, `./dev qa-status` mostra o inventário retido, os limites e os
+resultados superados para revisão. Use `--json` para inspeção por scripts.
+A revisão mantém ativas, citadas, interrompidas, desconhecidas e as evidências
+mais recentes de cada perfil. Nenhum workspace é limpo pelo comando.
 
 ## Supervisão de entrada
 
@@ -556,18 +617,25 @@ diretos dos domínios continuam disponíveis e usam o mesmo coordenador.
 ## Temporários do próprio Fôlego
 
 Os workers de consulta/mutação registram raiz/diretório, boot, PID/starttime e sessão.
-Somente execuções encerradas com ausência de consumidores/referências comprovada podem
-sair dos slots ativos para `.retained`, no mesmo filesystem persistente.
+Em raízes registradas migradas no Btrfs, o término certificado libera uma vaga
+ativa e o histórico continua acessível no caminho original. O novo recibo
+combina o UUID do filesystem com o identificador de subvolume, inode e geração
+do kernel. O movimento de um payload para `.retained` exige também ausência
+comprovada de consumidores e referências no mesmo filesystem persistente.
 **O conteúdo é preservado; não há exclusão automática de payloads.**
 
-O limite de 256 slots ativos permanece. A retenção tem orçamento de 1 GiB e
-inventário limitado; esgotamento, montagens, conteúdo protegido, arquivos em uso
-ou observação incompleta exigem revisão. Diretórios antigos sem prova de ciclo
-de vida permanecem protegidos. `.scratch/dev-tests` tem sua própria política e
-não participa dessa manutenção do produto.
+O limite de 256 vagas ativas ou incertas permanece. A área de execução migrada
+comporta até 1.024 diretórios entre vagas ocupadas e histórico ainda no local.
+O arquivo `.retained` tem orçamento de 1 GiB e inventário limitado.
+O comando `jobs migrate` consulta a elegibilidade. Com `--confirmar`, registra
+uma área de execução nova na mesma raiz e mantém todos os caminhos antigos.
+Se houver interrupção, o mesmo comando retoma a intenção registrada.
+`.scratch/dev-tests` tem sua própria política de manutenção.
 
 ```bash
 ./dev run jobs status --json
+./dev run jobs migrate --root "$PWD/.dev/runtime/general/folego-jobs" --json
+./dev run jobs migrate --root "$PWD/.dev/runtime/general/folego-jobs" --confirmar --json
 ./dev run jobs retain --confirmar --json
 ```
 
@@ -637,6 +705,32 @@ Problemas reproduzíveis e propostas bem delimitadas são bem-vindos em
 O código do Fôlego é disponibilizado sob a [licença MIT](LICENSE).
 Dependências mantêm suas próprias licenças; veja [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md),
 incluindo os avisos de Qt/PySide6.
+
+### Downloads dos agentes por rede
+
+Em **Opções → Downloads dos agentes por rede**, escolha um perfil e marque
+a caixa para dispensar o download manual acima de 70 MB naquela rede.
+Desmarque para restaurar a regra. **Atualizar redes** consulta os perfis já
+usados do NetworkManager. A lista distingue nomes iguais pelo início do UUID.
+Um perfil Ethernet reutilizado em locais diferentes compartilha a escolha.
+O Fôlego salva localmente apenas os UUIDs das exceções.
+
+A regra se aplica a agentes participantes em projetos que aceitam essa
+exceção. O limite considera o tamanho total de um pacote dividido. A escolha
+atua na decisão de iniciar a transferência. A velocidade em MB/s continua sob
+controle do aplicativo de download. Redes novas, rotas ambíguas, VPN ativa
+detectada, falhas de leitura e Modo Auditor mantêm o padrão manual.
+
+```bash
+folego downloads status
+folego downloads exempt UUID --confirmar
+folego downloads restrict UUID --confirmar
+folego downloads check --json
+```
+
+O agente consulta `check` imediatamente antes da transferência e novamente ao
+trocar de rede. A exceção exige saída zero, `ok: true` e `exempt: true`. Essa
+consulta omite os nomes e identificadores dos perfis.
 
 ### Orientação de cuidado nos agentes
 

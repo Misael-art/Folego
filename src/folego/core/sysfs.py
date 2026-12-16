@@ -13,6 +13,19 @@ def _battery_int(path: Path, *, minimum=0, maximum=10**12) -> int | None:
     return value if minimum <= value <= maximum else None
 
 
+def cpu_frequencies(root: Path, count: int) -> tuple[int, ...] | None:
+    """Bound the number of lookups and omit incomplete frequency observations."""
+    if not 0 < count <= 32:
+        return None
+    base = root / "devices/system/cpu"
+    try:
+        values = tuple(int((base / f"cpu{i}/cpufreq/scaling_cur_freq").read_text())
+                       for i in range(count))
+    except (OSError, ValueError):
+        return None
+    return values if all(0 < khz <= 20_000_000 for khz in values) else None
+
+
 def read_battery(root: Path) -> tuple[BatteryInfo | None, SourceQuality]:
     """Read the kernel power-supply ABI; never infer a healthy battery from gaps."""
     supply = root / 'class/power_supply'

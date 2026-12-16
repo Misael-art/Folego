@@ -1,10 +1,11 @@
 """Explicit desktop shortcuts. All subprocess and compositor I/O is off Qt.
 
-Wayland input uses an app-owned, transient ydotoold only if uinput is already
+Wayland input uses a private virtual keyboard or ydotoold only if uinput is already
 accessible. No package install, privilege, shared daemon, shell or autostart.
 """
 from __future__ import annotations
 
+from contextlib import ExitStack
 import json
 import os
 import re
@@ -27,9 +28,10 @@ class DesktopTools:
         self.daemon = None
         self.directory = None
         self.socket = None
-        self.position_directory = None
         self.socket_directory = None
         self.capture = None
+        self.keyboard = None
+        self.keyboard_stack = ExitStack()
 
     def _call(self, argv, timeout=5):
         result = self.run(argv, env=self.env, capture_output=True, timeout=timeout)
@@ -44,8 +46,19 @@ class DesktopTools:
                 raise RuntimeError("Entrada indisponível: requer X11/xdotool ou Wayland/uinput")
             return binary, False
         binary, daemon = shutil.which("ydotool"), shutil.which("ydotoold")
-        if not binary or not daemon or not os.access("/dev/uinput", os.W_OK):
-            raise RuntimeError("Entrada indisponível: ydotool/ydotoold e acesso existente a /dev/uinput são necessários")
+        if not os.access("/dev/uinput", os.W_OK):
+            raise RuntimeError("Entrada indisponível sem acesso a /dev/uinput")
+        if self.keyboard is not None or not (binary and daemon):
+            if self.keyboard is None:
+                from .deck_mapper import _virtual, _ready_outputs
+                name = "Folego Onscreen Keyboard"
+                with ExitStack() as stack:
+                    output = _virtual(stack, name, range(1, 128))
+                    if not _ready_outputs([output], (name,)):
+                        raise RuntimeError("KWin não confirmou o teclado do Fôlego")
+                    self.keyboard_stack = stack.pop_all()
+                    self.keyboard = output
+            return None, True
         if self.daemon is not None and self.daemon.poll() is not None:
             self.close()
             raise RuntimeError("A entrada encerrou; clique novamente para reconectar")
@@ -85,8 +98,25 @@ class DesktopTools:
     def keys(self, codes):
         if (not codes or len(codes) > 8 or any(type(k) is not int or not 1 <= k <= 127 for k in codes)):
             raise ValueError("combinação inválida")
+        # The first call can wait for enumeration. Do not deliver the first
+        # key to a different window if the user switched during that wait.
+        opening = (self.env.get("XDG_SESSION_TYPE") == "wayland" and self.keyboard is None
+                   and self.daemon is None and shutil.which("kdotool") is not None)
+        if opening:
+            from .editable_text import foreground
+            before = foreground(self.env)
         binary, wayland = self._input()
-        if wayland:
+        if opening and foreground(self.env) != before:
+            raise RuntimeError("O foco mudou. Toque no campo e tente novamente.")
+        if wayland and binary is None:
+            from .deck_mapper import _emit
+            try:
+                _emit([self.keyboard], [(1, key, 1) for key in codes])
+                _emit([self.keyboard], [(1, key, 0) for key in reversed(codes)])
+            except OSError:
+                self.close()
+                raise RuntimeError("Envio não confirmado. Confira o texto antes de continuar.") from None
+        elif wayland:
             args = [f"{key}:1" for key in codes] + [f"{key}:0" for key in reversed(codes)]
             self._call([binary, "key", "--key-delay", "5", *args])
         else:
@@ -210,11 +240,21 @@ class DesktopTools:
         binary = shutil.which("qdbus6")
         if not binary:
             raise RuntimeError("Posicionamento Wayland não confirmado: qdbus6/KWin ausente")
-        from ..safely.jobtemp import prepare_job_environment
-        if self.position_directory is None:
-            env = prepare_job_environment(self.env, root=paths.data_dir() / "desktop-placement")
-            self.position_directory = Path(env["TMPDIR"])
-        source = self.position_directory / "position.js"
+        # This is a single IPC script, not a child job. Keep it private and
+        # alive until KWin unloads it, without consuming retained job slots.
+        from ..core.tmpfs import read_mounts_checked
+        from ..safely.jobtemp import _validate_job_root, _check_job_root_owner
+        root = paths.data_dir() / "kwin-ipc"
+        mounts, problem = read_mounts_checked()
+        if problem:
+            raise RuntimeError("Não foi possível verificar o disco para o KWin")
+        _validate_job_root(root, mounts)
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _check_job_root_owner(root)
+        with tempfile.NamedTemporaryFile(dir=root, suffix=".js") as script:
+            return self._position_script(binary, Path(script.name), caption, geometry, service, confirmation)
+
+    def _position_script(self, binary, source, caption, geometry, service, confirmation):
         x, y, width, height = (int(n) for n in geometry)
         name = "folego-keyboard-" + uuid.uuid4().hex
         source.write_text("const matches = workspace.windowList().filter(w => w.pid === "
@@ -242,6 +282,8 @@ class DesktopTools:
         return ""
 
     def close(self):
+        self.keyboard_stack.close()
+        self.keyboard = None
         if self.daemon is not None:
             if self.daemon.poll() is None:
                 self.daemon.terminate()  # only the Popen child this instance created

@@ -12,6 +12,7 @@ from typing import Callable
 
 from .. import paths
 from . import procfs, sysfs, tmpfs as tmpfs_read
+from .cpu_frequency import FrequencyTracker
 from .snapshot import (AppRSS, CpuTimes, ERROR, MISSING, OK, PARTIAL,
                        ProcInfo, Snapshot, SourceQuality)
 
@@ -45,7 +46,12 @@ class MetricsCollector:
     wall_clock: Callable[[], float] = time.time
     ticks_per_sec: int = 0          # 0 = SC_CLK_TCK do host
     cpu_count: int = 0              # 0 = os.cpu_count()
+    adaptive: bool = False
+    _last_inventory: float = field(default=-float("inf"), init=False, repr=False)
+    _slow_inventories: int = field(default=0, init=False, repr=False)
+    _frequency: FrequencyTracker = field(default_factory=FrequencyTracker, init=False, repr=False)
     _prev_mono: float | None = field(default=None, init=False, repr=False)
+    _prev_process_mono: float | None = field(default=None, init=False, repr=False)
     _prev_cpu: CpuTimes | None = field(default=None, init=False, repr=False)
     _prev_procs: dict[tuple[int, int], tuple[int, int]] = field(
         default_factory=dict, init=False, repr=False)
@@ -100,26 +106,7 @@ class MetricsCollector:
         cpu = read_optional("cpu", root / "stat", procfs.read_cpu_times(root),
                             missing="stat de CPU ausente")
 
-        scan = procfs.scan_processes(root, limit=self.max_processes)
-        procs = list(scan.procs)
-        if scan.error:
-            add("processes", ERROR, scan.error)
-            errors.append(f"processes unavailable: {scan.error}")
-        elif scan.truncated or scan.unreadable:
-            details = []
-            if scan.truncated:
-                details.append(
-                    f"varredura limitada a {self.max_processes} de "
-                    f"{scan.entries} entrada(s)")
-            if scan.unreadable:
-                details.append(
-                    f"{len(scan.unreadable)} entrada(s) ilegível(is): "
-                    + ", ".join(str(pid) for pid in scan.unreadable[:8]))
-            add("processes", PARTIAL, "; ".join(details))
-        else:
-            add("processes", OK)
-
-        volumes = self._collect_tmpfs(root, add)
+        scan, process_scan_ms, volumes, tmpfs_scan_ms = self._inventory(root, started, add, errors)
         zram = read_optional(
             "zram", self._sys() / "block" / "zram0" / "mm_stat",
             sysfs.read_zram_mm_stat(self._sys()), missing="zram0 ausente")
@@ -138,11 +125,13 @@ class MetricsCollector:
         add("battery", battery_quality.status, battery_quality.detail)
         external_power, power_quality = sysfs.read_external_power(self._sys())
         add("external_power", power_quality.status, power_quality.detail)
+        cpu_count = self.cpu_count or os.cpu_count() or 1
+        frequencies = sysfs.cpu_frequencies(self._sys(), cpu_count)
         finished = self.clock()
         elapsed = (None if self._prev_mono is None
                    else max(0.0, finished - self._prev_mono))
         cpu_busy_frac = self._cpu_fraction(cpu, elapsed)
-        procs, io_seen = self._with_deltas(procs, elapsed, scan.error is not None)
+        procs, io_seen = self._process_deltas(scan, finished)
         self._prev_cpu = cpu
         self._prev_mono = finished
         if procs:
@@ -191,8 +180,51 @@ class MetricsCollector:
             zram=zram,
             cpu=cpu,
             cpu_busy_frac=cpu_busy_frac,
-            cpu_count=self.cpu_count or os.cpu_count() or 1,
+            cpu_count=cpu_count,
+            cpu_frequency_khz=frequencies,
+            cpu_frequency_state=self._frequency.observe(
+                boot=boot_id, now=finished,
+                online=external_power if power_quality.status == OK else None,
+                busy=cpu_busy_frac, frequencies=frequencies),
+            process_scan_ms=process_scan_ms,
+            tmpfs_scan_ms=tmpfs_scan_ms,
         )
+
+    def _inventory(self, root, now, add, errors):
+        if self.adaptive and self._slow_inventories >= 2 and 0 <= now - self._last_inventory < 25:
+            for name in ("processes", "tmpfs"):
+                add(name, MISSING, "nova leitura adiada pelo custo do inventário")
+            return None, None, (), None
+        phase = time.perf_counter()
+        scan = procfs.scan_processes(root, limit=self.max_processes)
+        process_scan_ms = (time.perf_counter() - phase) * 1000
+        if scan.error:
+            add("processes", ERROR, scan.error)
+            errors.append(f"processes unavailable: {scan.error}")
+        elif scan.truncated or scan.unreadable:
+            details = []
+            if scan.truncated:
+                details.append(
+                    f"varredura limitada a {self.max_processes} de "
+                    f"{scan.entries} entrada(s)")
+            if scan.unreadable:
+                details.append(
+                    f"{len(scan.unreadable)} entrada(s) ilegível(is): "
+                    + ", ".join(str(pid) for pid in scan.unreadable[:8]))
+            add("processes", PARTIAL, "; ".join(details))
+        else:
+            add("processes", OK)
+
+        phase = time.perf_counter()
+        volumes = self._collect_tmpfs(root, add)
+        tmpfs_scan_ms = (time.perf_counter() - phase) * 1000
+        if self.adaptive:
+            self._last_inventory = now
+            if process_scan_ms + tmpfs_scan_ms >= 500:
+                self._slow_inventories = min(3, self._slow_inventories + 1)
+            else:
+                self._slow_inventories = max(0, self._slow_inventories - 1)
+        return scan, round(process_scan_ms, 2), volumes, round(tmpfs_scan_ms, 2)
 
     def _cpu_fraction(self, cpu: CpuTimes | None, elapsed: float | None):
         if cpu is None or self._prev_cpu is None or elapsed is None or elapsed <= 0:
@@ -202,6 +234,17 @@ class MetricsCollector:
         if total_delta <= 0:
             return None
         return max(0.0, min(1.0, busy_delta / total_delta))
+
+    def _process_deltas(self, scan, now):
+        if scan is None:
+            # Keep counters from the previous real scan without publishing them.
+            return [], 0
+        previous = self._prev_process_mono
+        elapsed = now - previous if previous is not None else None
+        self._prev_process_mono = now
+        if elapsed is not None and not 0 < elapsed <= 60:
+            elapsed = None
+        return self._with_deltas(scan.procs, elapsed, scan.error is not None)
 
     def _with_deltas(self, procs, elapsed, scan_failed):
         ticks = self.ticks_per_sec or _clock_ticks()

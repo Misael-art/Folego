@@ -54,7 +54,8 @@ def test_host_guard_uses_one_grouped_area_and_guides_without_effect(qapp, monkey
     assert '"host"' in qapp.clipboard().text()
     assert '"thermal"' in qapp.clipboard().text()
     assert "PSI em 60 s" in panel.rows["pressure"].text()
-    assert win.disk.scroll.horizontalScrollBar().maximum() == 0
+    assert panel.isVisible()
+    assert win.disk.sections.currentWidget().horizontalScrollBar().maximum() == 0
     win.disk.show_thermal({"state": "danger", "sensor": "acpitz",
                            "current_c": 100, "peak_c": 100, "passive_c": 100,
                            "critical_c": 105, "fan_rpm": None})
@@ -133,3 +134,43 @@ def test_btrfs_recent_increase_remains_visible_after_stable_poll(qapp):
     assert "+1 erro de corrupção nas últimas 24 h" in win.disk.host_health.rows["btrfs"].text()
     assert "itens para revisar" in win.dashboard.host_status.text()
     win.quit()
+
+
+def test_cooperative_request_follows_held_relief_without_waking_screen(qapp, monkeypatch):
+    win = MainWindow()
+    sent = []
+    monkeypatch.setattr(win, "_pressure_request", lambda action, value=None: sent.append((action, value)))
+    win._observe_cooperative_pressure(1)
+    win._observe_cooperative_pressure(1)
+    win._observe_cooperative_pressure(2)
+    win._observe_cooperative_pressure(0)
+    win._observe_cooperative_pressure(0)
+    assert sent == [("publish", "danger"), ("publish", "critical"), ("clear", None)]
+    assert win._screen_thermal_level == 0
+    win.close()
+
+
+def test_crash_evidence_option_requests_effect_and_shows_confirmed_state(qapp):
+    calls = []
+
+    class Backend:
+        def close(self): pass
+        def perform(self, action, value=None):
+            calls.append(action)
+            return {"state": "enabled" if action == "enable" else "disabled",
+                    "enabled": action == "enable", "message": f"estado {action}"}
+
+    win = MainWindow(crash_evidence=Backend())
+    win.options.build_desktop_options()
+    win.options.show_crash_evidence({"enabled": False, "message": "Desligada"})
+    assert win.options.evidence_choice.isEnabled()
+    win.options.evidence_choice.click()
+    for _ in range(200):
+        qapp.processEvents()
+        if win.options.evidence_status.text() == "estado enable":
+            break
+        import time; time.sleep(.01)
+    assert "enable" in calls
+    assert win.options.evidence_choice.isChecked()
+    assert win.options.evidence_status.text() == "estado enable"
+    win.close()

@@ -5,7 +5,7 @@ from datetime import datetime
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QPlainTextEdit,
                                QPushButton, QTableWidget, QTableWidgetItem,
-                               QHeaderView, QVBoxLayout, QWidget)
+                               QHeaderView, QSplitter, QVBoxLayout, QWidget)
 
 from ..adapters.host_audit import BOOT_TIMINGS, LABELS, boot_seconds, episode, history
 from ..core.workload_history import describe, describe_summary
@@ -14,7 +14,7 @@ from .workers import Poller
 KINDS = {
     "sample": "Amostra", "incident": "Incidente", "baseline": "Primeira leitura",
     "added": "Adicionado", "removed": "Removido", "changed": "Alterado", "source": "Cobertura da fonte",
-    "startup": "Inicialização",
+    "startup": "Inicialização", "admission": "Admissão de carga",
 }
 
 
@@ -34,6 +34,8 @@ class AuditTab(QWidget):
         filters = QHBoxLayout()
         self.source = QComboBox()
         self.source.setAccessibleName("Filtrar linha do tempo por fonte")
+        self.source.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.source.setMinimumContentsLength(16)
         self.source.addItem("Mudanças, falhas e avisos", "changes")
         self.source.addItem("Tudo", None)
         for key, label in LABELS.items():
@@ -42,7 +44,6 @@ class AuditTab(QWidget):
         filters.addWidget(self.source, 1)
         self.latest_button = QPushButton("Mais recentes")
         self.latest_button.clicked.connect(self.latest)
-        filters.addWidget(self.latest_button)
         self.mark = QPushButton("Ficou lento agora")
         self.mark.setEnabled(jobs is not None)
         def mark_now():
@@ -53,7 +54,6 @@ class AuditTab(QWidget):
         self.older = QPushButton("Anteriores")
         self.older.setEnabled(False)
         self.older.clicked.connect(self.previous)
-        filters.addWidget(self.older)
         layout.addLayout(filters)
         self.coverage = QLabel("Aguardando leitura do histórico.")
         self.coverage.setWordWrap(True)
@@ -73,13 +73,24 @@ class AuditTab(QWidget):
         self.context_button = QPushButton("Ver cinco minutos antes e depois")
         self.context_button.setEnabled(False)
         self.context_button.clicked.connect(lambda: self.open_episode(self.table.currentRow()))
-        layout.addWidget(self.table, 3)
-        layout.addWidget(self.context_button)
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
         self.details.setAccessibleName("Detalhes do registro")
         self.details.setPlaceholderText("Selecione um registro para consultar a evidência.")
-        layout.addWidget(self.details, 2)
+        split = QSplitter(Qt.Orientation.Vertical)
+        split.setAccessibleName("Ajustar espaço da linha do tempo e dos detalhes")
+        split.setChildrenCollapsible(False)
+        split.addWidget(self.table)
+        split.addWidget(self.details)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        layout.addWidget(split, 1)
+        actions = QHBoxLayout()
+        actions.addWidget(self.latest_button)
+        actions.addWidget(self.older)
+        actions.addStretch(1)
+        actions.addWidget(self.context_button)
+        layout.addLayout(actions)
         self._record_error = ""
         self._history_note = ""
 
@@ -155,6 +166,10 @@ class AuditTab(QWidget):
             note += " · Cobertura parcial: " + ", ".join(gaps)
         if fresh:
             note += " · Última verificação: " + max(fresh)[:19].replace("T", " ")
+        if report.get("last_sample_at"):
+            note += " · Última amostra: " + report["last_sample_at"][:19].replace("T", " ")
+        if report.get("segments", 0) > 1:
+            note += f" · Segmentos {report['segments']}/{report['segment_limit']}"
         self._history_note = note
         self.show_record_error(self._record_error)
         old_row = self.table.currentRow()

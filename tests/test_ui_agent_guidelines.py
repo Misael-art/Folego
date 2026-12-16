@@ -36,3 +36,32 @@ def test_care_option_uses_worker_persists_opt_out_and_stops_discovery_timer(qapp
     assert not tab._care_timer.isActive() and 'pending' in tab.care_status.text()
     tab.stop(); tab.show_agent_care({'enabled': False})
     assert not tab._care_timer.isActive()
+
+
+def test_network_choice_uses_profile_uuid_and_waits_for_readback(qapp):
+    calls = []
+
+    class Jobs:
+        def run(self, action, target, **kw):
+            calls.append((action, target, kw))
+
+        def shutdown(self):
+            pass
+
+    tab = OptionsTab(jobs=Jobs())
+    rows = [dict(uuid=k, name="Rede", kind="Wi-Fi", current=k == "b", exempt=False) for k in "ab"]
+    tab._show_networks(dict(networks=rows, message="Manual"))
+    assert tab.network_list.currentData()["uuid"] == "b"
+    tab.network_list.setCurrentIndex(1)
+    tab.network_exempt.click()
+    action, key, kw = calls.pop()
+    assert options_argv(action, key, kw["confirm"])[-5:] == ["downloads", "exempt", "a", "--confirmar", "--json"]
+    assert not tab.network_exempt.isEnabled()
+    rows[0]["exempt"] = True
+    kw["done"](dict(networks=rows, message="Manual"))
+    assert tab.network_exempt.isChecked() and tab.network_exempt.isEnabled()
+    tab.network_exempt.click()
+    assert calls[-1][:2] == ("downloads-restrict", "a")
+    calls[-1][2]["done"]({"reason": "indisponível"})
+    assert not tab.network_exempt.isEnabled() and tab.network_refresh.isEnabled()
+    tab.stop()

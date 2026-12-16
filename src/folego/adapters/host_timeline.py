@@ -13,15 +13,83 @@ from datetime import datetime
 from pathlib import Path
 
 from .. import paths
+from ..actions.accessibility import private_path, save_object
 from ..core.battery_alerts import voltage_level
 from ..core.snapshot import ERROR, MISSING, OK, PARTIAL, Snapshot, SourceQuality
 from ..safely.atomicfile import fsync_dir
+from .thermal_window import ThermalWindow
 
 _BOOT_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z")
 _PER_BOOT_LIMIT = 4 * 1024 * 1024
 _TOTAL_LIMIT = 32 * 1024 * 1024
 _MAX_FILES = 64
 _CAPACITY_WARNING_PERCENT = 85
+_TAIL_ROWS = 6
+
+
+class _TimelineFull(ValueError):
+    """Capacity exhausted, with the original archive preserved."""
+
+
+def _tail_path(folder):
+    return folder.with_name(folder.name + "-recent.json")
+
+
+def _tail_bytes(folder, budget=65536):
+    path = _tail_path(folder)
+    private_path(path)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > min(65536, budget)):
+            raise ValueError("janela de diagnóstico fora do limite ou não privada")
+        return stream.read(info.st_size)
+
+
+def _decode_tail(raw):
+    if raw is None:
+        return []
+    state = json.loads(raw)
+    if not isinstance(state, dict) or type(state.get("schema")) is not int or state["schema"] != 1:
+        raise ValueError("schema da janela de diagnóstico desconhecido")
+    batches = state.get("boots")
+    if (set(state) != {"schema", "boots"} or not isinstance(batches, list)
+            or not 1 <= len(batches) <= 2):
+        raise ValueError("janela de diagnóstico desconhecida")
+    seen = set()
+    for batch in batches:
+        if not isinstance(batch, list) or not 1 <= len(batch) <= _TAIL_ROWS:
+            raise ValueError("janela de diagnóstico inválida")
+        previous = 0
+        for row in batch:
+            if (not _valid_sample(row) or row.get("schema") != 2 or not row.get("mono_ns")
+                    or row["mono_ns"] <= previous or row["boot_id"] != batch[0]["boot_id"]
+                    or row["boot_id"] in seen):
+                raise ValueError("amostra de diagnóstico inválida")
+            previous = row["mono_ns"]
+        seen.add(batch[0]["boot_id"])
+    return batches
+
+
+def _save_tail(folder, item):
+    batches = _decode_tail(_tail_bytes(folder))
+    if not batches or batches[-1][0]["boot_id"] != item["boot_id"]:
+        batches = [*batches[-1:], []]
+    if not _valid_sample(item) or not item.get("mono_ns"):
+        raise ValueError("amostra sem identidade temporal")
+    if batches[-1] and item["mono_ns"] <= batches[-1][-1]["mono_ns"]:
+        raise ValueError("tempo da amostra não avançou")
+    batches[-1] = (batches[-1] + [item])[-_TAIL_ROWS:]
+    payload = {"schema": 1, "boots": batches}
+    if len(json.dumps(payload, ensure_ascii=False).encode()) > 65536:
+        raise ValueError("janela de diagnóstico excede 64 KiB")
+    save_object(_tail_path(folder), payload)
+
+
 _SOURCES = ("meminfo", "swaps", "pressure_memory", "pressure_io", "pressure_cpu",
             "temperature", "battery", "external_power", "processes")
 POWER_EVENT_LABELS = {
@@ -89,6 +157,10 @@ def _sample(snapshot: Snapshot) -> dict:
                         if math.isfinite(snapshot.mono) and snapshot.mono > 0 else None),
             "collector_read_ms": (round(snapshot.duration_s * 1000, 2)
                                   if math.isfinite(snapshot.duration_s) and snapshot.duration_s > 0 else None),
+            "process_scan_ms": snapshot.process_scan_ms,
+            "cpu_busy_frac": snapshot.cpu_busy_frac,
+            "cpu_frequency_state": snapshot.cpu_frequency_state,
+            "cpu_frequency_khz": snapshot.cpu_frequency_khz,
             # Sparse: in schema 2, an unlisted source is OK. Old schema has
             # no quality proof at all. This saves space at the fixed 4 MiB cap.
             "source_issues": issues,
@@ -129,10 +201,13 @@ class HostTimelineRecorder:
         self.interval_s = interval_s
         self._boot_id = None
         self._last_mono = -float("inf")
+        self._last_fallback = -float("inf")
         self._written = 0
+        self._last_load_evidence = -float("inf")
         self._last_external_power = None
         self._voltage_critical = False
         self.last_error = ""
+        self._thermal = ThermalWindow(self.directory.parent / "thermal-window.json")
 
     def record(self, snapshot: Snapshot) -> None:
         if not _BOOT_ID.fullmatch(snapshot.boot_id or ""):
@@ -141,9 +216,12 @@ class HostTimelineRecorder:
         if snapshot.boot_id != self._boot_id:
             self._boot_id = snapshot.boot_id
             self._last_mono = -float("inf")
+            self._last_fallback = -float("inf")
             self._written = 0
+            self._last_load_evidence = -float("inf")
             self._last_external_power = None
             self._voltage_critical = False
+        self._thermal.record(snapshot)
         battery = snapshot.battery if snapshot.source("battery").status == OK else None
         level = voltage_level(battery)
         online = (snapshot.external_power_online
@@ -159,9 +237,18 @@ class HostTimelineRecorder:
             critical = False
         if online is not None and self._last_external_power is not None and online != self._last_external_power:
             events.append("external-power-connected" if online else "external-power-disconnected")
-        if not events and snapshot.mono - self._last_mono < self.interval_s:
+        load_evidence = (snapshot.cpu_frequency_state == "low"
+                         or (snapshot.cpu_busy_frac or 0) >= .85
+                         and (snapshot.process_scan_ms or 0) >= 1000)
+        urgent = load_evidence and snapshot.mono - self._last_load_evidence >= 60
+        if not (events or urgent) and snapshot.mono - self._last_mono < self.interval_s:
             self._remember_power(online, critical)
             return
+        load_event = ("sustained_frequency_drop" if snapshot.cpu_frequency_state == "low"
+                      else "expensive_inventory_under_load")
+        if urgent:
+            self._last_load_evidence = snapshot.mono
+        item = None
         try:
             if self.directory.is_symlink():
                 raise ValueError("diretório de histórico é link simbólico")
@@ -170,7 +257,7 @@ class HostTimelineRecorder:
             entries = _entries(self.directory, _MAX_FILES)
             path = self.directory / f"{snapshot.boot_id}.jsonl"
             if len(entries) == _MAX_FILES and path not in entries:
-                raise ValueError("limite de 64 boots atingido; use disk timeline-archive")
+                raise _TimelineFull("limite de 64 boots atingido; use disk timeline-archive")
             size = 0
             for entry in entries:
                 if entry.is_symlink() or not entry.is_file():
@@ -179,17 +266,20 @@ class HostTimelineRecorder:
             item = _sample(snapshot)
             if events:
                 item["power_events"] = events
+            if urgent:
+                item["load_event"] = load_event
             raw = (json.dumps(item, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
             if size + len(raw) > _TOTAL_LIMIT:
-                raise ValueError("limite de 32 MiB de histórico alcançado")
+                raise _TimelineFull("limite de 32 MiB de histórico alcançado")
             flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
             fd = os.open(path, flags, 0o600)
             try:
                 info = os.fstat(fd)
                 if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                        or stat.S_IMODE(info.st_mode) != 0o600
-                        or info.st_size + len(raw) > _PER_BOOT_LIMIT):
-                    raise ValueError("arquivo de histórico não é privado ou está cheio")
+                        or stat.S_IMODE(info.st_mode) != 0o600):
+                    raise ValueError("arquivo de histórico não é privado")
+                if info.st_size + len(raw) > _PER_BOOT_LIMIT:
+                    raise _TimelineFull("arquivo de histórico cheio")
                 with os.fdopen(fd, "ab", closefd=False) as stream:
                     stream.write(raw)
                     stream.flush()
@@ -200,6 +290,24 @@ class HostTimelineRecorder:
                     fsync_dir(self.directory)
             finally:
                 os.close(fd)
+        except _TimelineFull as exc:
+            if not (events or urgent) and snapshot.mono - self._last_fallback < self.interval_s:
+                return
+            self.last_error = str(exc)
+            self._last_fallback = snapshot.mono
+            try:
+                if item is None:
+                    item = _sample(snapshot)
+                if events:
+                    item["power_events"] = events
+                if urgent:
+                    item["load_event"] = load_event
+                _save_tail(self.directory, item)
+                self._remember_power(online, critical)
+                self.last_error += " · últimas amostras preservadas em janela limitada"
+            except (OSError, ValueError) as error:
+                self.last_error += f" · janela indisponível: {error}"
+            return
         except (OSError, ValueError) as exc:
             self.last_error = str(exc)
             return
@@ -332,6 +440,14 @@ def read_timeline(directory: Path | None = None, *, limit: int = 80,
         malformed = 0
         limited = False
         no_complete_line = False
+        try:
+            extra = _tail_bytes(folder, tail_bytes or 65536)
+            if tail_bytes is not None and extra:
+                tail_bytes -= len(extra)
+            batches = _decode_tail(extra)
+        except (OSError, ValueError):
+            malformed += 1
+            batches = []
         for path in reversed(files[:2] if boot_id is None else files):
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd, "rb") as stream:
@@ -362,6 +478,18 @@ def read_timeline(directory: Path | None = None, *, limit: int = 80,
                     malformed += 1
                     continue
                 recent.append(row)
+        # Monotonic ordering applies within a boot only. A resumed full archive
+        # can contain newer rows than the temporary diagnostic window.
+        tail_boot = boot_id or active_boot_id or (recent[-1]["boot_id"] if recent else None)
+        fallback = []
+        if batches:
+            tail_boot = tail_boot or batches[-1][0]["boot_id"]
+            fallback = next((b for b in batches if b[0]["boot_id"] == tail_boot), [])
+        if fallback:
+            latest = max((row.get("mono_ns") or 0 for row in recent
+                          if row["boot_id"] == tail_boot), default=0)
+            fallback = [row for row in fallback if row["mono_ns"] > latest]
+            recent.extend(fallback)
         samples = list(recent)
         quality = ("partial" if malformed or len(entries) > _MAX_FILES and samples else "ok" if samples else "unknown"
                    if no_complete_line else "missing")
@@ -371,6 +499,10 @@ def read_timeline(directory: Path | None = None, *, limit: int = 80,
                   if boot_id is not None else "histórico vazio")
         if len(entries) > _MAX_FILES:
             reason = (reason + " · " if reason else "") + "limite de boots excedido; gravação bloqueada"
+        if fallback:
+            quality = "partial"
+            limited = True
+            reason = (reason + " · " if reason else "") + "janela limitada por saturação do histórico"
         return {"quality": quality, "reason": reason, "samples": samples,
                 "capacity": capacity, "window_limited": limited}
     except (OSError, ValueError, UnicodeError, TypeError) as exc:
@@ -419,13 +551,14 @@ def summarize_boot_timeline(directory: Path, boot_id: str) -> dict:
         a, b = previous.get("mono_ns"), current.get("mono_ns")
         if type(a) is int and type(b) is int and b > a:
             gaps.append(round((b - a) / 1_000_000_000, 2))
-    fields = ("at", "mono_ns", "collector_read_ms", "source_issues",
+    fields = ("at", "mono_ns", "collector_read_ms", "process_scan_ms", "cpu_busy_frac",
+              "cpu_frequency_khz", "cpu_frequency_state", "source_issues",
               "mem_available_kb", "swap_used_kb", "psi_mem_avg10", "psi_mem_avg60",
               "psi_io_avg10", "psi_io_avg60", "psi_cpu_avg10", "psi_cpu_avg60",
               "temperature_c", "temperature_sensor", "thermal_passive_c", "thermal_critical_c",
               "battery_percent", "battery_status", "battery_voltage_uv",
               "battery_voltage_min_design_uv", "battery_current_ua", "battery_power_uw",
-              "external_power_online", "power_events", "top_cpu", "agents", "monitor")
+              "external_power_online", "power_events", "load_event", "top_cpu", "agents", "monitor")
     power_event = next((row for row in reversed(rows)
                         if row.get("schema") == 2 and row.get("power_events")), None)
     return {"quality": quality, "reason": reason,

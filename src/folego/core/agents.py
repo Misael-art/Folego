@@ -15,10 +15,16 @@ from typing import Callable, Iterable
 from .snapshot import ProcInfo
 
 # Agent roots by kernel comm; desktop clients by a stable fragment of their exe path.
-AGENT_COMMS = frozenset({"claude", "codex", "codex-web-gpt-l", "claude-desktop"})
+PROVIDER_COMMS = {"codex": "codex", "codex-web-gpt-l": "codex", "claude": "claude",
+                  "claude-desktop": "claude", "opencode": "opencode", "gemini": "gemini",
+                  "cursor-agent": "cursor", "copilot": "copilot", "qodercli": "qoder"}
 # /lib/chatgpt/ is the official OpenAI desktop app (Arch package chatgpt-bin, /usr/lib/chatgpt/ChatGPT),
 # which hosts Codex Desktop; its Electron tree runs the bundled `codex app-server`.
-AGENT_PATH_MARKERS = ("/claude-desktop/", "/chatgpt-web/", "/claude-code/", "/codex/", "/lib/chatgpt/")
+PROVIDER_MARKERS = (("/lib/chatgpt/", "codex"), ("/chatgpt-web/", "codex"), ("/codex/", "codex"),
+                    ("/claude-desktop/", "claude"), ("/claude-code/", "claude"))
+NODE_PACKAGES = (("/@google/gemini-cli/", "gemini"), ("/@github/copilot/", "copilot"),
+                 ("/@openai/codex/", "codex"), ("/@anthropic-ai/claude-code/", "claude"),
+                 ("/opencode-ai/", "opencode"))
 # A browser opened for automation (CDP or Marionette) is driven by some agent.
 # Only real browsers count: apps such as Steam embed Chromium with CDP for themselves.
 AUTOMATION_FLAGS = ("--remote-debugging-port", "--remote-debugging-pipe", "--marionette")
@@ -46,13 +52,7 @@ class AgentActivity:
 
 
 def is_agent_root(proc: ProcInfo) -> bool:
-    if proc.comm in AGENT_COMMS:
-        return True
-    exe = proc.cmdline[0] if proc.cmdline else ""
-    if any(marker in exe for marker in AGENT_PATH_MARKERS):
-        return True
-    return proc.comm in BROWSER_COMMS and any(arg.startswith(AUTOMATION_FLAGS)
-                                               for arg in proc.cmdline[1:])
+    return provider_of(proc) is not None
 
 
 def git_root(path: str | None, cache: dict[str, str | None]) -> str | None:
@@ -89,15 +89,17 @@ def detect(procs: Iterable[ProcInfo], *, cwd_fn: Callable[[int], str | None],
         if root is not None:
             projects.add(root)
             roots.add(p.pid)
+    # Visit descendants before marking ancestors. An ancestor that is itself
+    # an agent must still protect siblings of a nested agent.
     protected = set()
+    stack = list(roots)
+    while stack:
+        pid = stack.pop()
+        if pid in protected:
+            continue
+        protected.add(pid)
+        stack.extend(children.get(pid, ()))
     for root in roots:
-        stack = [root]
-        while stack:
-            pid = stack.pop()
-            if pid in protected:
-                continue
-            protected.add(pid)
-            stack.extend(children.get(pid, ()))
         parent = by_pid[root].ppid
         while parent > 1 and parent in by_pid and parent not in protected:
             protected.add(parent)
@@ -118,10 +120,8 @@ def detect(procs: Iterable[ProcInfo], *, cwd_fn: Callable[[int], str | None],
 # ------------------------------------------------------------ per-agent footprint
 
 # Main binary per provider; desktop apps are recognised by the same path markers as is_agent_root.
-PROVIDER_COMMS = {"codex": "codex", "codex-web-gpt-l": "codex", "claude": "claude", "claude-desktop": "claude"}
-PROVIDER_MARKERS = (("/lib/chatgpt/", "codex"), ("/chatgpt-web/", "codex"), ("/codex/", "codex"),
-                    ("/claude-desktop/", "claude"), ("/claude-code/", "claude"))
-MAIN_COMMS = {"codex": "codex", "claude": "claude"}
+MAIN_COMMS = {provider: comm for comm, provider in PROVIDER_COMMS.items()
+              if comm not in ("codex-web-gpt-l", "claude-desktop")}
 # An MCP server names itself in its program or package (mcp-remote, @modelcontextprotocol/...,
 # server-mcp); a bare substring would match random Electron arguments.
 MCP_WORD = re.compile(r"(?:^|[/@_.-])mcp(?:[/@_.-]|$)|modelcontextprotocol", re.IGNORECASE)
@@ -157,18 +157,24 @@ def is_mcp_server(proc: ProcInfo) -> bool:
 
 def provider_of(proc: ProcInfo) -> str | None:
     """Which agent a root belongs to; browsers driven over CDP count as `automation`."""
-    if not is_agent_root(proc):
-        return None
     if proc.comm in PROVIDER_COMMS:
         return PROVIDER_COMMS[proc.comm]
     exe = proc.cmdline[0] if proc.cmdline else ""
     for marker, provider in PROVIDER_MARKERS:
         if marker in exe:
             return provider
-    return "automation"
+    if proc.comm in ("node", "nodejs", "bun") and len(proc.cmdline) > 1:
+        script = proc.cmdline[1]
+        if script.startswith("/") and not any(ch.isspace() for ch in script):
+            for marker, provider in NODE_PACKAGES:
+                if marker in script:
+                    return provider
+    if proc.comm in BROWSER_COMMS and any(arg.startswith(AUTOMATION_FLAGS) for arg in argv(proc)[1:]):
+        return "automation"
+    return None
 
 
-def footprint(procs: Iterable[ProcInfo]) -> dict[str, dict]:
+def footprint(procs: Iterable[ProcInfo], *, identities=None) -> dict[str, dict]:
     """Count and size each agent's process trees, for the host history.
 
     Each process belongs to its nearest agent root (itself included), so a Codex
@@ -208,6 +214,8 @@ def footprint(procs: Iterable[ProcInfo]) -> dict[str, dict]:
                                            "cpu_pct": None, "cpu_measured": 0,
                                            "io_read_bps": None, "io_write_bps": None,
                                            "io_read_measured": 0, "io_write_measured": 0})
+        if identities is not None:
+            identities.add((provider, proc.pid, proc.starttime))
         row["procs"] += 1
         row["rss_kb"] += proc.rss_kb
         if proc.cpu_frac is not None:

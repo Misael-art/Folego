@@ -307,6 +307,36 @@ def _services(run, watched=_WATCHED_SERVICES) -> dict:
             "inventory": inventory}
 
 
+_FILTER_UNITS = ("biglinux-microphone-aec.service", "biglinux-microphone-mic.service")
+_UNIT_STARTED = "39f53479d3a045ac8e11786248231fbf"
+
+
+def _service_churn(run):
+    """Count recent successful activations, including manual restarts."""
+    code, out, err = run(
+        ["journalctl", "--user", "-b", "--since=-5min", "-n", "65", "-o", "json",
+         "--output-fields=USER_UNIT,_SYSTEMD_USER_UNIT,_UID,MESSAGE_ID",
+         "--no-pager", f"_UID={os.getuid()}", "_SYSTEMD_USER_UNIT=init.scope",
+         f"MESSAGE_ID={_UNIT_STARTED}", *(f"USER_UNIT={name}" for name in _FILTER_UNITS)],
+        2.0)
+    if code or len(out) > 65536:
+        return {"quality": "unknown", "items": [], "reason": err or "Consulta de partidas indisponível"}
+    counts = dict.fromkeys(_FILTER_UNITS, 0)
+    lines = out.splitlines()
+    try:
+        for line in lines:
+            row = json.loads(line)
+            if (row.get("_UID") != str(os.getuid()) or row.get("_SYSTEMD_USER_UNIT") != "init.scope"
+                    or row.get("MESSAGE_ID") != _UNIT_STARTED or row.get("USER_UNIT") not in counts):
+                raise ValueError("partida sem origem comprovada")
+            counts[row["USER_UNIT"]] += 1
+    except (ValueError, AttributeError, TypeError):
+        return {"quality": "unknown", "items": [], "reason": "Journal de partidas inválido"}
+    return {"quality": "partial" if len(lines) >= 65 else "ok", "window_s": 300,
+            "items": [{"unit": name, "starts": count, "owner": "BigLinux"}
+                      for name, count in counts.items() if count >= 4]}
+
+
 _BOOT_END_MESSAGES = {
     "System is powering down": "poweroff",
     "System is rebooting": "reboot",
@@ -460,6 +490,7 @@ class HostObserver:
                                                         self.record, now, boot_id)
         ntfs = _ntfs_events(run, mounts if not mounts_problem else [])
         services = _services(run, self.service_watch)
+        services["churn"] = _service_churn(run)
         timeline = read_timeline(self.timeline_dir, limit=1, boot_id=boot_id or None,
                                  tail_bytes=65536,
                                  active_boot_id=boot_id or None)

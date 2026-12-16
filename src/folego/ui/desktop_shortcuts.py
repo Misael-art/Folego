@@ -195,7 +195,11 @@ class VirtualKeyboard(QWidget):
 
     def _key(self, code):
         if os.environ.get('XDG_SESSION_TYPE') == 'wayland' and self.confirmed_geometry is None:
-            self.status.setText('Aguarde a confirmação de posição e foco do teclado')
+            self.status.setText('KWin ainda não confirmou o teclado. Se persistir, feche e abra novamente.')
+            return
+        active = QGuiApplication.focusWindow()
+        if active and (active is self.windowHandle() or active.title() == "Fôlego — widget"):
+            self.status.setText("Toque no campo do aplicativo antes de digitar. Nenhuma tecla enviada.")
             return
         self.controller.request("key", [42, code] if self.shift else [code])
 
@@ -219,8 +223,9 @@ class VirtualKeyboard(QWidget):
             self._placement_event.set()
             self.status.setText("Teclado aberto " + ("no topo" if self._position == "top" else "na parte inferior"))
         else:
-            self.observed_geometry = observed
-            self.status.setText("Posição não confirmada; confira o teclado")
+            self.confirmed_geometry = None
+            self._placement_event.clear()
+            self.status.setText("Posição ou foco do teclado não confirmado pelo KWin")
 
     def show_at(self, position, screen=None):
         if position not in ("top", "bottom"):

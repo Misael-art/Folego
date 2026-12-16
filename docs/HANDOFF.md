@@ -1,4 +1,479 @@
-# Passagem para o próximo agente — atualizada em 26/11/2026
+# Passagem para o próximo agente — atualizada em 16/12/2026
+
+## Interface atualizada no Deck — 16/12/2026
+
+- Ativada a versão local `0.2.0b21+entrada.e2a2e0c085` do commit
+  `e2a2e0c085ecef3dd1518f6b8cc7d891734c4136` no [PR 17](https://github.com/Misael-art/Folego/pull/17).
+  Nesse SHA passaram pacote, núcleo, CLI, Qt e Windows nos dois fluxos.
+  O teste e a prova Wayland de saúde do host agora consultam a seção visível
+  de Disco. O teste anterior ainda usava o atributo removido. Passaram 19
+  testes em `./dev test tests/test_ui_host_guard.py tests/test_ui_layout.py`
+  no `run-pw2nv3c4`. Python 3.14.7 e Qt 6.12.0. Build offline, um job,
+  launcher com 750 MiB de RAM e 120 MiB de disco, 223 arquivos conferidos.
+- Só a interface foi reiniciada. As 58 identidades acompanhadas na troca
+  foram preservadas. Monitor ativo sem reinício, mesmo PID, início e hash de
+  unit. A sincronização da GUI pode regravar a unit gerenciada. O procedimento
+  confere a identidade e repõe a definição anterior se for a gerada pelo
+  pacote novo. Menu, área de trabalho e autostart verificados. Para reversão,
+  conferir `receipt.json` e os três `*-before.desktop` na pasta da versão em
+  `~/.local/share/folego/releases/`. Preservar a versão anterior b21+agentes
+  e a unit do monitor. Evidência local em `.scratch/input-e2a2e0c085/`.
+- Em Wayland, o teclado instalado enviou a sequência esperada de três letras
+  ao campo descartável, com posição e foco confirmados e a regra existente.
+  O KWin informou modo automático, ativo e invisível. A prova de abertura
+  nativa foi adiada para preservar o cliente ativo. Falta toque físico.
+- A captura Pulse pediu a fonte física e foi roteada para mic-biglinux.
+  Em blocos de 8 s houve silêncio digital após o segundo bloco. Em duas
+  repetições de 5 s houve sinal até o final. No PipeWire direto, cinco blocos
+  de 48 mil amostras por canal em cada fonte. Dois canais físicos e Echo com
+  sinal contínuo. Saída BigLinux perto de −100 dBFS no ensaio direto.
+  Sem gravações salvas nem fala controlada. Ganhos preservados em 85%, 88% e
+  100%. Próximo teste com fala contínua no aplicativo deve comparar a rota
+  efetiva com a solicitada. Não atribuir o corte ao ganho sem essa evidência.
+
+## Entrada e microfone no Jupiter — 16/12/2026
+
+Código `6e76299c82d1d1f4418f79a40b02db59ba67899a` confirmado no
+[PR 17](https://github.com/Misael-art/Folego/pull/17), incluindo a correção
+de Opções em `71cd96e` e os três commits locais de interface anteriores.
+Na consulta desse SHA, Windows, Qt e CLI estavam em andamento, havia jobs
+em fila e o Sourcery foi pulado. Sem merge ou publicação de versão.
+
+- KWin 6.8.2 em Wayland, modo 1, provedor disponível e tela de toque
+  enumerada. A janela do widget chegou a deter o foco. O teste de abertura
+  reproduziu erro de inventário em desktop-placement antes do posicionamento.
+  O script privado agora dura só durante a operação. A lista Order do KWin
+  é preservada. Sem ydotool e ydotoold neste host, a entrada privada usa
+  uinput com confirmação do KWin. Nenhum dispositivo físico capturado.
+- Na sessão real, o campo Qt descartável manteve o foco e recebeu a tecla A
+  minúscula pelo botão do teclado do Fôlego a 135%. A prova final leu a regra
+  existente, vetou gravações e simulou apenas a recarga da configuração.
+  Um ensaio intermediário bloqueou o próprio D-Bus no adaptador de teste.
+  Evidência local em `.scratch/qa-keyboard.py`. Faltam toque físico, painel
+  nativo, Codex e barra do navegador. Ver [Acessibilidade](ACESSIBILIDADE.md).
+- A fonte física padrão estava em 85%, Echo em 88% e mic-biglinux em 100%.
+  O filtro de voz estava configurado e o histórico mostrava ciclos do AEC.
+  Sem gravação ou prova causal do corte. O cartão Microfone pode oferecer
+  ajuste manual do Echo para 85% com confirmação, diário e releitura. Ganhos
+  atuais preservados. Testar frase longa pela entrada do aplicativo. Não se
+  ampliaram os efeitos do monitor automático.
+- Python 3.14.7, Qt offscreen, launcher participante com um job, até 750 MiB
+  de RAM e 120 MiB de disco estimados, reserva de 4 GiB e 10 GiB. Temperatura
+  observada até 79 °C, limite preventivo 90 °C. Houve paginação e adiamentos.
+  Cinco execuções aprovadas e superadas foram preservadas no mesmo volume
+  em `.scratch/dev-tests-reviewed/20261216-input`.
+- `./dev test` em acessibilidade, áudio, perfis, mapa, teclado, atalhos,
+  regras do KWin, janela, opções, layout, auditoria, Central e compacto.
+  A primeira falha em Opções após 264 aprovações revelou a importação ausente
+  de QLayout. No lote ampliado `run-wweovdhb`, 404 aprovações e uma falha
+  por chamada de método inexistente no teste. Corrigida a chamada para
+  `jump_to`, sem retirar as verificações. `./dev test tests/test_ui_layout.py`
+  passou os 10 testes no `run-399ychfx`. `git diff --check` passou.
+- Ativação posterior autorizada e registrada acima.
+
+## Navegação, Opções, Auditoria e Disco — 15/12/2026
+
+- A barra lateral destaca a aba ativa e mantém a explicação de itens
+  bloqueados pelo Modo Auditor. O aviso abre Opções diretamente em Diagnóstico.
+- Opções reúne as preferências em Aparência, Sessão, Agentes, Energia e
+  Diagnóstico. Cada seção tem sua própria rolagem.
+- Auditoria oferece espaço ajustável entre a linha do tempo e os detalhes do
+  registro. Disco organiza saúde do host, análise e quarentena em seções
+  próprias. Os atalhos da Central abrem a seção correspondente.
+- A sintaxe Python e `git diff --check` passaram no Deck. O launcher adiou o
+  lote de interface e o lote de dois testes focados por falta de reserva de RAM
+  após o pico estimado e paginação ativa. Ficam pendentes os testes de
+  geometria, navegação, Modo Auditor e Disco, seguidos de inspeção em
+  KDE/Wayland. A validação anterior da Central consta abaixo.
+- O remoto do PR #17 segue em `5a20c4919f2ca4d7e031c6f4fafb295dbda56798`.
+  A publicação depende de uma sessão GitHub com acesso de escrita. Consumo por
+  agente segue como próximo assunto após a verificação deste lote.
+
+## Refinamento visual da Central — 15/12/2026
+
+Código `4667c51ad43580e059ce9f502b21457871bb343c` na branch
+`codex/thermal-relief-20261126` do [PR 17](https://github.com/Misael-art/Folego/pull/17).
+
+- A Central mostra sensor, leitura e limite térmico junto à ação **Ver processos
+  ativos**. A recomendação usa o mesmo texto do relatório de saúde. A ação
+  navega para Desempenho. A barra de cada cartão acompanha a gravidade, e o
+  medidor de folga usa a cor de destaque do tema.
+- O mini e o compacto compartilham o aviso térmico ou de bateria. Pausa, erro
+  de coleta e amostra antiga têm estados próprios. A Central retira as
+  sugestões quando a amostra perde a validade.
+- O lote de `./dev test` cobriu Central, janela principal, layout, mini,
+  compacto e temas em Qt offscreen. Resultado de 173 testes aprovados e
+  dois fora do filtro, em 99,31 s, no Python 3.14.7. Log em
+  `.scratch/dev-tests-reviewed/20261215-central.xuiaV5Qz/run-06tds1mb/pytest.log`.
+  A suíte integral do projeto
+  ficou pendente. O launcher sinalizou paginação ativa durante a admissão.
+- Em KDE/Wayland no Jupiter, Qt 6.12.0 e escala de 135%, o KWin ajustou a
+  janela pedida de 800 × 600 para 800 × 553. Com amostras simuladas, o botão
+  ficou visível, abriu Desempenho com clique simulado e foi desabilitado na
+  leitura antiga. A captura da barra confirmou normal, atenção, crítico e
+  retorno a normal. Capturas em `.scratch/central-visual.6towhYBU/`.
+  Os testes offscreen também cobriram a geometria solicitada de 800 × 600.
+- A próxima etapa do refinamento visual abrange navegação, Opções, Auditoria
+  e Disco. Consumo por agente fica para o lote seguinte.
+
+## Consumo por agente no Fôlego — 14/12/2026
+
+Código `f995178699bb6db45a04c21204b77306e0c78173` confirmado no
+[PR 17](https://github.com/Misael-art/Folego/pull/17). Na consulta do SHA de código, dois checks passaram,
+dois estavam em execução, seis na fila e dois opcionais foram pulados.
+Sem merge ou nova release. Checkout Folego sem escopo próprio do ai-memory.
+Continuidade neste arquivo. RTK ausente no PATH.
+
+- No mini, **Codex** ou **Web** → **Consumo por agente**. O menu **Contas e
+  cotas de IA** também abre a comparação. Cada tabela respeita a conta
+  selecionada no inventário existente. A leitura local em segundo plano usa
+  índice SQLite e eventos `token_count`. Não reler históricos inteiros ou
+  usar o título bruto da primeira mensagem. Ver limites e tarifas no README.
+- `cached_input_tokens` já integra a entrada. A saída já inclui raciocínio.
+  O túnel 6.2.2 pode emitir estimativas sem cache discriminado, que aparecem
+  com zero no registro. Nesse caso, usar faixa com a entrada inteira em cache
+  ou toda nova. Excluir da soma as rotas divergentes do perfil.
+  A parcela compara apenas linhas precificadas sem faixas da mesma tabela.
+  O saldo do plano não informa o débito exato de cada conversa.
+- Jupiter, Linux, Python 3.14.7, Qt 6.12.0. Execuções sequenciais com o
+  launcher participante do Fôlego, reserva de 460 MiB de RAM e 180 MiB de disco
+  para cada operação. Adiados os lotes durante paginação e cargas concorrentes.
+  Registro de raízes cheio, reutilizada a raiz do projeto em
+  `.dev/runtime/general/folego-jobs`. Três execuções antigas aprovadas e
+  superadas, sem consumidores ou locks ativos, preservadas por movimentação
+  para `.scratch/dev-tests-reviewed/20261214-agents`.
+- `./dev test-headless tests/test_agent_usage.py tests/test_ai_accounts.py tests/test_ai_sessions.py`
+  com 77 aprovados em 0,67 s (`run-fpuigy0o`).
+  `./dev test tests/test_ui_agent_usage.py tests/test_ui_ai_account_panel.py tests/test_ui_mini_ai_strip.py tests/test_ui_compact.py tests/test_ui_ai_quota_rings.py tests/test_agent_usage.py`
+  com 89 aprovados em 28,45 s (`run-fvrh83kx`). Suíte completa local não repetida.
+- Qt offscreen em 762 × 560. Na primeira simulação Wayland o menu fechou
+  antes do segundo clique. Repetição com os componentes no mesmo pai,
+  como no compacto, e eventos Qt no botão do mini e no botão de consumo.
+  Janela exposta em KDE Wayland a 1180 × 740 com pacote instalado, controles
+  de conta alimentados pelo inventário local e disponibilidade do mini simulada.
+  Leitura real dos dois perfis, três períodos, reinício e reabertura pelo Web.
+  Amostra de 30 s com quatro conversas nativas ativas e nenhuma variação Web
+  observada. Sem envio de mensagem. Não mede cobrança, autenticação ou tráfego
+  do túnel. Capturas e dados de uso permanecem fora do Git.
+- Pacote local `0.2.0b21+agentes.f995178699`, criado offline a partir do
+  commit acima, 223 arquivos de execução conferidos. A primeira ativação
+  reverteu para b21 por processos auxiliares no instante da inspeção de 2 s.
+  Recibo da tentativa preservado. Na repetição, a ativação aguardou os auxiliares
+  terminarem antes de aplicar a mesma verificação de identidade e cgroup.
+  Interface ativa com recibo confirmado, atalhos da área de trabalho, menu
+  e autostart apontando para o pacote. Monitor de entrada com mesmo PID e
+  instante de início, 33 de 33 processos acompanhados preservados na troca.
+  Para reversão, verificar o recibo e os três arquivos `*-before.desktop` na
+  pasta da versão em `~/.local/share/folego/releases/`. Restaurar somente as
+  entradas gerenciadas correspondentes à versão ativa, recarregar as units
+  do usuário e reiniciar apenas `app-folego@autostart.service`. Manter o
+  ambiente anterior da b21. Rever os checks do PR antes de qualquer marco de
+  distribuição e revalidar as tarifas se houver mudança.
+
+## Prévia 0.2.0b21 ativa no Jupiter — 13/12/2026
+
+O [PR 17](https://github.com/Misael-art/Folego/pull/17) reúne seis incrementos
+separados. A candidata publicada para revisão é
+`062dfc57f7a94ecd83652a6953cd960c3fb844a3`. Os [checks Linux e de
+empacotamento](https://github.com/Misael-art/Folego/actions/runs/49179773088)
+e o [check Windows](https://github.com/Misael-art/Folego/actions/runs/49179772965)
+passaram. As revisões opcionais foram puladas.
+
+- `./dev check` com Python 3.14.7, um núcleo, cota de 80%, teto de
+  2.048 MiB e estimativa de disco de 512 MiB. Núcleo com 1.674 aprovados
+  em 78,93 s (`run-h6ymqdup`) e Qt com 2.126 aprovados em 320,51 s
+  (`run-kbygiw4k`), dois pulados em cada perfil. Atividade de swap zerada
+  nas amostras desta validação. Uma execução anterior falhou por
+  respostas ausentes no journal simulado. Outra foi interrompida antes
+  de preservar os deltas entre inventários adaptativos. Ambas mantidas
+  como evidência, sem entrar no aceite. Cinco execuções aprovadas e
+  superadas foram realocadas no mesmo volume.
+- O wheel do CI teve 221 arquivos de execução comparados ao Git.
+  SHA-256 `1948a91d20db1f6a355ea5e82e9f406b66f513ada8afbc3d16241addbce4f1ee`.
+  A fonte completa teve 1.091 arquivos comparados ao mesmo commit.
+  Artefatos, hashes e verificações em `.scratch/release-b21/`.
+- A GUI instalada iniciou no KDE com `NRestarts=0`. O monitor de entrada
+  conservou a instância anterior. O ambiente b20 e a cópia do autostart
+  estão preservados para reversão. O recibo está em
+  `~/.local/share/folego/releases/0.2.0b21/receipt.json`.
+  Uma janela própria em Wayland verificou os dois perfis de rede com
+  configuração descartável e alternou restrição, exceção e restrição.
+  A auditoria ativa confirmou leituras das oito CPUs lógicas e do KWin.
+  A linha do tempo saturada já recuperou a última amostra pela janela
+  de contingência, com qualidade parcial. Sem ensaio de corte ou de longa
+  duração após a instalação.
+- [Prévia v0.2.0b21 publicada](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b21)
+  às 20h55 de 13/12, com wheel, sdist, fonte e `SHA256SUMS` conferidos
+  no GitHub. A branch de continuidade `codex/audit-profile` avançou por
+  fast-forward de `dd343ea` até o SHA testado `062dfc5`. A tag anotada
+  `6a7ad67eec3065420ab23e732d44bbeeb8480420` aponta para esse mesmo commit.
+  O PR 17 segue aberto.
+
+## Reinício, agentes e downloads por rede — 13/12/2026
+
+O [diagnóstico e as prioridades](ROADMAP-RESILIENCIA-HOST.md) cobrem 23.431
+amostras e 37 boots. A degradação ficou evidente entre 19h15 e 19h16.
+O corte antes do boot das 19h25 permanece sem causa comprovada. A janela
+privada de contingência preserva os pontos mais recentes quando a linha
+do tempo satura. Conferir após atualização e próximo boot natural a qualidade,
+as lacunas e a frequência por CPU. Comparar o custo do próprio monitor com
+a mediana de leitura dos processos antes de automatizar qualquer alívio.
+
+O código reconhece mais agentes e grupos simultâneos, corrige a proteção de
+descendentes e detecta a emulação Java do SMSForge na admissão. O incremento
+`bb6ae39` usa o histórico de perfis do NetworkManager e grava somente UUIDs
+de exceções. A regra encontrada exige download manual acima de 70 MB.
+O efeito depende de agente participante e projeto que aceite a exceção.
+Não foi identificado limitador de velocidade no Fôlego. Para tratar MB/s,
+identificar primeiro o aplicativo que impõe a taxa. Sem instalação, alteração
+dos outros projetos, liberação de rede pessoal ou reinício da sessão.
+
+No Jupiter com Python 3.14.7 gerenciado, usei `folego session capacity` e
+`folego session run`, um núcleo, cota de CPU de 80% e temporários em disco.
+As suítes completas tiveram 2.048 MiB para memória e reserva de 512 MiB de
+disco. O acompanhamento registrou mais de 8 GiB disponíveis, sem troca
+contínua e temperatura abaixo do ponto preventivo de 90 °C.
+
+- `./dev test` focado em rede, diretrizes, histórico, agentes, admissão,
+  opções, desempenho e auditoria passou 125 testes em 13,22 s no
+  `run-2st6llmf` após corrigir o PID de uma fixture.
+- `./dev test-headless` passou 1.668 com dois pulados em 77,38 s no
+  `run-gdfacrpt`. Depois refinei o orçamento de leitura da janela e o
+  tratamento de preferências grandes. A suíte completa `./dev test` com Qt
+  offscreen passou 2.120 com dois pulados em 311,33 s no `run-zrvwdp9j`.
+  `git diff --check` passou.
+- No KDE/Wayland real, com HOME e XDG descartáveis, a aba Opções listou
+  dois perfis reais. Marcar e desmarcar a rede atual alterou a consulta
+  da CLI de restrita para liberada e de volta a restrita. Não houve
+  transferência real, troca física de rede nem ensaio de corte.
+- QA voltou a 20 espaços. Quatro execuções encerradas, aprovadas e
+  superadas permanecem em `.scratch/dev-tests-reviewed/20261213-resilience`
+  no mesmo volume. Conferir `./dev qa-status` antes do próximo lote.
+
+SHA de código `66cd4571c83f03941659e911f38986e10544fe9b` confirmado no
+[PR 17](https://github.com/Misael-art/Folego/pull/17). Na consulta após o
+envio, os checks de Windows e núcleo estavam em execução, havia trabalhos
+na fila e a revisão opcional Sourcery foi pulada. Conferir o SHA final do
+PR antes de empacotar. Sem merge ou publicação de prévia nesta etapa.
+
+## Harmonização do pacote e do checkout — 12/12/2026
+
+O wheel 0.2.0b19 instalado no Deck veio do SHA `a496ba2e26bc`. Ele mantém a
+migração Btrfs, o monitor térmico, os segmentos de auditoria, a recuperação
+SQLite do Codex e os perfis de controle. A opção de evidência de cortes e
+o rascunho de revisão de QA estavam somente no checkout de desenvolvimento.
+
+A prévia 0.2.0b20 reúne o monitor de evidência de cortes com o pacote anterior.
+A leitura do estado pode conciliar recibos pendentes sem gravar no disco. O
+pedido manual usa trava compartilhada entre CLI e GUI e impede substituir uma
+intenção sem resultado conhecido. O status do Deck confirmou os dois drop-ins
+existentes, o recibo de aplicação e a linha de boot sem as quatro flags.
+
+O wrapper informa `./dev qa-status` ao alcançar o limite de retenção. O novo
+comando de leitura preserva os espaços e indica evidências para revisão.
+No Deck, havia 20 espaços (273 MiB), com 18 resultados superados. A
+compilação do RetroDev Studio e o emulador mantêm seu código nos respectivos
+projetos. O launcher KDE do RetroDev Studio aponta para o checkout que contém
+a correção anterior de fallback e a correção posterior do cache do Cargo.
+
+## Continuidade da auditoria e proteção térmica — 09/12/2026
+
+O incremento da prévia 0.2.0b19 mantém até oito segmentos privados de
+64 MiB, abre um sucessor ao chegar a 90% e preserva IDs, fontes e paginação
+entre os arquivos. Os segmentos antigos permanecem no local. O relatório
+mostra a última amostra e o total de segmentos. O teto exige planejamento
+de exportação antes de esgotar toda a série.
+
+A janela térmica possui orçamento próprio de 32 pontos. Cada amostra usa o
+mesmo boot e sensor, e a admissão informa o estado da cobertura. Os testes
+simulam o esgotamento da linha do tempo detalhada e a abertura de segmento
+SQLite. A CLI também registra a decisão de admissão, as páginas de swap
+observadas e o custo da medição quando o histórico está habilitado.
+
+A medição de processos e tmpfs agora tem tempos próprios. A janela oculta
+ou minimizada evita reconstruir as tabelas de processos. Os guardas de
+efeitos continuam conferindo a evidência no momento da solicitação. O
+roadmap especifica a comparação em uso real para avaliar o ganho.
+
+O commit `a496ba2e26bc8f9964327b2a4836c5c19283146e` foi confirmado no remoto.
+No PR #17, passaram 1.649 testes headless e 2.099 com Qt, com dois pulados
+em cada suíte, os contratos isolados, o empacotamento e o Windows. Os 215
+arquivos de runtime do wheel conferem com o mesmo SHA. No Deck, quatro
+regressões focadas passaram. O arquivamento revisado de um boot antigo
+restabeleceu a linha do tempo detalhada do boot corrente. O segundo
+segmento no host já registrou decisões reais de admissão pelo checkout.
+A prévia foi instalada offline no armazenamento privado do usuário com
+o wheel do CI e SHA-256 conferido. O KDE/Wayland carregou a GUI pelo novo
+ambiente, com Qt 6.12.0. Às 22h21 o segmento SQLite recebeu nova amostra
+da GUI e a janela térmica registrou o sensor ACPI no boot atual. Mantiveram
+os mesmos PIDs o Codex, o Claude e o supervisor de entrada. O supervisor
+já aponta para a nova versão na próxima partida natural. O recibo da
+instalação guarda a identidade do pacote e a preimagem do autostart.
+A tag pública exige a confirmação do avanço da branch de continuidade.
+
+## Migração dos temporários saturados no Btrfs — 09/12/2026
+
+`jobs migrate --root CAMINHO --confirmar` habilita a área de execução
+separada em uma raiz Btrfs já registrada. A operação salva a intenção sob a
+trava da raiz, cria o destino privado e publica o recibo depois de verificar a
+identidade do filesystem, do subvolume e dos diretórios. Repetir a operação
+confirma a área existente ou retoma uma intenção interrompida. Os caminhos
+e recibos legados permanecem em uso ou disponíveis onde estavam.
+
+Foram migradas as quatro raízes saturadas do Fôlego, do ambiente de
+desenvolvimento, do RetroDevStudio e do MT5X. Os 1.024 nomes, identidades
+locais e hashes de recibos legados foram iguais antes e depois da migração
+e dos quatro lançamentos descartáveis. Cada lançamento concluiu e deixou a
+vaga ativa disponível. A verificação com RAM e disco estimados também
+executou com sucesso pelo `./dev run session run`. Leituras anteriores
+confirmaram os guardas de paginação e concorrência.
+
+O wrapper encontrou 20 workspaces de QA retidos. O lote focado usou o
+Python 3.14.7 gerenciado, o ambiente privado do wrapper e sua trava de
+exclusão, com um workspace descartável em disco. **71 testes passaram**.
+Os testes de migração usaram o próprio Btrfs do Jupiter. O limite global de
+raízes cadastradas continua em 16. O histórico de recibos legados protegidos
+continua consultável. Movê-los exige uma revisão própria.
+
+## Capacidade de temporários e admissão de cargas — 09/12/2026
+
+No Jupiter, quatro raízes registradas tinham 256 entradas e o cadastro já
+continha 16 raízes. Na raiz de `./dev`, 37 recibos apontavam para filhos
+com encerramento comprovado e 219 tinham divergência no número de dispositivo.
+Esses 219 pares de inodes coincidiam. A coincidência isolada não certifica
+identidade. A retenção dos 37 também foi bloqueada por falta de acesso ao
+inventário de consumidores. O disco tinha ~292 GiB livres, a reserva anterior
+estava liberada e `session capacity` chegou a indicar `ready`.
+
+Agora a consulta retorna a raiz efetiva em `temporary_root` e verifica teto da
+raiz e disponibilidade no cadastro. Um limite conhecido pede revisão em vez
+de indicar nova tentativa em 20 segundos. A alocação confirma o limite sob
+trava antes de criar o job. Validado no Jupiter, no Python 3.14.7 gerenciado,
+com 45 testes focados e consulta real das duas raízes cheias e de um caminho
+novo com o cadastro cheio. A consulta real foi somente leitura.
+
+Para restaurar capacidade de forma durável, separar posições ativas de
+histórico preservado e planejar a migração dos recibos usando identidade
+persistente do filesystem, do subvolume e do objeto. Medir retenção e retomada
+em uma árvore descartável antes de migrar qualquer raiz real. Os limites
+atuais continuam operantes até essa migração.
+
+## Lentidão antes do desligamento solicitado no Plasma — 27/11/2026
+
+O Plasma pediu o desligamento às 22:24:22 no boot `a2ef03a1`. O novo boot
+`ae5126b5` começou às 22:25. A investigação no Jupiter (checkout
+`8ae6b1c9ff42`) cruzou as amostras por minuto de `host-audit.sqlite3`, as
+sessões registradas pelo Fôlego e o journal. A linha do tempo detalhada atingiu
+o limite por boot às 18:25. O SQLite continuou registrando até 22:23:32.
+
+- Entre 20:15 e 20:34, 18 amostras tiveram mediana de 2% de CPU ocupada e
+  PSI de CPU de 0% na média de 60 s. A primeira subida apareceu entre 20:33:22
+  e 20:34:27. De 20:34 até a primeira compilação, ChatGPT liderou o uso de CPU
+  em 16 de 17 amostras, e a ocupação mediana do host subiu para 21%.
+- O SMSForge iniciou quatro compilações de `master_of_fighters` às 20:51:27,
+  21:05:08, 21:15:29 e 21:27:21. A última terminou às 21:36:33. Durante as
+  quatro, `sdcc` liderou 32 de 34 amostras e o PSI de CPU mediano foi 7,1%,
+  com máximo de 10,8%. Nos intervalos entre as compilações, a mediana foi 3,1%.
+- No trecho das 21:25–21:27, o Docker concluiu downloads de imagens do QA do
+  CopilotoApp. Em seguida o SMSForge iniciou um teste de emulação. Às 21:26:47,
+  Java liderava e o host registrou 47,8% de CPU e 77 °C. O PSI de memória na
+  média de 60 s era 0,71%.
+- De 21:40 ao fim da coleta, as 42 amostras tiveram PSI de CPU mediano de 0,3%,
+  PSI de memória mediano de 0%, cerca de 2,6 GiB de swap ocupada e ao menos
+  5,1 GiB de RAM disponível (arredondados). De 22:30 a 23:00, já no novo boot,
+  29 amostras tiveram mediana de 11,2 GiB disponíveis e swap zerada. A carga
+  de aplicações era diferente. A compilação explica a espera por CPU enquanto
+  rodava. Faltam tempos de resposta da aplicação em primeiro plano e do
+  compositor para atribuir eventual lentidão que persistiu até o desligamento.
+
+## Opção reversível de evidência de cortes — 26/11/2026
+
+- Pedido do usuário: aplicar a recomendação (journal maior e com sync curto;
+  kernel sem `nomce nowatchdog nosoftlockup tsc=nowatchdog`) como opção
+  reversível do Fôlego. `core/crash_evidence.py` define os textos e um único
+  `pkexec`. `actions/crash_evidence.py` registra a intenção em
+  `crash-evidence.json`, lê o recibo root
+  (`…/60-folego-crash-evidence.conf.result-<id>`, só o último é mantido) e
+  confirma os arquivos. Também há a CLI `disk crash-evidence` e o grupo em Opções.
+- Aplicado no host às 23:15 (op `bfa779fc…`, recibo código 0, estágio 3).
+  No boot seguinte (`a2ef03a1`), `/proc/cmdline` veio sem as quatro opções,
+  o kernel habilitou o NMI watchdog, expôs `machinecheck0` a `machinecheck7`
+  e o journal persistente confirmou o limite de 500 MiB. Para reverter, desligar
+  a opção ou usar `disk crash-evidence disable --confirmar`.
+
+## Travamento das 23h40 de 26/11/2026
+
+- O usuário observou o travamento e o reinício espontâneo do Jupiter, sem
+  acionar o botão de energia. O último registro do boot `6f0175a3` é das
+  23:40:10. O journal
+  e o wtmp não registraram desligamento ordenado. O boot seguinte começou às
+  23:49:59 no journal e o Btrfs registrou replay do log. O intervalo entre os
+  registros não determina quanto tempo o host ficou travado.
+- O histórico SQLite do Fôlego mediu 90 °C no sensor ACPI às 23:39:58.
+  A última amostra da linha do tempo, às 23:40:08, mediu 85 °C, 8,12 GiB de
+  RAM disponível, 19,7 MiB de swap e PSI de memória de 0% em 10 s. Nas duas
+  leituras o carregador estava conectado e a bateria estava em 8,418 V.
+  O sensor anuncia limite passivo de 100 °C e crítico de 105 °C.
+- Investigação por leitura do journal, wtmp, sysfs e dos dois históricos do
+  Fôlego, com checkout em `8ae6b1c9ff42`. O boot interrompido ainda usava
+  `nomce` e `nowatchdog`. Faltou um registro terminal de OOM, pânico, reset
+  da GPU ou proteção térmica. O `bootstatus` dos dois watchdogs de hardware
+  retornou zero após o reinício. A causa permanece indeterminada. Em eventual
+  recorrência, cruzar o horário observado com o journal do boot que já tem
+  os novos detectores ativos.
+
+## Cortes abruptos de 26/11 e alívio térmico antecipado — 26/11/2026
+
+- Evidência: os boots `d643c531` (19:46), `af3e5b11` (21:30) e `7a5c768c`
+  (22:34) terminaram sem desligamento no journal e sem mensagem de kernel. As
+  últimas amostras do histórico do Fôlego tinham 98, 97 e 95 °C (ACPI `acpitz`,
+  passivo 100, crítico 105). Isso ocorreu no máximo 17 s antes do fim. Em
+  ~11.800 amostras, só 16 chegaram a ≥95 °C (0,14%). RAM, swap e PSI estavam
+  normais, e o AC estava presente.
+- O mesmo sensor varia de 59 para 95 °C entre amostras de 15 s. Picos de 85–92 °C
+  apareceram de 2 a 36 min antes de cada corte. Inferência: o trip crítico (ou o
+  desligamento térmico do firmware) é atingido entre amostras. Isso não foi
+  comprovado. O kernel 6.18 do Manjaro não tem o driver da plataforma Steam Deck
+  (`VLV0100` sem `steamdeck`/`steamdeck_hwmon`); a ventoinha fica no controle
+  padrão do EC e sem tacômetro.
+- Lacuna corrigida: o pedido cooperativo aos agentes só saía com a leitura em
+  ≥100 °C, que nunca ocorreu antes de um corte, e era limpo pela próxima leitura
+  fria. Agora `ThermalTracker` expõe `relief`, calculado pelo pico dos últimos
+  180 s: `danger` a ≥ passivo−10 e `critical` a ≥ passivo−5. A GUI publica esse
+  nível no canal cooperativo existente. O despertar da tela continua ligado ao
+  estado instantâneo.
+- `session capacity/run` também aguarda quando o histórico do boot registra pico
+  ≥ limite térmico nos últimos 240 s. Histórico ilegível vira `unknown`;
+  ausente não adiciona evidência. `sdcc` entrou na lista de cargas pesadas.
+- Sem efeito novo: o canal continua consultivo, não altera ventoinha, perfil
+  ou processos. A troca automática de perfil por calor exigiria autorização
+  própria (a proteção de perfil só cobre queda de tensão). A eficácia contra
+  os cortes só se comprova com novas noites de uso. Não houve teste de
+  aquecimento.
+- Validação: `folego session run ... -- ./dev check` (admissão `ready`):
+  headless **1.644 passed**, GUI **2.094 passed**, 2 pulados em cada. Durante a
+  suíte, o ACPI marcou até 90 °C. Às 22:57, já sem a suíte, houve um pico de
+  95 °C com o ChatGPT no topo da CPU, sem corte. A GUI residente só usa o código
+  novo depois de reaberta, e o alívio no host real ainda não foi observado.
+- Outros erros vistos no KSystemLog/journal:
+  - A linha de boot do BigLinux traz `nomce`, `nowatchdog`, `nosoftlockup`,
+    `tsc=nowatchdog`, `intremap=off`, `split_lock_detect=off` e
+    `clearcpuid=514` (UMIP; o kernel fica marcado como "TESTING ONLY"). Com
+    `nomce`, aparece `mce: Unable to init MCE device (rc: -5)` e erros de máquina
+    não são registrados. Sem watchdog/softlockup, um travamento também não deixa
+    rastro. Isso limita o diagnóstico dos cortes e não foi alterado: mudar o boot
+    exige ação do owner.
+  - FAT `BIGLIVE` (`mmcblk0p4`, cartão SD) ficou sujo após o corte e pede `fsck`
+    com o volume desmontado.
+  - Ruído sem relação com os cortes: `kscreen-doctor` aborta 5× por boot sob o
+    usuário `sddm` (949). Isso vem de `plasma-big-apply-icc.service`
+    (`biglinux-session-and-themes`), que roda na tela de login sem display. O
+    `xdg-desktop-portal-gtk` falha por `cannot open display` antes do ambiente
+    Wayland e sobe depois. Também aparecem regras udev de `trezord`/`valve-gdu`/
+    `kyber`, `opt3001` sem resposta e `i2c_designware ... lost arbitration`.
+- O texto binário colado do KSystemLog tem padrão de bytes de imagem (pixels
+  BGRA repetidos); é inferência, não mensagens de erro legíveis. Os journals dos três boots não têm mensagens binárias além
+  de escapes ANSI curtos do `ai-memory`.
 
 ## Reparo automático do estado SQLite do Codex — 26/11/2026
 

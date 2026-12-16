@@ -24,6 +24,7 @@ class TitleSignal:
     emoji: str
     text: str
     report: health.HealthReport | None = None
+    unavailable_label: str = ""
 
 
 def worst_tmpfs(snapshot: Snapshot, thresholds: Thresholds) -> TmpfsVolume | None:
@@ -45,7 +46,10 @@ def compute(snapshot: Snapshot, thresholds: Thresholds = Thresholds(), *,
         reason = next((item for item in report.reasons
                        if item.code == "snapshot_stale"), None)
         detail = reason.message if reason is not None else "meminfo indisponível"
-        return TitleSignal(level, EMOJI[level], f"Fôlego ⚪ · {detail}", report)
+        label = ""
+        if report.stale:
+            label = "Leitura antiga" if report.age_s is not None else "Coleta indisponível"
+        return TitleSignal(level, EMOJI[level], f"Fôlego ⚪ · {detail}", report, label)
 
     total = snapshot.mem.mem_total_kb
     avail = snapshot.mem.mem_available_kb
