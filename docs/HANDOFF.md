@@ -1,5 +1,36 @@
 # Passagem para o próximo agente — atualizada em 16/12/2026
 
+## Interface atualizada no Deck — 16/12/2026
+
+- Ativada a versão local `0.2.0b21+entrada.e2a2e0c085` do commit
+  `e2a2e0c085ecef3dd1518f6b8cc7d891734c4136` no [PR 17](https://github.com/Misael-art/Folego/pull/17).
+  Nesse SHA passaram pacote, núcleo, CLI, Qt e Windows nos dois fluxos.
+  O teste e a prova Wayland de saúde do host agora consultam a seção visível
+  de Disco. O teste anterior ainda usava o atributo removido. Passaram 19
+  testes em `./dev test tests/test_ui_host_guard.py tests/test_ui_layout.py`
+  no `run-pw2nv3c4`. Python 3.14.7 e Qt 6.12.0. Build offline, um job,
+  launcher com 750 MiB de RAM e 120 MiB de disco, 223 arquivos conferidos.
+- Só a interface foi reiniciada. As 58 identidades acompanhadas na troca
+  foram preservadas. Monitor ativo sem reinício, mesmo PID, início e hash de
+  unit. A sincronização da GUI pode regravar a unit gerenciada. O procedimento
+  confere a identidade e repõe a definição anterior se for a gerada pelo
+  pacote novo. Menu, área de trabalho e autostart verificados. Para reversão,
+  conferir `receipt.json` e os três `*-before.desktop` na pasta da versão em
+  `~/.local/share/folego/releases/`. Preservar a versão anterior b21+agentes
+  e a unit do monitor. Evidência local em `.scratch/input-e2a2e0c085/`.
+- Em Wayland, o teclado instalado enviou a sequência esperada de três letras
+  ao campo descartável, com posição e foco confirmados e a regra existente.
+  O KWin informou modo automático, ativo e invisível. A prova de abertura
+  nativa foi adiada para preservar o cliente ativo. Falta toque físico.
+- A captura Pulse pediu a fonte física e foi roteada para mic-biglinux.
+  Em blocos de 8 s houve silêncio digital após o segundo bloco. Em duas
+  repetições de 5 s houve sinal até o final. No PipeWire direto, cinco blocos
+  de 48 mil amostras por canal em cada fonte. Dois canais físicos e Echo com
+  sinal contínuo. Saída BigLinux perto de −100 dBFS no ensaio direto.
+  Sem gravações salvas nem fala controlada. Ganhos preservados em 85%, 88% e
+  100%. Próximo teste com fala contínua no aplicativo deve comparar a rota
+  efetiva com a solicitada. Não atribuir o corte ao ganho sem essa evidência.
+
 ## Entrada e microfone no Jupiter — 16/12/2026
 
 Código `6e76299c82d1d1f4418f79a40b02db59ba67899a` confirmado no
@@ -38,9 +69,7 @@ em fila e o Sourcery foi pulado. Sem merge ou publicação de versão.
   por chamada de método inexistente no teste. Corrigida a chamada para
   `jump_to`, sem retirar as verificações. `./dev test tests/test_ui_layout.py`
   passou os 10 testes no `run-399ychfx`. `git diff --check` passou.
-- A interface instalada continua na versão local b21+agentes.f995178699.
-  Ativação pendente de autorização para reiniciar a interface. Preservar o
-  monitor, a sessão e o pacote anterior com seus recibos de reversão.
+- Ativação posterior autorizada e registrada acima.
 
 ## Navegação, Opções, Auditoria e Disco — 15/12/2026
 
