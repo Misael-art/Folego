@@ -176,13 +176,21 @@ class NativeInput:
         if report["backend"] == "kwin":
             try:
                 props = self.props(report["service_owner"], "/VirtualKeyboard", "org.kde.kwin.VirtualKeyboard")
-                report["virtual_keyboard"] = {key: props.get(key) for key in ("available", "mode", "active", "visible")}
+                report["virtual_keyboard"] = {key: props.get(key) for key in ("available", "mode", "active", "visible", "activeClientSupportsTextInput")}
                 state = "observed" if props.get("available") == "true" else "unavailable"
                 touch = any("touch" in d["kinds"] and d["enabled"] is True for d in report["devices"])
-                if props.get("mode") == "2":
-                    how = "abre ao clicar em campo de texto"
+                if props.get("mode") == "0":
+                    state, how = "degraded", "desativado no KDE"
+                elif props.get("mode") not in ("1", "2"):
+                    state, how = "unknown", "modo desconhecido"
+                elif props.get("active") == "true" and props.get("visible") == "false":
+                    state, how = "degraded", "ativado sem painel visível. Use o teclado do Fôlego"
+                elif props.get("mode") == "2":
+                    how = "abre ao clicar em campo de texto compatível"
                 elif touch:
-                    how = "abre automaticamente ao tocar na tela"
+                    how = "toque em um campo compatível para abrir"
+                    if props.get("activeClientSupportsTextInput") == "false":
+                        how = "janela atual sem suporte de texto do KWin. Use o teclado do Fôlego"
                 else:
                     # Mode 1 needs touchscreen input; trackpad clicks never open it.
                     state = "degraded" if state == "observed" else state

@@ -224,6 +224,7 @@ class MainWindow(QMainWindow):
             inspect_fn=input_observer.inspect if input_observer is not None else None,
             overview_fn=getattr(input_observer, "resident_overview", None), confirm_fn=confirm_fn)
         self.accessibility.report_ready.connect(self._show_accessibility)
+        self.accessibility.keyboard_requested.connect(self._open_fallback_keyboard)
         self.options = OptionsTab()
         self.audit = AuditTab(jobs=self.options.jobs)
         self.options.audit_changed.connect(self._refresh_profile)
@@ -974,18 +975,25 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
 
-    def show_compact(self, mode=None):
-        # QAction.triggered passes its checked bool to Python callables that
-        # accept one positional argument. It is not a dock-mode request.
-        if isinstance(mode, bool):
-            mode = None
-        self._request_history()
+    def _ensure_compact(self):
         if self._compact is None:
             caps = self._caps or desktop_caps.detect(
                 session_type=os.environ.get("XDG_SESSION_TYPE"),
                 platform=QGuiApplication.platformName(),
                 tray=self.tray.tray is not None)
             self._compact = self._compact_factory(self, caps)
+
+    def _open_fallback_keyboard(self):
+        self._ensure_compact()
+        self._compact.shortcut_tabs.open_keyboard("bottom")
+        self.accessibility.status.setText("Toque no campo onde deseja digitar com o teclado do Fôlego.")
+
+    def show_compact(self, mode=None):
+        # QAction.triggered may pass its checked bool.
+        if isinstance(mode, bool):
+            mode = None
+        self._request_history()
+        self._ensure_compact()
         view = self._automation_view
         if view:
             self._compact.set_automation(

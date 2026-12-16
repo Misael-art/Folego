@@ -257,3 +257,31 @@ def test_trackpad_test_reports_worker_result_without_repair(qapp):
     assert jobs.calls == [("accessibility-trackpad-test", "", False)]
     assert view.motion_result.text() == "Nenhum movimento em 8 s"
     assert view.motion_button.isEnabled()
+
+
+def test_emergency_keyboard_and_echo_cancellation(qapp):
+    jobs = Jobs()
+    view = AccessibilityTab(jobs=jobs, confirm_fn=lambda *_: False)
+    requests = []
+    view.keyboard_requested.connect(lambda: requests.append(True))
+    view.fallback_keyboard.click()
+    assert requests == [True] and not jobs.calls
+    plan = ActionPlan("accessibility.activate", ResourceIdentity.entry("microphone"),
+                      {"capabilities": ["microphone"], "audio_targets": {"microphone": {"echo": {}}}})
+    view.activation_planned("microphone", False, {"plan": plan.to_dict()})
+    assert not jobs.calls and not view._busy and not view._pending
+
+
+def test_only_confirmed_native_failure_opens_the_other_keyboard(qapp, monkeypatch):
+    jobs = Jobs()
+    view = AccessibilityTab(jobs=jobs)
+    monkeypatch.setattr(view, "isVisible", lambda: True)
+    monkeypatch.setattr(view, "start", lambda **kwargs: None)
+    requests = []
+    view.keyboard_requested.connect(lambda: requests.append(True))
+    for outcome in ("sucesso", "desconhecido", "parcial"):
+        plan = ActionPlan("accessibility.activate", ResourceIdentity.entry("virtual-keyboard"),
+                          {"capabilities": ["virtual-keyboard"]})
+        jobs.response = {"operation_id": plan.operation_id, "outcome": outcome}
+        view.activation_planned("virtual-keyboard", False, {"plan": plan.to_dict()})
+        assert len(requests) == int(outcome == "parcial")

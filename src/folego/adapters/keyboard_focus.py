@@ -22,7 +22,12 @@ def ensure(env, run, *, app_id='folego'):
         return result.stdout.strip()
     def get(group, key):
         return call([read, '--file', 'kwinrulesrc', '--group', group, '--key', key])
-    rules_text = get('General', 'rules')
+    order = get('General', 'Order')
+    legacy = get('General', 'rules')
+    if order and legacy and order != legacy:
+        raise RuntimeError('Listas de regras divergentes no KWin. Configuração preservada.')
+    key_order = 'Order' if order else 'rules'
+    rules_text = order or legacy
     rules = [r for r in rules_text.split(',') if r]
     if len(rules) > 256 or len(set(rules)) != len(rules):
         raise RuntimeError('Inventário de regras do KWin desconhecido; preservado')
@@ -40,12 +45,13 @@ def ensure(env, run, *, app_id='folego'):
         if current[key] != value:
             call([write, '--file', 'kwinrulesrc', '--group', GROUP, '--key', key, value])
     if GROUP not in rules:
-        if get('General', 'rules') != rules_text:
+        if get('General', key_order) != rules_text:
             raise RuntimeError('Regras mudaram durante a preparação; abra o teclado novamente')
         rules.append(GROUP)
-        call([write, '--file', 'kwinrulesrc', '--group', 'General', '--key', 'rules', ','.join(rules)])
-        call([write, '--file', 'kwinrulesrc', '--group', 'General', '--key', 'count', str(len(rules))])
-    if any(get(GROUP, key) != value for key, value in keys.items()) or GROUP not in get('General', 'rules').split(','):
+        call([write, '--file', 'kwinrulesrc', '--group', 'General', '--key', key_order, ','.join(rules)])
+        if key_order == 'rules':
+            call([write, '--file', 'kwinrulesrc', '--group', 'General', '--key', 'count', str(len(rules))])
+    if any(get(GROUP, key) != value for key, value in keys.items()) or GROUP not in get('General', key_order).split(','):
         raise RuntimeError('Regra de foco não foi confirmada; teclado não abriu')
     call([dbus, 'org.kde.KWin', '/KWin', 'reconfigure'])
     return 'Teclado preparado sem alterar o foco do campo'

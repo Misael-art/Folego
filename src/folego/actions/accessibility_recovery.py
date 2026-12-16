@@ -47,7 +47,9 @@ class Recovery:
             notes=("Ação manual: habilitar e verificar cada capacidade; nunca desabilitar entradas.",
                    "Provedor externo registrado, quando presente, será solicitado e revalidado por hash.",
                    "Tela FTS ausente pode exigir autenticação para o reparador do proprietário; sem reset USB.",
-                   "Áudio sem mute; volume zero sobe a 25%; volumes existentes são preservados.",
+                   ("Ajustar somente o ganho do Echo para 85%. Preservar mute e entrada padrão."
+                    if "echo" in params["audio_targets"].get("microphone", {}) else
+                    "Áudio sem mute; volume zero sobe a 25%; volumes existentes são preservados."),
                    "Verde confirma configuração no sistema; funcionamento físico exige teste."))
 
     def _peer(self, scope):
@@ -189,6 +191,9 @@ class Recovery:
                                     profile.get("detail") or "Mapeamento do trackpad não verificado.")
                     elif key in INPUTS and input_block:
                         ready, reason = False, "; ".join(input_block)
+                    elif (key == "microphone" and plan.target.key == "microphone"
+                          and "echo" in plan.params["audio_targets"][key]):
+                        ready, reason = self.backend.adjust_echo(plan.params["audio_targets"][key]["echo"])
                     elif key in ("audio", "microphone"):
                         ready, reason = self.backend.enable_audio(key, plan.params["audio_targets"].get(key))
                         if key == 'microphone' and ready and self.supervisor.profile_guard is not None:

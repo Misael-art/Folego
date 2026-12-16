@@ -713,3 +713,12 @@ def test_accepting_the_offer_installs_the_rule_with_the_widget_title(qapp, monke
     win.enter_widget_mode()
     assert installs == [("Fôlego — widget", {"confirmed": True})]
     win._compact.force_close()
+
+
+def test_accessibility_opens_existing_fallback_keyboard_without_showing_widget(window, monkeypatch):
+    from folego.ui.desktop_shortcuts import ShortcutTabs
+    calls = []
+    monkeypatch.setattr(ShortcutTabs, "open_keyboard", lambda self, position: calls.append(position))
+    window.accessibility.fallback_keyboard.click()
+    assert calls == ["bottom"]
+    assert not window._compact.isVisible()
