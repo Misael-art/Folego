@@ -17,7 +17,9 @@ from pathlib import Path
 
 from ..core.tmpfs import read_mounts_checked
 from .atomicfile import rename_noreplace
-from .job_layout import LAYOUT, MAX_STORES, activate, btrfs_identity, read_layout, rotate, store_for, stores_for
+from .job_layout import (LAYOUT, MAX_STORES, activate, btrfs_identity, closed_stores,
+                         read_layout, retire, store_for, stores_for)
+from .job_prune import JOURNAL
 from .mounts import destination_verdict
 
 
@@ -37,7 +39,7 @@ def _run_rows(store, *, separated, excluded=(), inspect_legacy=False):
     rows = []
     with os.scandir(store) as entries:
         for entry in entries:
-            if entry.name in STORE_METADATA or entry.name in excluded:
+            if entry.name in STORE_METADATA or entry.name in excluded or (separated and entry.name == JOURNAL):
                 continue
             if len(rows) >= limit or time.monotonic() > deadline:
                 raise JobTempCapacityError(f"inventário de temporários excede orçamento em {store}")
@@ -57,17 +59,23 @@ def _check_run_slots(root, max_runs):
 
     stores = stores_for(root)
     count = 0
+    inactive = set()
     for store in stores:
         rows = _run_rows(store, separated=store != root)
-        count += sum(row["state"] not in ("complete", "previous-boot") for row in rows)
+        active = sum(row["state"] not in ("complete", "previous-boot") for row in rows)
+        count += active
+        if not active and store != root:
+            inactive.add(store)
     full = store != root and len(rows) >= MAX_STORED_RUNS
-    if full and (len(stores) >= MAX_STORES or not normal()):
+    if not full:
+        inactive.discard(store)
+    if full and (len(stores) - len(inactive) >= MAX_STORES or not normal()):
         raise JobTempCapacityError(f"histórico de temporários cheio em {store}; revisão necessária")
     if count >= max_runs:
         raise JobTempCapacityError(
             f"temporários: limite de execuções {'retidas' if store == root else 'ativas ou incertas'} "
             f"em {store} ({max_runs}); revisão necessária")
-    return store, full
+    return store, full, inactive, len(rows)
 
 
 def phasezero_tmpdir(env) -> str | None:
@@ -160,20 +168,21 @@ def prepare_job_environment(env=None, *, root=None, mounts=None,
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     _check_job_root_owner(root)
     with _root_lock(root):
-        store, full = _check_run_slots(root, max_runs)
+        store, full, inactive, occupied = _check_run_slots(root, max_runs)
         capacity = os.statvfs(root)
         if capacity.f_bavail * (capacity.f_frsize or capacity.f_bsize) < min_free_bytes:
             raise OSError("temporários: destino sem folga mínima")
         if capacity.f_files > 0 and capacity.f_favail < 16:
             raise OSError("temporários: destino sem inodes suficientes")
         _register_root(root, result)
-        if full:
+        if full or inactive:
             from ..audit_profile import normal_effects
 
             with normal_effects() as allowed:
-                if not allowed:
+                if not allowed and full:
                     raise JobTempCapacityError("Modo Auditor bloqueia a rotação")
-                store = rotate(root, store)
+                if allowed:
+                    store = retire(root, store, inactive, rotate=full)
         run = Path(tempfile.mkdtemp(prefix="run-", dir=store))
         for name in ("general", "pytest-root"):
             (run / name).mkdir(mode=0o700)
@@ -190,7 +199,7 @@ def prepare_job_environment(env=None, *, root=None, mounts=None,
             from ..core.sessions import read_boot_id
 
             value.update(schema=3, root_identity=btrfs_identity(store), run_identity=btrfs_identity(run),
-                         created_boot=read_boot_id())
+                         created_boot=read_boot_id(), maintenance_due=bool(inactive) or (occupied + 1) % 16 == 0)
         save_object(run / "run.json", value)
     result.update(TMPDIR=str(run / "general"),
                   PYTEST_DEBUG_TEMPROOT=str(run / "pytest-root"),
@@ -252,7 +261,7 @@ def begin_job(path):
     save_object(path, value)
 
 
-def finish_job(path, pid, *, certain):
+def finish_job(path, pid, *, certain, maintain=False):
     from ..actions.accessibility import save_object, _alive
     path = Path(path)
     value = _manifest(path)
@@ -261,6 +270,15 @@ def finish_job(path, pid, *, certain):
         return False
     value.update(state="complete" if certain else "unknown", finished_at=time.time())
     save_object(path, value)
+    if maintain and certain and value["schema"] == 3 and value.get("maintenance_due") is True:
+        # Periodic CLI maintenance runs after the child exits, outside the GUI.
+        root = path.parents[2]
+        try:
+            if _registration_path(root, os.environ) is None and path.parents[1] in stores_for(root):
+                cursor = int(hashlib.sha256(value["run_id"].encode()).hexdigest(), 16)
+                retain_completed(root, maintenance_cursor=cursor)
+        except (OSError, ValueError):
+            pass  # A failed collection cannot undo a certified completion.
     return True
 
 
@@ -440,7 +458,18 @@ def retention_status(root):
     store = stores[-1]
     report = _retention_status(store, separated=store != root)
     if store != root:
-        legacy = _retention_status(root, excluded={area.name for area in stores})
+        closed = closed_stores(root)
+        report["closed_store_count"] = len(closed)
+        from ..actions.accessibility import read_object
+        report["cleanup"] = []
+        for area in (*closed, *stores):
+            try:
+                last = read_object(area / JOURNAL) or {}
+                report["cleanup"].append({"store": area.name, "state": last.get("state", "pending"),
+                                          "removed": last.get("total", 0)})
+            except (OSError, ValueError):
+                report["cleanup"].append({"store": area.name, "state": "unknown"})
+        legacy = _retention_status(root, excluded={area.name for area in (*stores, *closed)})
         previous = [_retention_status(area, separated=True) for area in stores[:-1]]
         report.update(previous_stores=previous, store_count=len(stores), store_limit=MAX_STORES)
         for old in previous:
@@ -501,7 +530,7 @@ def recover_retained(root, run_id, *, mounts=None):
     if error or not destination_verdict(root, mounts=mounts).ok:
         raise OSError("destino persistente não comprovado")
     private_path(root / "run.json")
-    stores = stores_for(root)
+    stores = stores_for(root) + closed_stores(root)
     locations = [(base, base / ".retained" / run_id) for base in dict.fromkeys((root, *stores))]
     for store in stores:
         if store == root:
@@ -525,7 +554,16 @@ def recover_retained(root, run_id, *, mounts=None):
             "run_identity": value["run_identity"]}
 
 
-def retain_completed(root):
+def _clean_area(root, area):
+    from .job_prune import collect
+
+    try:
+        return {"removed": collect(root, area)}
+    except (OSError, ValueError) as exc:
+        return {"removed": 0, "blocked": True, "reason": str(exc)}
+
+
+def retain_completed(root, *, maintenance_cursor=None):
     root = Path(root)
     mounts, error = read_mounts_checked()
     if error or not destination_verdict(root, mounts=mounts).ok:
@@ -534,6 +572,20 @@ def retain_completed(root):
     private_path(root / "run.json")
     with _root_lock(root):
         store = store_for(root)
+        if maintenance_cursor is not None and store != root:
+            from ..audit_profile import normal_effects
+
+            _validate_job_root(root, mounts)
+            _check_job_root_owner(root)
+            if _registration_path(root, os.environ) is not None:
+                raise OSError("limpeza exige raiz registrada")
+
+            # Keep migrated jobs addressable in place. The manual archive stays explicit.
+            with normal_effects() as allowed:
+                if not allowed:
+                    return {"archived": 0, "blocked": True, "reason": "Modo Auditor"}
+                areas = stores_for(root) + closed_stores(root)
+                return {"archived": 0, **_clean_area(root, areas[maintenance_cursor % len(areas)])}
         return _archive_completed(store, mounts=mounts, separated=store != root)
 
 
@@ -613,4 +665,4 @@ def maintain_registered(*, cursor=0):
     value = read_object(sorted(names)[cursor % len(names)])
     if not value or value.get("uid") != os.getuid() or not isinstance(value.get("root"), str):
         raise OSError("registro de raiz desconhecido; preservado")
-    return retain_completed(value["root"])
+    return retain_completed(value["root"], maintenance_cursor=cursor // len(names))

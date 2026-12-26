@@ -1649,7 +1649,7 @@ def _session_run(args) -> int:
     if manifest is not None:
         from .safely.jobtemp import finish_job
         try:
-            if not finish_job(manifest, child.pid, certain=True):
+            if not finish_job(manifest, child.pid, certain=True, maintain=True):
                 sys.stderr.write("Encerramento do temporário sem confirmação; material preservado.\n")
         except (ValueError, OSError) as exc:
             sys.stderr.write(f"Temporários preservados: {exc}\n")

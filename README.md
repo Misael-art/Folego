@@ -626,6 +626,23 @@ comprovada de consumidores e referências no mesmo filesystem persistente.
 
 O limite de 256 vagas ativas ou incertas permanece. A área de execução migrada
 comporta até 1.024 diretórios entre vagas ocupadas e histórico ainda no local.
+Quando lota, o Fôlego abre outra área e retira da contagem as áreas sem
+vagas ocupadas. A identidade delas continua verificada e os resultados
+permanecem acessíveis por ID. Até quatro áreas com pendências podem
+coexistir. Uma leitura incompleta de processos impede a exclusão física,
+mas o histórico encerrado por si só não esgota as vagas.
+
+Nas raízes migradas, o monitor e o launcher da CLI fazem a manutenção.
+A CLI verifica uma área após a conclusão a cada 16 posições ou ao
+retirar áreas da contagem. Um lote remove até 16
+recibos próprios com término certificado há pelo menos sete dias e apenas
+os diretórios vazios correspondentes. Exige identidade, ausência comprovada
+de consumidores e referências, diário e revalidação. O Modo Auditor bloqueia
+a operação. Arquivos de trabalho, fixtures, legados e estados incertos ficam
+protegidos. Consulte `jobs status --json` para ver `closed_store_count` e
+`cleanup`. Um diário em `prepared` exige revisão antes de outra limpeza
+naquela área. A recuperação por ID de recibos vazios já removidos expira.
+
 O arquivo `.retained` tem orçamento de 1 GiB e inventário limitado.
 O comando `jobs migrate` consulta a elegibilidade. Com `--confirmar`, registra
 uma área de execução nova na mesma raiz e mantém todos os caminhos antigos.

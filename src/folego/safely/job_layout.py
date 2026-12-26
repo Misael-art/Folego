@@ -1,6 +1,8 @@
 """In-place migration of a private job root on Btrfs."""
 import ctypes
 import fcntl
+import hashlib
+import time
 import os
 import re
 import stat
@@ -76,11 +78,41 @@ def read_layout(root):
         if old.name in names or _store_identity(old, value["root_identity"]) != item.get("identity"):
             raise OSError("identidade de área anterior mudou")
         names.add(old.name)
-    with os.scandir(root) as entries:
-        for index, entry in enumerate(entries):
-            if index >= 256 + MAX_STORES + 3 or (entry.name.startswith(STORE_PREFIX) and entry.name not in names):
-                raise OSError("inventário da raiz divergente; revisar áreas de execução")
+    _cold_inventory(root, value, names)
     return value
+
+
+def _digest(areas):
+    digest = hashlib.sha256()
+    for path, identity in sorted(areas.items()):
+        digest.update((path.name + identity["fsid"] + identity["handle"]).encode())
+    return digest.hexdigest()
+
+
+def _cold_inventory(root, value, names=None):
+    """Verify closed generations without rereading every historical receipt."""
+    if names is None:
+        names = {STORE_PREFIX + value["operation_id"]}
+        names.update(STORE_PREFIX + item["id"] for item in value.get("previous", []))
+    cold = {}
+    deadline = time.monotonic() + 1
+    with os.scandir(root) as entries:
+        for entry in entries:
+            if time.monotonic() > deadline:
+                raise OSError("inventário da raiz excede orçamento")
+            if entry.name.startswith(STORE_PREFIX) and entry.name not in names:
+                path = root / entry.name
+                if not re.fullmatch(r"[0-9a-f]{32}", entry.name[len(STORE_PREFIX):]):
+                    raise OSError("área de execução desconhecida")
+                cold[path] = _store_identity(path, value["root_identity"])
+    if value.get("closed_digest", _digest({})) != _digest(cold):
+        raise OSError("inventário da raiz divergente; revisar áreas de execução")
+    return cold
+
+
+def closed_stores(root):
+    layout = read_layout(root)
+    return sorted(_cold_inventory(root, layout)) if layout else []
 
 
 def stores_for(root):
@@ -93,18 +125,32 @@ def stores_for(root):
         root / (STORE_PREFIX + value["operation_id"])]
 
 
-def rotate(root, store):
+def retire(root, store, inactive, *, rotate):
     """Under the root lock, journal a new allocation area without relocating any job."""
     from ..actions.accessibility import save_object
 
     value = read_layout(root)
-    if (not value or value["state"] != "active" or store != root / (STORE_PREFIX + value["operation_id"])
-            or len(value.get("previous", [])) >= MAX_STORES - 1):
+    if not value or value["state"] != "active" or store != root / (STORE_PREFIX + value["operation_id"]):
+        raise OSError("área de execução mudou")
+    cold = _cold_inventory(root, value)
+    pending = []
+    previous = list(value.get("previous", []))
+    if rotate:
+        previous.append({"id": value["operation_id"], "identity": value.pop("store_identity")})
+    for item in previous:
+        path = root / (STORE_PREFIX + item["id"])
+        if path in inactive:
+            cold[path] = item["identity"]
+        else:
+            pending.append(item)
+    if len(pending) >= MAX_STORES:
         raise OSError("rotação de temporários sem área disponível")
-    value.setdefault("previous", []).append({"id": value["operation_id"], "identity": value.pop("store_identity")})
-    value.update(operation_id=uuid.uuid4().hex, state="prepared")
+    value.update(previous=pending, closed_digest=_digest(cold))
+    if rotate:
+        value.update(operation_id=uuid.uuid4().hex, state="prepared")
     save_object(root / LAYOUT, value)
-    activate(root)
+    if rotate:
+        activate(root)
     return store_for(root)
 
 
