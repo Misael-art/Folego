@@ -10,6 +10,7 @@ import uuid
 from .atomicfile import fsync_dir
 
 LAYOUT = ".layout.json"
+MAX_STORES = 4
 STORE_PREFIX = ".runs-"
 BTRFS_IOC_FS_INFO = 0x8400941F
 AT_EMPTY_PATH = 0x1000
@@ -63,16 +64,52 @@ def read_layout(root):
     store = root / (STORE_PREFIX + value["operation_id"])
     if value["state"] == "active" and _store_identity(store, value["root_identity"]) != value.get("store_identity"):
         raise OSError("identidade do diretório de execução mudou")
+    previous = value.get("previous", [])
+    if not isinstance(previous, list) or len(previous) >= MAX_STORES:
+        raise OSError("histórico de áreas inválido")
+    names = {store.name}
+    for item in previous:
+        if (not isinstance(item, dict) or not isinstance(item.get("id"), str)
+                or not re.fullmatch(r"[0-9a-f]{32}", item["id"])):
+            raise OSError("recibo de área anterior inválido")
+        old = root / (STORE_PREFIX + item["id"])
+        if old.name in names or _store_identity(old, value["root_identity"]) != item.get("identity"):
+            raise OSError("identidade de área anterior mudou")
+        names.add(old.name)
+    with os.scandir(root) as entries:
+        for index, entry in enumerate(entries):
+            if index >= 256 + MAX_STORES + 3 or (entry.name.startswith(STORE_PREFIX) and entry.name not in names):
+                raise OSError("inventário da raiz divergente; revisar áreas de execução")
     return value
 
 
-def store_for(root):
+def stores_for(root):
     value = read_layout(root)
     if value is None:
-        return root
+        return [root]
     if value["state"] != "active":
         raise OSError(f"migração de temporários pendente em {root}; retome jobs migrate")
-    return root / (STORE_PREFIX + value["operation_id"])
+    return [root / (STORE_PREFIX + item["id"]) for item in value.get("previous", [])] + [
+        root / (STORE_PREFIX + value["operation_id"])]
+
+
+def rotate(root, store):
+    """Under the root lock, journal a new allocation area without relocating any job."""
+    from ..actions.accessibility import save_object
+
+    value = read_layout(root)
+    if (not value or value["state"] != "active" or store != root / (STORE_PREFIX + value["operation_id"])
+            or len(value.get("previous", [])) >= MAX_STORES - 1):
+        raise OSError("rotação de temporários sem área disponível")
+    value.setdefault("previous", []).append({"id": value["operation_id"], "identity": value.pop("store_identity")})
+    value.update(operation_id=uuid.uuid4().hex, state="prepared")
+    save_object(root / LAYOUT, value)
+    activate(root)
+    return store_for(root)
+
+
+def store_for(root):
+    return stores_for(root)[-1]
 
 
 def activate(root):

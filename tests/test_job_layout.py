@@ -87,3 +87,73 @@ def test_interrupted_layout_resumes_and_rejects_replaced_execution_store(job_roo
     with pytest.raises(OSError, match="identidade"):
         job_layout.store_for(root)
     assert legacy.exists()
+
+
+def test_rotation_preserves_paths_and_counts_unresolved_jobs(job_root, monkeypatch):
+    root, _, mounts = job_root
+    use_btrfs_fixture(root, monkeypatch)
+    monkeypatch.setattr(jobtemp, "MAX_STORED_RUNS", 2)
+    jobtemp.migrate_job_root(root, confirm=True)
+
+    def allocate(limit=2):
+        env = jobtemp.prepare_job_environment(root=root, mounts=mounts, max_runs=limit)
+        return Path(env["FOLEGO_RUN_MANIFEST"])
+
+    first = allocate()
+    value = jobtemp._manifest(first)
+    child = {"pid": 1234567, "start_ticks": 10, "boot_id": accessibility.read_boot_id()}
+    value.update(state="complete", child=child, session=child["pid"])
+    accessibility.save_object(first, value)
+    payload = first.parent / "general" / "result"
+    payload.write_text("keep")
+    pending = allocate()
+    before = (root / job_layout.LAYOUT).read_bytes()
+    jobtemp.check_job_capacity(root, {}, mounts)
+    with pytest.raises(jobtemp.JobTempCapacityError, match="ativas"):
+        allocate(1)
+    assert (root / job_layout.LAYOUT).read_bytes() == before
+    new = allocate()
+    assert new.parent.parent != first.parent.parent
+    assert pending.exists() and payload.read_text() == "keep"
+    assert jobtemp.recover_retained(root, first.parent.name)["path"] == str(first.parent)
+    status = jobtemp.retention_status(root)
+    assert (status["store_count"], status["runs"], status["history_in_place"]) == (2, 2, 1)
+    with pytest.raises(jobtemp.JobTempCapacityError, match="ativas"):
+        allocate()
+
+
+def test_rotation_resumes_with_same_intent_and_stops_at_budget(job_root, monkeypatch):
+    root, _, mounts = job_root
+    use_btrfs_fixture(root, monkeypatch)
+    monkeypatch.setattr(jobtemp, "MAX_STORED_RUNS", 1)
+    jobtemp.migrate_job_root(root, confirm=True)
+    jobtemp.prepare_job_environment(root=root, mounts=mounts)
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(job_layout, "fsync_dir", Mock(side_effect=OSError("interrupted")))
+        with pytest.raises(OSError, match="interrupted"):
+            jobtemp.prepare_job_environment(root=root, mounts=mounts)
+    intent = job_layout.read_layout(root)
+    assert jobtemp.migrate_job_root(root, confirm=True)["operation_id"] == intent["operation_id"]
+    for _ in range(job_layout.MAX_STORES - 1):
+        jobtemp.prepare_job_environment(root=root, mounts=mounts)
+    with pytest.raises(jobtemp.JobTempCapacityError, match="histórico"):
+        jobtemp.check_job_capacity(root, {}, mounts)
+
+
+def test_full_store_respects_auditor_and_detects_missing_history(job_root, monkeypatch):
+    root, _, mounts = job_root
+    use_btrfs_fixture(root, monkeypatch)
+    monkeypatch.setattr(jobtemp, "MAX_STORED_RUNS", 1)
+    jobtemp.migrate_job_root(root, confirm=True)
+    jobtemp.prepare_job_environment(root=root, mounts=mounts)
+    with monkeypatch.context() as audit:
+        audit.setattr("folego.audit_profile.normal", lambda: False)
+        with pytest.raises(jobtemp.JobTempCapacityError):
+            jobtemp.prepare_job_environment(root=root, mounts=mounts)
+    assert len(job_layout.stores_for(root)) == 1
+    jobtemp.prepare_job_environment(root=root, mounts=mounts)
+    layout = job_layout.read_layout(root)
+    del layout["previous"]
+    accessibility.save_object(root / job_layout.LAYOUT, layout)
+    with pytest.raises(OSError, match="divergente"):
+        jobtemp.check_job_capacity(root, {}, mounts)

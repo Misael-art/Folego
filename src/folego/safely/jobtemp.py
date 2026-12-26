@@ -17,7 +17,7 @@ from pathlib import Path
 
 from ..core.tmpfs import read_mounts_checked
 from .atomicfile import rename_noreplace
-from .job_layout import LAYOUT, activate, btrfs_identity, read_layout, store_for
+from .job_layout import LAYOUT, MAX_STORES, activate, btrfs_identity, read_layout, rotate, store_for, stores_for
 from .mounts import destination_verdict
 
 
@@ -52,16 +52,22 @@ def _run_rows(store, *, separated, excluded=(), inspect_legacy=False):
     return rows
 
 
-def _check_run_slots(root, max_runs, *, store=None):
-    store = root if store is None else store
-    rows = _run_rows(store, separated=store != root)
-    if store != root and len(rows) >= MAX_STORED_RUNS:
+def _check_run_slots(root, max_runs):
+    from ..audit_profile import normal
+
+    stores = stores_for(root)
+    count = 0
+    for store in stores:
+        rows = _run_rows(store, separated=store != root)
+        count += sum(row["state"] not in ("complete", "previous-boot") for row in rows)
+    full = store != root and len(rows) >= MAX_STORED_RUNS
+    if full and (len(stores) >= MAX_STORES or not normal()):
         raise JobTempCapacityError(f"histórico de temporários cheio em {store}; revisão necessária")
-    count = sum(row["state"] not in ("complete", "previous-boot") for row in rows)
     if count >= max_runs:
         raise JobTempCapacityError(
             f"temporários: limite de execuções {'retidas' if store == root else 'ativas ou incertas'} "
             f"em {store} ({max_runs}); revisão necessária")
+    return store, full
 
 
 def phasezero_tmpdir(env) -> str | None:
@@ -138,7 +144,7 @@ def check_job_capacity(root, env, mounts):
     except FileNotFoundError:
         pass
     else:
-        _check_run_slots(root, MAX_RUNS, store=store_for(root))
+        _check_run_slots(root, MAX_RUNS)
     _registration_path(root, env)
 
 
@@ -154,14 +160,20 @@ def prepare_job_environment(env=None, *, root=None, mounts=None,
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     _check_job_root_owner(root)
     with _root_lock(root):
-        store = store_for(root)
-        _check_run_slots(root, max_runs, store=store)
+        store, full = _check_run_slots(root, max_runs)
         capacity = os.statvfs(root)
         if capacity.f_bavail * (capacity.f_frsize or capacity.f_bsize) < min_free_bytes:
             raise OSError("temporários: destino sem folga mínima")
         if capacity.f_files > 0 and capacity.f_favail < 16:
             raise OSError("temporários: destino sem inodes suficientes")
         _register_root(root, result)
+        if full:
+            from ..audit_profile import normal_effects
+
+            with normal_effects() as allowed:
+                if not allowed:
+                    raise JobTempCapacityError("Modo Auditor bloqueia a rotação")
+                store = rotate(root, store)
         run = Path(tempfile.mkdtemp(prefix="run-", dir=store))
         for name in ("general", "pytest-root"):
             (run / name).mkdir(mode=0o700)
@@ -424,10 +436,20 @@ def retention_status(root):
                 "retained_count": 0, "retained_runs": []}
     from ..actions.accessibility import private_path
     private_path(root / "run.json")
-    store = store_for(root)
+    stores = stores_for(root)
+    store = stores[-1]
     report = _retention_status(store, separated=store != root)
     if store != root:
-        legacy = _retention_status(root, excluded={store.name})
+        legacy = _retention_status(root, excluded={area.name for area in stores})
+        previous = [_retention_status(area, separated=True) for area in stores[:-1]]
+        report.update(previous_stores=previous, store_count=len(stores), store_limit=MAX_STORES)
+        for old in previous:
+            report["runs"] += old["runs"]
+            report["history_in_place"] += old["history_in_place"]
+            report["retained_count"] += old["retained_count"]
+            report["retained_runs"].extend(old["retained_runs"])
+        if report["runs"] >= 240:
+            report["state"] = "review"
         report.update(root=str(root), execution_store=str(store), legacy_entries=legacy["entries"],
                       legacy_count=legacy["runs"], legacy_archive=legacy["archive"],
                       retained_count=report["retained_count"] + legacy["retained_count"],
@@ -479,9 +501,11 @@ def recover_retained(root, run_id, *, mounts=None):
     if error or not destination_verdict(root, mounts=mounts).ok:
         raise OSError("destino persistente não comprovado")
     private_path(root / "run.json")
-    store = store_for(root)
-    locations = [(base, base / ".retained" / run_id) for base in dict.fromkeys((root, store))]
-    if store != root:
+    stores = stores_for(root)
+    locations = [(base, base / ".retained" / run_id) for base in dict.fromkeys((root, *stores))]
+    for store in stores:
+        if store == root:
+            continue
         locations.append((store, store / run_id))
     found = []
     for base, source in locations:
