@@ -1,5 +1,40 @@
 # Passagem para o próximo agente — atualizada em 26/12/2026
 
+## Monitor e prova de referências — 26/12/2026
+
+`3ed27db00aae1f1041e6b28891fad7af7ff5875a` instalado offline no Deck
+como `0.2.0b21+historico.3ed27db00a` para o monitor, 225 arquivos do
+wheel conferidos, Python 3.14.7 e Qt 6.12.0. O instalador recusou o destino
+XDG privado do Codex. O arquivo criado e não carregado ficou guardado com
+o recibo. A unidade gerenciada da sessão KDE foi atualizada após conferir
+o caminho efetivo, a versão anterior e a ausência de filhos. Monitor ativo
+com PID 410082, perfil Steam, NRestarts 0. GUI anterior preservada, sem
+reiniciar a sessão. A sincronização da GUI pode regravar a unidade, conferir
+ExecStart no próximo login. Preimagem em `monitor-before.service` e operação
+em `monitor-receipt.json` na pasta da nova versão em ~/.local/share/folego/releases.
+
+Oito processos do UID recusaram a leitura. Na área encerrada, 718 dos
+1.024 recibos passaram na triagem antes da prova de referências. A recusa
+foi confirmada na versão instalada. Nenhuma exclusão comprovada no host.
+A etapa privilegiada está **pendente**. O ambiente do agente tem
+NoNewPrivs=1. Após revisão e aprovação administrativa no terminal KDE,
+usar [o procedimento do verificador](../packaging/job-references/README.md)
+com o build já verificado em `.scratch/references-build`. Nenhuma mudança
+em Yama, nenhuma capacidade atribuída ao Python. Validar o socket e o
+campo cleanup da raiz ~/.local/share/folego/job-tmp ao longo de pelo menos
+uma volta da manutenção. São 16 raízes e duas áreas nessa raiz. Quando
+iniciado pelo Codex, o diretório de estado XDG pode diferir do KDE.
+
+Comandos em série pelo launcher gerenciado, estimativas 500/100 MiB e
+750/120 MiB para o pacote. Build C com -Werror, teste sintético, verificação
+das units de staging e `./dev test-headless tests/test_{job_layout,accessibility,cli_sessions,runtime_protection,workload_capacity,session_resilience}.py`
+passaram, 120 testes em 8,98 s no run-j9y4ni81. Pacote a 58 °C com trip de
+105 °C, 7,4 GiB disponíveis, 242 GiB livres e sem paginação na amostra.
+Sem suíte integral ou prova privilegiada. QA superado run-ceavwsp7 preservado
+em .scratch/dev-tests-reviewed/20261226-history. Push recusado sem credencial
+HTTPS. Remoto ainda em 5536211, CI pendente. Bundle local em
+`.scratch/references-20261226.bundle` depende de 5536211.
+
 ## Automanutenção do histórico — 26/12/2026
 
 `8c2681e91edfa8213ed1bb79a3de21dde5e7a900` substitui o teto de histórico
