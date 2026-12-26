@@ -1,4 +1,28 @@
-# Passagem para o próximo agente — atualizada em 16/12/2026
+# Passagem para o próximo agente — atualizada em 26/12/2026
+
+## Rotação de temporários no Deck — 26/12/2026
+
+Código em `41c4f58c5254306b2d976a035dc834222673ba0d`. A raiz padrão
+Btrfs chegou a 1.024 recibos, 1.016 concluídos e oito de boots anteriores.
+A leitura de consumidores em /proc foi recusada. Mantivemos a proteção
+contra mover árvores sem prova e reutilizamos a migração com intenção,
+trava e validação de identidade. Em raízes já migradas, a consulta é
+somente leitura e o lançamento abre outra área ao lotar, até quatro áreas
+de 1.024 por raiz. As vagas ativas ou incertas são contadas entre áreas.
+O teto final exige revisão. Em caso de intenção interrompida, retomar com
+`jobs migrate --root CAMINHO --confirmar`. Usar o launcher atualizado.
+
+No Jupiter, Python 3.14.7, 7,4 GiB disponíveis, 242 GiB livres, 59 °C
+com trip de 105 °C, sem paginação na amostra. Um job via
+`.dev/venv-headless/bin/folego session run --ram-mib 400 --disk-mib 80 --destination "$PWD" -- ./dev test-headless tests/test_{job_layout,workload_capacity,runtime_protection,session_resilience,cli_sessions}.py`
+passou 61 testes. A consulta de capacidade passou de wait para ready.
+Após o lançamento, duas áreas, um recibo novo e zero ativos. SHA-256
+agregado dos caminhos e hashes dos 1.024 recibos anteriores idêntico.
+Sem suíte integral ou atualização do pacote gráfico.
+
+PR 17 aberto em 5536211, dez checks passaram e dois foram pulados.
+Push bloqueado por falta de autenticação HTTPS/gh nesta sessão.
+Próximo passo é publicar os commits e conferir CI após autenticação.
 
 ## Interface atualizada no Deck — 16/12/2026
 
