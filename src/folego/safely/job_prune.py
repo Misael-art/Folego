@@ -81,7 +81,19 @@ def _remove(run, expected, operation):
         os.close(fd)
 
 
-def _unreferenced(store):
+def _unreferenced(store, batch):
+    from .job_references import verified_free
+
+    try:
+        return _local_unreferenced(store)
+    except OSError as exc:
+        if not isinstance(exc.__cause__, PermissionError):
+            raise
+        free = verified_free(batch)
+        return lambda run, proof: run.name in free
+
+
+def _local_unreferenced(store):
     from ..actions.tmpfs.holders import holder_index
     from .jobtemp import _consumers
 
@@ -126,9 +138,9 @@ def collect(root, store):
                 candidates.append((proof[0]["finished_at"], run, proof))
     if not candidates:
         return 0
-    available = _unreferenced(store)
-    batch = [(run, proof) for _, run, proof in sorted(candidates)
-             if available(run, proof)][:BATCH]
+    ordered = [(run, proof) for _, run, proof in sorted(candidates)]
+    available = _unreferenced(store, ordered[:BATCH])
+    batch = [(run, proof) for run, proof in ordered if available(run, proof)][:BATCH]
     if not batch:
         return 0
     intent = {"schema": 1, "operation_id": uuid.uuid4().hex, "state": "prepared",
@@ -138,7 +150,13 @@ def collect(root, store):
         raise OSError("área de limpeza mudou")
     save_object(journal, intent)
     # Recheck consumers after durable intent, before the short destructive phase.
-    available = _unreferenced(store)
+    try:
+        available = _unreferenced(store, batch)
+    except (OSError, ValueError):
+        # No removal has started. A future cycle must obtain two new proofs.
+        if read_object(journal) == intent:
+            save_object(journal, {**intent, "state": "done", "removed": [], "blocked": True})
+        raise
     removed = []
     deadline = time.monotonic() + 1
     for run, proof in batch:

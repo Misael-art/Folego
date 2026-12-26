@@ -310,3 +310,74 @@ def test_unknown_receipt_and_hard_link_are_preserved(job_root, monkeypatch):
     monkeypatch.setattr(jobtemp, "_consumers", Mock(side_effect=AssertionError("no candidates")))
     assert jobtemp.maintain_registered()["removed"] == 0
     assert path.exists() and (shared / "run.json").exists()
+
+
+def test_protected_process_needs_two_verified_checks(job_root, monkeypatch):
+    from folego.safely import job_references
+
+    root, _, mounts = job_root
+    use_btrfs_fixture(root, monkeypatch)
+    jobtemp.migrate_job_root(root, confirm=True)
+    first = _finished(root, mounts)
+    second = _finished(root, mounts)
+
+    def denied():
+        raise OSError("protegido") from PermissionError("proc")
+
+    calls = []
+
+    def query(data, count):
+        calls.append(data)
+        assert len(data) == 1 + 16 * count and data[0] == count == 2
+        assert first.name.encode() in data and second.name.encode() in data
+        return b"\0\0" if len(calls) == 1 else b"\1\0"
+
+    monkeypatch.setattr(jobtemp, "_consumers", denied)
+    monkeypatch.setattr(job_references, "_query", query)
+    assert jobtemp.maintain_registered()["removed"] == 1
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert sorted([first, second])[0].exists()
+    assert not sorted([first, second])[1].exists()
+
+
+@pytest.mark.parametrize("reply", [b"", b"\0\0", b"\2"])
+def test_reference_probe_invalid_reply_is_not_permission(job_root, monkeypatch, reply):
+    from folego.safely import job_references
+
+    root, _, mounts = job_root
+    use_btrfs_fixture(root, monkeypatch)
+    jobtemp.migrate_job_root(root, confirm=True)
+    run = _finished(root, mounts)
+    monkeypatch.setattr(job_references, "_query", lambda *args: reply)
+    with pytest.raises(OSError, match="incompleta"):
+        job_references.verified_free([(run, (jobtemp._manifest(run / "run.json"),))])
+    assert run.exists()
+
+
+def test_untrusted_reference_endpoint_refused(tmp_path, monkeypatch):
+    from folego.safely import job_references
+
+    impostor = tmp_path / "socket"
+    impostor.write_text("")
+    monkeypatch.setattr(job_references, "SOCKET", impostor)
+    with pytest.raises(OSError, match="identidade"):
+        job_references._query(b"", 1)
+
+
+def test_protected_process_lost_second_check_preserves_and_rechecks(job_root, monkeypatch):
+    from folego.safely import job_references
+
+    root, _, mounts = job_root
+    use_btrfs_fixture(root, monkeypatch)
+    jobtemp.migrate_job_root(root, confirm=True)
+    run = _finished(root, mounts)
+
+    def denied():
+        raise OSError("protegido") from PermissionError("proc")
+
+    monkeypatch.setattr(jobtemp, "_consumers", denied)
+    query = Mock(side_effect=[b"\0", b"", b"\0", b"\0"])
+    monkeypatch.setattr(job_references, "_query", query)
+    assert jobtemp.maintain_registered()["blocked"] and run.exists()
+    assert jobtemp.maintain_registered()["removed"] == 1
+    assert query.call_count == 4 and not run.exists()
