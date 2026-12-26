@@ -1,5 +1,30 @@
 # Passagem para o próximo agente — atualizada em 26/12/2026
 
+## Automanutenção do histórico — 26/12/2026
+
+`8c2681e91edfa8213ed1bb79a3de21dde5e7a900` substitui o teto de histórico
+da seção anterior de rotação. Quatro áreas continuam sendo o limite para
+pendências simultâneas. Áreas encerradas saem da janela com um resumo das
+identidades Btrfs. O launcher gerenciado e o código do monitor usam coleta
+de até 16 recibos vazios por lote, com sete dias de retenção mínima,
+duas consultas de consumidores, intenção e revalidação. Ver README.
+No Deck a leitura de /proc é parcial, então nenhum dos 1.024 recibos
+originais foi apagado. Hash agregado idêntico e capacidade final ready.
+O monitor instalado continua na versão anterior. Atualizá-lo pelo fluxo
+de instalação após os gates. Não reiniciamos a supervisão de entrada.
+
+Python 3.14.7, Jupiter Btrfs, 7,4 GiB disponíveis, 242 GiB livres,
+65 °C com trip de 105 °C, sem paginação na amostra após o build concorrente.
+`.dev/venv-headless/bin/folego session run --ram-mib 400 --disk-mib 80 --destination "$PWD" -- ./dev test-headless tests/test_{job_layout,workload_capacity,runtime_protection,session_resilience,cli_sessions,accessibility}.py`
+passou 114 testes em 8,32 s em `run-zxk5wiw1`. Efeitos de remoção somente
+em árvores descartáveis. O teste de 12 ciclos usa capacidade reduzida.
+Sem suíte integral. Após o limite de 20 áreas, três execuções próprias
+superadas foram preservadas em `.scratch/dev-tests-reviewed/20261226-history`.
+Diff e hook passaram. Push recusado por ausência de autenticação HTTPS.
+Remoto ainda em 5536211 no PR 17, sem CI do novo código. Publicar e
+conferir os checks após autenticação. Bundle local verificado em
+`.scratch/history-20261226.bundle` a partir de 5536211.
+
 ## Rotação de temporários no Deck — 26/12/2026
 
 Código em `41c4f58c5254306b2d976a035dc834222673ba0d`. A raiz padrão
