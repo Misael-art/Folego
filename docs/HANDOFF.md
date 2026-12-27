@@ -1,5 +1,46 @@
 # Passagem para o próximo agente — atualizada em 26/12/2026
 
+## Início de tarefas no SteamZero e RetroDevStudio — 26/12/2026
+
+Código `27c94f930931b5ae8a750027ff910d5366dcab04` confirmado em
+[PR 17](https://github.com/Misael-art/Folego/pull/17), incluindo os seis
+commits locais anteriores de temporários e verificação de referências.
+Na conferência desse SHA, oito checks passaram, os dois de Qt offscreen
+estavam em andamento e duas revisões foram puladas. A etapa privilegiada
+do monitor continua pendente.
+
+Nos registros de capacidade da sessão examinada do SteamZero, 21 esperas
+somente por swap, 11 delas por uma ou duas páginas, além de recusas por
+RAM e concorrência. Na amostra de 40 consultas do RetroDevStudio, sete
+esperas só por paginação e 16 com sessão ocupada. A CLI agora confirma
+uma leitura isolada de até 1 MiB com mais dois segundos sem paginação e
+nova medição de todas as condições. Em `session capacity` e `session run`,
+a opção `--rechecks 3` permite até três pausas de 20 s sem segurar a
+trava, antes do primeiro efeito. Detalhes e limites no [README](../README.md).
+
+Com 16/16 cadastros no KDE, um TMPDIR de sessão novo deixou de exigir
+outro registro. A operação usou a raiz padrão privada já migrada e manteve
+os 16 registros. O script do RetroDevStudio exige `grep -qx ready`, validado
+com 1820/245 MiB. Três tarefas do próprio projeto terminaram com código
+zero durante a verificação. A abertura com recompilação de 2800/6000 MiB
+exige 6896 MiB disponíveis e continuou aguardando RAM. A consulta do SteamZero
+com 1536/512 MiB passou com margem. Ambos também detectaram outro pytest.
+O perfil XDG privado do SteamZero tem reserva separada e não vê a janela
+térmica do KDE. Para exclusividade entre perfis, os participantes precisam
+usar o mesmo estado do host. Nenhum perfil ou projeto externo alterado.
+
+Jupiter, KDE, Python gerenciado 3.14.7, 6391 MiB disponíveis na admissão,
+241 GiB livres em disco, trip passivo de 100 °C, pico recente de 79 °C,
+sem paginação na medição final. Um job com TMPDIR privado em disco e
+`.dev/venv-headless/bin/folego session capacity` seguido de `session run`,
+ambos com `--rechecks 3 --ram-mib 450 --disk-mib 80 --destination "$PWD"`.
+Após três pausas pela suíte concorrente, `./dev test-headless tests/test_{workload_capacity,job_layout,runtime_protection,host_audit,cli_sessions,session_resilience,accessibility}.py`
+passou 149 testes em 9,11 s no `run-azbkrj1x`. Cinco resultados superados
+preservados em `.scratch/dev-tests-reviewed/20261226-admission` sob trava,
+mesmo dispositivo e inodes conferidos. Sem suíte integral, builds externos
+ou reinício da interface e do monitor. A CLI editável já usa a correção.
+Conferir CI e a admissão da recompilação quando houver margem.
+
 ## Monitor e prova de referências — 26/12/2026
 
 `3ed27db00aae1f1041e6b28891fad7af7ff5875a` instalado offline no Deck
