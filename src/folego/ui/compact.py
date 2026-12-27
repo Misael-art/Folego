@@ -576,7 +576,7 @@ class CompactWindow(QWidget):
         self.drawer_animation.setDuration(140)
         self.drawer_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.drawer_animation.valueChanged.connect(self._drawer_frame)
-        self.drawer_animation.finished.connect(self._screen_changed)
+        self.drawer_animation.finished.connect(self._drawer_finished)
         self.dock_fade = QVariantAnimation(self)
         self.dock_fade.setDuration(220)
         self.dock_fade.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -1031,6 +1031,12 @@ class CompactWindow(QWidget):
         self.drawer_animation.setEndValue(self.shortcut_tabs.sizeHint().height() if expanded else 0)
         self.drawer_animation.start()
 
+    def _drawer_finished(self):
+        # A drawer frame is a resize, not a change of monitor. Only reconcile
+        # an actual pending change, after Qt commits the final layout.
+        if self._dock_mode == 'compact' and self._needs_compact_clamp:
+            QTimer.singleShot(0, self, self._reconcile_compact_after_show)
+
     def _drawer_frame(self, value):
         self.layout().invalidate()
         if self._dock_mode == 'compact':
@@ -1050,6 +1056,12 @@ class CompactWindow(QWidget):
 
     def eventFilter(self, watched, event):
         kind = event.type()
+        if (kind == QEvent.Type.LayoutRequest and watched is self
+                and self._dock_mode == 'compact' and self.isVisible()
+                and not self._dock_pending and self.sizeHint().height() != self.height()):
+            # Quotas and badges arrive independently of the host reading.
+            # Fit their layout now, not on the next identical snapshot.
+            self.adjustSize()
         if kind == QEvent.Type.Expose and self._needs_show_reconcile and watched is self.windowHandle():
             QTimer.singleShot(0, self, self._reconcile_after_show)
         if self._dock_mode == 'mini' and watched in (self.mini_actions_handle, self.shortcut_tabs):
@@ -1317,8 +1329,6 @@ class CompactWindow(QWidget):
         self._mini_latest = (snapshot, signal, tuple(alerts))
         self._render_mini(snapshot, signal, alerts)
         self._sync_tooltip()
-        if self._dock_mode == 'compact' and self.sizeHint().height() != self.height():
-            self.adjustSize()
 
     def _render_mini(self, snapshot, signal, alerts):
         from .dashboard_tab import usage_level
