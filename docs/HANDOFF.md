@@ -1,8 +1,8 @@
 # Passagem para o próximo agente — atualizada em 26/12/2026
 
-## Interface em retomada local — 26/12/2026
+## Interface validada localmente — 26/12/2026
 
-[Etapas, evidências e pendências](INTERFACE-2026-12-26.md).
+Código `db74125` e `3ea2348`. O `./dev check` passou nos dois perfis e o KWin confirmou o fluxo com DP-1 ativo. Sem instalação ou publicação. [Etapas, evidências e limites](INTERFACE-2026-12-26.md).
 
 ## Espera automática por concorrência — 26/12/2026
 
