@@ -400,12 +400,12 @@ contas usam um fundo contínuo, com os elementos internos transparentes.
 O alvo é **Linux**, com KDE Plasma para a integração completa com o desktop.
 O wrapper gerencia Python **3.14.7**, uv e dependências fixadas em `uv.lock`.
 Não é necessário ativar um ambiente virtual ou instalar pacotes Python globalmente.
-A [prévia 0.2.0b23](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b23)
+A [prévia 0.2.0b24](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b24)
 oferece fonte completa, wheel, sdist e SHA256SUMS. A fonte completa inclui o wrapper
 e o lockfile; os pacotes Python exigem Python 3.14 e a dependência GUI opcional.
 
 ```bash
-git clone --branch v0.2.0b23 https://github.com/Misael-art/Folego.git
+git clone --branch v0.2.0b24 https://github.com/Misael-art/Folego.git
 cd Folego
 ./dev setup
 ./dev gui
@@ -729,8 +729,10 @@ restaurado e diário verificado. [Resultados e limites](docs/handoff/validation/
 O inventário e a recuperação dos temporários administrados e o fluxo “Dar fôlego”
 estão integrados à GUI e à CLI. A retenção real neste host ainda depende de
 comprovar a ausência de consumidores que hoje não podem ser inspecionados. A
-matriz física de acessibilidade e desktop e um soak da fonte atual permanecem
-pendentes. O ensaio controlado acima vale somente para a fonte congelada nele.
+matriz física de acessibilidade e desktop segue parcial. O ensaio anterior vale
+somente para a fonte congelada nele. Na [b24](docs/RELEASE-0.2.0b24.md), o
+ensaio offscreen de duas horas foi reprovado por um pico de atraso de 602 ms
+para um limite de 500 ms.
 
 O estado técnico vigente, os comandos verificados e as próximas tarefas ficam em
 [HANDOFF](docs/HANDOFF.md). O [diagnóstico consolidado](docs/DIAGNOSTICO-2026-10-24.md)
