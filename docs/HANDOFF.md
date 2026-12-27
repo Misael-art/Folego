@@ -1,5 +1,9 @@
 # Passagem para o próximo agente — atualizada em 26/12/2026
 
+## Interface em retomada local — 26/12/2026
+
+[Etapas, evidências e pendências](INTERFACE-2026-12-26.md).
+
 ## Espera automática por concorrência — 26/12/2026
 
 Código `7849e9f6e15992480a3b500378fe2b729a768a2c` no
