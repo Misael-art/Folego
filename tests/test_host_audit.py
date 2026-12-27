@@ -24,6 +24,19 @@ def audit_home(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
 
 
+def test_admission_keeps_both_swap_windows_without_paths_or_command_lines(monkeypatch):
+    monkeypatch.setattr(audit_profile, "records", lambda: True)
+    audit.record_admission(dict(boot_id=BOOT, decision="wait", temporary_root="/private",
+                                temporary_root_reused=True, ram_required_mib=6900, ram_available_mib=6500,
+                                reasons=["RAM insuficiente (faltam 400 MiB)", "Outra carga local: private"],
+                                swap_pages={"in": 0, "out": 0}, initial_swap_pages={"in": 1, "out": 0}))
+    data = audit.history(source="metrics")["events"][0]["data"]
+    assert data["blockers"] == ["memory", "concurrency"]
+    assert data["initial_swap_pages"]["in"] == 1 and data["swap_pages"]["in"] == 0
+    assert data["ram_required_mib"] - data["ram_available_mib"] == 400
+    assert data["temporary_root_reused"] and "private" not in str(data)
+
+
 def test_profile_cli_switches_persistently_and_unknown_protects(tmp_path, capsys):
     assert cli.main(["audit", "status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["enabled"] is False

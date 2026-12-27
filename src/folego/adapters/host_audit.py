@@ -608,7 +608,8 @@ def record_admission(result):
     """Best-effort evidence for an attempted launch. The gate owns its decision."""
     if not audit_profile.records() or not _BOOT_ID.fullmatch(result.get("boot_id") or ""):
         return
-    fields = ("decision", "swap_pages", "measurement_s", "retry_after_s")
+    fields = ("decision", "swap_pages", "initial_swap_pages", "measurement_s", "retry_after_s",
+              "ram_available_mib", "ram_required_mib", "temporary_root_reused", "rechecks_used")
     data = {key: result.get(key) for key in fields}
     window = result.get("thermal_history") or {}
     data["thermal_history"] = {key: window.get(key) for key in ("quality", "peak_c", "age_s")}

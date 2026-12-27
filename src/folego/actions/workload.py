@@ -1,5 +1,5 @@
 """Admission for an explicitly participating foreground job. Never signals a process."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import fcntl
 import math
 import os
@@ -15,7 +15,8 @@ from ..core.collector import MetricsCollector
 from ..core.policy import HealthThresholds
 from ..core.sessions import SessionError
 from ..core.tmpfs import read_mounts_checked
-from ..safely.jobtemp import JobTempCapacityError, check_job_capacity, job_root_for, prepare_job_environment
+from ..safely.jobtemp import (JobTempCapacityError, check_job_capacity,
+                              prepare_job_environment, select_job_root)
 from ..safely.mounts import destination_verdict
 from .accessibility import private_path, read_object, save_object
 
@@ -24,6 +25,8 @@ HEAVY = {"cc1", "cc1plus", "rustc", "cargo", "ninja", "make", "cmake", "pytest",
 MIB = 1024 ** 2
 # One cool reading hides the 15 s spikes that preceded the cuts of 26/11/2026.
 THERMAL_RECENT_S = 240
+SWAP_WAIT = "Paginação ativa durante a leitura"
+RECHECK_S = 20
 
 
 def _heavy_process(proc):
@@ -75,6 +78,10 @@ def _recent_thermal_peak(snapshot):
     return max(values, default=None), None, window
 
 
+class _ReservationBusy(SessionError):
+    pass
+
+
 @contextmanager
 def _reservation():
     path = _state().with_suffix(".lock")
@@ -87,7 +94,7 @@ def _reservation():
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise SessionError("Outra solicitação está verificando a margem do host") from None
+            raise _ReservationBusy("Outra solicitação está verificando a margem do host") from None
         yield
     finally:
         os.close(fd)
@@ -120,7 +127,10 @@ def _previous(snapshot, namespace):
 
 def _swap(root):
     fields = dict(line.split() for line in (root / "vmstat").read_text().splitlines())
-    return int(fields["pswpin"]), int(fields["pswpout"])
+    counters = int(fields["pswpin"]), int(fields["pswpout"])
+    if min(counters) < 0:
+        raise ValueError("Contadores de swap inválidos")
+    return counters
 
 
 def _free_mib(path, mounts):
@@ -136,6 +146,23 @@ def _free_mib(path, mounts):
 
 def capacity(ram_mib, disk_mib, dest):
     """Measures on demand; a recommendation expires when a participant starts."""
+    started = time.monotonic()
+    result, counters = _measure(ram_mib, disk_mib, dest)
+    pages = result["swap_pages"]
+    # A small read can be a single cold page. Require an uninterrupted, longer
+    # quiet window and a fresh check of every gate before admitting anything.
+    if (result["reasons"] == [SWAP_WAIT] and pages and pages["out"] == 0
+            and 0 < pages["in"] * os.sysconf("SC_PAGE_SIZE") <= MIB):
+        initial = result
+        result, _ = _measure(ram_mib, disk_mib, dest, previous_counters=counters)
+        if any(result[k] != initial[k] for k in ("boot_id", "namespace")):
+            raise ValueError("Identidade do host mudou durante a medição")
+        result["initial_swap_pages"] = pages
+    result["measurement_s"] = round(time.monotonic() - started, 3)
+    return result
+
+
+def _measure(ram_mib, disk_mib, dest, *, previous_counters=None):
     if type(ram_mib) is not int or ram_mib <= 0 or type(disk_mib) is not int or disk_mib < 0:
         raise ValueError("Informe pico de RAM positivo e saída total em disco não negativa (MiB)")
     root = Path(paths.proc_root())
@@ -151,9 +178,8 @@ def capacity(ram_mib, disk_mib, dest):
         deck = (Path(paths.sys_root()) / "class/dmi/id/product_name").read_text().strip() == "Jupiter"
     except OSError:
         deck = False
-    started = time.monotonic()
-    before = _swap(root)
-    time.sleep(1)
+    before = _swap(root) if previous_counters is None else previous_counters
+    time.sleep(1 if previous_counters is None else 2)
     snapshot = MetricsCollector().collect()
     uuid.UUID(snapshot.boot_id)
     after = _swap(root)
@@ -163,24 +189,28 @@ def capacity(ram_mib, disk_mib, dest):
     if previous and previous["state"] in ("inventário incerto", "SID reutilizado"):
         unknown.append("Reserva anterior sem identidade verificável")
     elif previous and previous["state"] in ("em execução", "membros após saída do líder"):
-        wait.append(previous["state"])
+        wait.append(f"{previous['state']} (sessão Linux {previous['pid']})")
     if snapshot.source("processes").status != "ok":
         unknown.append("Inventário de processos incompleto")
-    busy = sorted({p.comm for p in snapshot.procs if _heavy_process(p)})
+    busy = sorted((p.comm, p.pid) for p in snapshot.procs if _heavy_process(p))
     if busy:
-        wait.append("Outra carga local: " + ", ".join(busy))
+        names = ", ".join(f"{name} (PID {pid})" for name, pid in busy[:5])
+        wait.append("Outra carga local: " + names + (f" e mais {len(busy) - 5}" if len(busy) > 5 else ""))
     mem = snapshot.mem
-    reserve = None
+    reserve = available = required = None
     if mem is None or snapshot.source("meminfo").status != "ok":
         unknown.append("RAM indisponível")
     else:
         reserve = max(4096 if deck else 512, (mem.mem_total_kb + 4095) // 4096)
-        if mem.mem_available_kb < (ram_mib + reserve) * 1024:
-            wait.append("RAM insuficiente após o pico estimado")
+        available = mem.mem_available_kb // 1024
+        required = ram_mib + reserve
+        if available < required:
+            wait.append(f"RAM insuficiente após o pico estimado (faltam {required - available} MiB, "
+                        f"{available} disponíveis de {required} necessários, reserva de {reserve} MiB)")
     if any(b < a for a, b in zip(before, after)):
         unknown.append("Contadores de swap descontínuos")
     elif after != before:
-        wait.append("Paginação ativa durante a leitura")
+        wait.append(SWAP_WAIT)
     for name, monitor, threshold in (("CPU", snapshot.pressure_cpu, 20),
                                      ("I/O", snapshot.pressure_io, 5),
                                      ("RAM", snapshot.pressure_memory, HealthThresholds().psi_memory_yellow)):
@@ -200,7 +230,7 @@ def capacity(ram_mib, disk_mib, dest):
             wait.append("Margem térmica insuficiente")
         elif peak is not None and peak >= limit:
             wait.append(f"Pico térmico recente de {peak:g} °C (limite {limit:g} °C)")
-    tmp_root = job_root_for(os.environ, mounts)
+    tmp_root, reused = select_job_root(os.environ, mounts)
     storage_blocked = False
     try:
         check_job_capacity(tmp_root, os.environ, mounts)
@@ -215,25 +245,57 @@ def capacity(ram_mib, disk_mib, dest):
     return {"decision": "unknown" if unknown else "wait" if wait else "ready", "reasons": unknown + wait,
             "previous": previous, "boot_id": snapshot.boot_id, "namespace": namespace,
             "observed_mono": snapshot.mono, "ram_reserve_mib": reserve, "disk_available_mib": free,
-            "temporary_root": str(tmp_root), "thermal_history": thermal_history,
-            "measurement_s": round(time.monotonic() - started, 3),
+            "ram_available_mib": available, "ram_required_mib": required,
+            "temporary_root": str(tmp_root), "temporary_root_reused": reused,
+            "thermal_history": thermal_history,
             "swap_pages": {"in": after[0] - before[0], "out": after[1] - before[1]}
             if all(b >= a for a, b in zip(before, after)) else None,
-            "retry_after_s": 20 if (unknown or wait) and not storage_blocked else None}
+            "retry_after_s": RECHECK_S if (unknown or wait) and not storage_blocked else None}, after
+
+
+def admission_details(result):
+    # Some participants accept exactly the line "ready" on stdout.
+    if result["decision"] == "ready":
+        return []
+    details = list(result["reasons"])
+    if result.get("temporary_root_reused"):
+        details.append(f"cadastro cheio, usando raiz padrão verificada em {result['temporary_root']}")
+    if (retry := result.get("retry_after_s")) is not None:
+        details.append(f"reavaliar em {retry} s")
+    return details
+
+
+@contextmanager
+def admission(args, *, reserve=False):
+    """Wait outside the lock. Yield once, before any job is prepared or released."""
+    limit = getattr(args, "rechecks", 0)
+    for attempt in range(limit + 1):
+        with ExitStack() as stack:
+            try:
+                if reserve:
+                    stack.enter_context(_reservation())
+            except _ReservationBusy as exc:
+                result = {"decision": "wait", "reasons": [str(exc)], "retry_after_s": RECHECK_S}
+            else:
+                result = capacity(args.ram_mib, args.disk_mib, args.destination)
+            result["rechecks_used"] = attempt
+            delay = result.get("retry_after_s")
+            if result["decision"] != "wait" or delay is None or attempt == limit:
+                yield result
+                return
+        if reserve or not getattr(args, "json", False):
+            print(" · ".join(admission_details(result)), file=sys.stderr)
+        time.sleep(delay)
 
 
 def launch(args, argv, store):
     from ..adapters.host_audit import record_admission
 
-    with _reservation():
-        result = capacity(args.ram_mib, args.disk_mib, args.destination)
+    with admission(args, reserve=True) as result:
         if result["decision"] != "ready":
             record_admission(result)
-            reasons = result["reasons"]
-            if (retry := result["retry_after_s"]) is not None:
-                reasons = [*reasons, f"reavaliar em {retry} s"]
-            raise SessionError(" · ".join(reasons))
-        env = prepare_job_environment()
+            raise SessionError(" · ".join(admission_details(result)))
+        env = prepare_job_environment(expected_root=result.get("temporary_root"))
         # EOF cancels an uncommitted start. Once released, the command survives its launcher.
         reader, writer = os.pipe()
         child = None

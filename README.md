@@ -161,6 +161,28 @@ suspende a admissão. A orientação opcional para agentes inclui a mesma CLI
 para o Codex e o Claude Code. Em ambientes remotos ou isolados, a decisão
 pertence ao host que realmente executa o comando.
 
+Se o único impedimento for uma leitura de até 1 MiB de swap, a CLI mede
+tudo novamente uma vez, por mais dois segundos. A segunda janela começa
+nos contadores finais da primeira e precisa estar sem paginação. Gravação,
+leitura maior ou outro impedimento mantêm a recusa. O JSON preserva as duas
+leituras em `initial_swap_pages` e `swap_pages` quando há confirmação.
+Em caso de espera, confira os PIDs indicados e a diferença entre
+`ram_required_mib` (pico mais reserva) e `ram_available_mib`.
+
+Para aguardar uma carga curta, acrescente `--rechecks 3` a `session capacity`
+ou a `session run` antes de `--`, junto com as estimativas. A CLI permite
+de zero (padrão) a seis novas medições, com pausas de 20 segundos fora da
+trava. Cada medição confere todas as condições de novo. Uma fonte incerta
+ou um limite de temporários que exige revisão encerra a espera. O comando
+é liberado no máximo uma vez. O JSON informa `rechecks_used`.
+
+Com o cadastro de raízes cheio, um `TMPDIR` novo por tarefa pode reutilizar
+a raiz padrão do mesmo perfil se já estiver cadastrada, privada e migrada.
+Consulte `temporary_root` e `temporary_root_reused` no JSON. Uma raiz
+explícita em `FOLEGO_JOB_ROOT` ou um diretório `folego-jobs` já existente
+mantém seu próprio limite. Para consultar os recibos da raiz efetiva, use
+`folego jobs status --root CAMINHO --json`.
+
 O JSON de `capacity` inclui a última reserva e os membros observados com o
 mesmo ID de sessão do Linux. Filhos que permanecem nessa sessão mantêm a
 reserva ocupada. A identidade inclui boot e namespace. Processos que criam

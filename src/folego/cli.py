@@ -523,6 +523,8 @@ def build_parser() -> argparse.ArgumentParser:
         target.add_argument("--disk-mib", type=int, required=target is capacity,
                             help="saída total estimada, incluindo staging e temporários")
         target.add_argument("--destination", default=".", help="diretório de saída da carga")
+        target.add_argument("--rechecks", type=int, choices=range(7), default=0,
+                            help="novas medições a cada 20 s antes de iniciar, somente em espera transitória")
     run.add_argument("argv", nargs=argparse.REMAINDER,
                      help="comando e argumentos, após --")
     for name, help_text in (
@@ -1575,6 +1577,8 @@ def _session_run(args) -> int:
             SessionError("informe o comando após --"), EXIT_NEEDS_CONFIRM)
     store = SessionRegistry()
     manifest = None
+    if args.rechecks and (args.ram_mib is None or args.disk_mib is None):
+        return _session_error(args, "session.run", SessionError("--rechecks exige --ram-mib e --disk-mib"))
     if args.ram_mib is not None or args.disk_mib is not None:
         from .actions import workload
         try:
@@ -1668,11 +1672,12 @@ def _cmd_session(args) -> int:
         if args.sub == "capacity":
             from .actions import workload
             try:
-                result = workload.capacity(args.ram_mib, args.disk_mib, args.destination)
+                with workload.admission(args) as report:
+                    result = report
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 result = {"decision": "unknown", "reasons": [str(exc)], "retry_after_s": 20}
             print(json.dumps(result, ensure_ascii=False) if args.json else
-                  " · ".join([result["decision"], *result["reasons"]]))
+                  " · ".join([result["decision"], *workload.admission_details(result)]))
             return EXIT_OK if result["decision"] == "ready" else EXIT_REFUSED
         if args.sub == "run":
             return _session_run(args)

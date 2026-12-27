@@ -1,4 +1,5 @@
 import errno
+import os
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -33,6 +34,66 @@ def use_btrfs_fixture(root, monkeypatch):
 
         monkeypatch.setattr(job_layout, "btrfs_identity", fixture_identity)
         monkeypatch.setattr(jobtemp, "btrfs_identity", fixture_identity)
+
+
+@pytest.fixture
+def full_registry(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "task"))
+    monkeypatch.delenv("FOLEGO_JOB_ROOT", raising=False)
+    monkeypatch.setattr(jobtemp, "MAX_ROOTS", 1)
+    default = tmp_path / "data/folego/job-tmp"
+    new = tmp_path / "task/folego-jobs"
+    new.parent.mkdir(mode=0o700)
+    mounts, error = jobtemp.read_mounts_checked()
+    assert not error
+    jobtemp.prepare_job_environment(root=default, mounts=mounts)
+    use_btrfs_fixture(default, monkeypatch)
+    return default, new, mounts
+
+
+def test_new_implicit_tmpdir_reuses_only_the_registered_migrated_default(full_registry, monkeypatch):
+    default, new, mounts = full_registry
+    assert jobtemp.select_job_root(os.environ, mounts) == (new, False)
+    with pytest.raises(jobtemp.JobTempCapacityError, match="cadastro"):
+        jobtemp.prepare_job_environment(mounts=mounts)
+    jobtemp.migrate_job_root(default, confirm=True)
+    store = job_layout.store_for(default)
+    assert jobtemp.select_job_root(os.environ, mounts) == (default, True)
+    jobtemp.check_job_capacity(default, os.environ, mounts)
+    assert not new.exists() and not list(store.iterdir())
+    result = jobtemp.prepare_job_environment(mounts=mounts, expected_root=default)
+    assert Path(result["FOLEGO_RUN_MANIFEST"]).parent.parent == store
+    assert not new.exists()
+    monkeypatch.setattr(jobtemp, "MAX_RUNS", 1)
+    with pytest.raises(jobtemp.JobTempCapacityError, match="ativas ou incertas"):
+        jobtemp.check_job_capacity(default, os.environ, mounts)
+    with pytest.raises(jobtemp.JobTempCapacityError, match="cadastro"):
+        jobtemp.prepare_job_environment(root=new, mounts=mounts)
+    monkeypatch.setenv("FOLEGO_JOB_ROOT", str(new))
+    with pytest.raises(jobtemp.JobTempCapacityError, match="cadastro"):
+        jobtemp.prepare_job_environment(mounts=mounts)
+    assert not new.exists()
+
+
+def test_existing_or_changed_job_storage_is_never_redirected(full_registry):
+    default, new, mounts = full_registry
+    jobtemp.migrate_job_root(default, confirm=True)
+    assert jobtemp.select_job_root(os.environ, mounts) == (default, True)
+    new.mkdir(mode=0o700)
+    assert jobtemp.select_job_root(os.environ, mounts) == (new, False)
+    with pytest.raises(OSError, match="destino mudou"):
+        jobtemp.prepare_job_environment(mounts=mounts, expected_root=default)
+    assert not list(new.iterdir())
+    new.rmdir()
+    new.symlink_to(default)
+    with pytest.raises(OSError, match="simbólico"):
+        jobtemp.prepare_job_environment(mounts=mounts)
+    new.unlink()
+    default.chmod(0o755)
+    with pytest.raises(OSError, match="privada"):
+        jobtemp.prepare_job_environment(mounts=mounts)
 
 
 def test_migrated_root_keeps_legacy_paths_and_excludes_complete_jobs_from_slots(job_root, monkeypatch, capsys):

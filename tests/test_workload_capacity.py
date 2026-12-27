@@ -44,6 +44,48 @@ def test_gate_blocks_two_launchers_and_preserves_members(tmp_path, monkeypatch):
     assert workload._previous(replace(snapshot, procs=()), 81)["state"] == "sessão liberada"
 
 
+def test_recheck_releases_lock_then_holds_it_until_single_start(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    args = SimpleNamespace(ram_mib=100, disk_mib=10, destination=".", rechecks=3)
+    responses = iter([dict(decision="wait", reasons=["em execução"], retry_after_s=20),
+                      dict(decision="ready")])
+    monkeypatch.setattr(workload, "capacity", lambda *a: next(responses))
+    pauses = []
+
+    def pause(seconds):
+        with workload._reservation():
+            pauses.append(seconds)
+
+    monkeypatch.setattr(workload.time, "sleep", pause)
+    with pytest.raises(SessionError, match="resultado incerto"):
+        with workload.admission(args, reserve=True) as result:
+            assert result == dict(decision="ready", rechecks_used=1)
+            with pytest.raises(SessionError, match="Outra solicitação"):
+                with workload._reservation():
+                    pytest.fail("admission lost the reservation")
+            raise SessionError("resultado incerto")
+    assert pauses == [20]
+
+
+def test_busy_lock_counts_toward_recheck_limit(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    pauses = []
+    monkeypatch.setattr(workload.time, "sleep", pauses.append)
+    with workload._reservation():
+        with workload.admission(SimpleNamespace(rechecks=2), reserve=True) as result:
+            assert result["decision"] == "wait" and result["rechecks_used"] == 2
+    assert pauses == [20, 20]
+
+
+@pytest.mark.parametrize("decision,retry", [("unknown", 20), ("wait", None)])
+def test_recheck_stops_for_unknown_or_storage_review(monkeypatch, decision, retry):
+    args = SimpleNamespace(ram_mib=100, disk_mib=10, destination=".", rechecks=6)
+    monkeypatch.setattr(workload, "capacity", lambda *a: dict(decision=decision, retry_after_s=retry))
+    monkeypatch.setattr(workload.time, "sleep", lambda _: pytest.fail("unwarranted retry"))
+    with workload.admission(args) as result:
+        assert result["decision"] == decision and result["rechecks_used"] == 0
+
+
 def test_lost_launcher_before_commit_cannot_start_command(tmp_path):
     reader, writer = os.pipe()
     target = tmp_path / "unexpected"
@@ -70,7 +112,8 @@ def test_committed_command_runs_under_registered_identity(tmp_path, monkeypatch)
     assert session.keep_active and workload.read_object(workload._state())["session_id"] == session.session_id
 
 
-def test_capacity_checks_estimates_pressure_and_partial_sources(tmp_path, monkeypatch):
+@pytest.fixture
+def measured_host(tmp_path, monkeypatch):
     from folego.core.snapshot import MemInfo
     root = tmp_path / "proc"
     (root / "1").mkdir(parents=True)
@@ -87,9 +130,18 @@ def test_capacity_checks_estimates_pressure_and_partial_sources(tmp_path, monkey
     monkeypatch.setattr(workload, "read_mounts_checked", lambda: ((("/", "btrfs"),), None))
     monkeypatch.setattr(workload, "_free_mib", lambda *args: 15000)
     snap = replace(_snapshot(5), thermal_passive_c=100, mem=MemInfo(16*1024**2, 8*1024**2))
-    monkeypatch.setattr(workload, "MetricsCollector", lambda: SimpleNamespace(collect=lambda: snap))
+    collector = SimpleNamespace(collect=lambda: snap)
+    monkeypatch.setattr(workload, "MetricsCollector", lambda: collector)
+    return collector
+
+
+def test_capacity_checks_estimates_pressure_and_partial_sources(tmp_path, monkeypatch, measured_host):
+    job_root = tmp_path / "jobs"
     assert workload.capacity(2048, 256, tmp_path)["decision"] == "ready"
-    assert workload.capacity(5000, 256, tmp_path)["decision"] == "wait"
+    low = workload.capacity(5000, 256, tmp_path)
+    assert low["decision"] == "wait"
+    assert (low["ram_available_mib"], low["ram_required_mib"]) == (8192, 9096)
+    assert "faltam 904 MiB" in low["reasons"][0]
     assert workload.capacity(10, 5000, tmp_path)["decision"] == "wait"
     assert not job_root.exists()
     from folego.safely import jobtemp
@@ -104,8 +156,53 @@ def test_capacity_checks_estimates_pressure_and_partial_sources(tmp_path, monkey
     assert "limite de execuções retidas" in result["reasons"][0]
     assert sorted(p.name for p in job_root.iterdir()) == ["run-one", "run-two"]
     assert not (tmp_path / "state").exists()
-    snap = replace(snap, pressure_memory=None, temperature_c=None)
+    snap = replace(measured_host.collect(), pressure_memory=None, temperature_c=None)
+    measured_host.collect = lambda: snap
     assert workload.capacity(10, 0, tmp_path)["decision"] == "unknown"
+
+
+@pytest.mark.parametrize("counters, decision", [
+    ([(0, 0), (2, 0), (2, 0)], "ready"),
+    ([(0, 0), (2, 0), (3, 0)], "wait"),
+    ([(0, 0), (2, 0), (2, 1)], "wait"),
+    ([(0, 0), (2, 0), (1, 0)], "unknown"),
+    ([(0, 0), (1, 1)], "wait"),
+    ([(0, 0), (0, 1)], "wait"),
+    ([(0, 0), (1025, 0)], "wait"),
+])
+def test_only_small_swap_reads_get_one_contiguous_recheck(tmp_path, monkeypatch, measured_host,
+                                                         counters, decision):
+    samples = iter(counters)
+    delays = []
+    monkeypatch.setattr(workload, "_swap", lambda _: next(samples))
+    monkeypatch.setattr(workload.time, "sleep", delays.append)
+    result = workload.capacity(2048, 256, tmp_path)
+    assert result["decision"] == decision
+    if len(counters) == 3:
+        assert delays == [1, 2]
+        assert result["initial_swap_pages"] == {"in": 2, "out": 0}
+        if decision == "ready":
+            assert result["swap_pages"] == {"in": 0, "out": 0}
+    else:
+        assert delays == [1]
+        assert "initial_swap_pages" not in result
+
+
+def test_swap_confirmation_revalidates_competition_and_never_retries_other_blockers(
+        tmp_path, monkeypatch, measured_host):
+    values = iter([(0, 0), (1, 0), (1, 0), (1, 0), (2, 0)])
+    monkeypatch.setattr(workload, "_swap", lambda _: next(values))
+    snap = measured_host.collect()
+    other = proc(77, "python", args=("python", "-m", "pytest", "private"))
+    busy = replace(snap, procs=(other,))
+    samples = iter([snap, busy, busy])
+    measured_host.collect = lambda: next(samples)
+    first = workload.capacity(2048, 256, tmp_path)
+    assert first["decision"] == "wait"
+    assert first["reasons"] == ["Outra carga local: python (PID 77)"]
+    second = workload.capacity(2048, 256, tmp_path)
+    assert second["decision"] == "wait"
+    assert "initial_swap_pages" not in second
 
 
 def test_capacity_waits_after_a_recent_spike_hidden_by_a_cool_reading(tmp_path, monkeypatch):

@@ -108,6 +108,11 @@ def prevention_status(env=None) -> dict:
                         "novos filhos usam temporários privados verificados; ambiente de outros processos desconhecido")}
 
 
+def _default_job_root(env):
+    home = Path(env.get("HOME", str(Path.home())))
+    return Path(env.get("XDG_DATA_HOME", str(home / ".local/share"))) / "folego/job-tmp"
+
+
 def job_root_for(result, mounts, *, root=None):
     # Respect an existing PhaseZero root when its effective TMPDIR is already
     # persistent. Never read/source shell profiles or change XDG_RUNTIME_DIR.
@@ -120,11 +125,35 @@ def job_root_for(result, mounts, *, root=None):
         if not persistent and configured and destination_verdict(configured, mounts=mounts).ok:
             inherited = Path(configured)
         persistent = inherited.is_absolute() and destination_verdict(inherited, mounts=mounts).ok
-        home = Path(result.get("HOME", str(Path.home())))
-        data = Path(result.get("XDG_DATA_HOME", str(home / ".local/share")))
-        root = (inherited / "folego-jobs" if persistent
-                else data / "folego/job-tmp")
+        root = inherited / "folego-jobs" if persistent else _default_job_root(result)
     return Path(root)
+
+
+def select_job_root(env, mounts, *, root=None):
+    """Select storage for a new job only. Never redirect maintenance operations."""
+    requested = job_root_for(env, mounts, root=root)
+    if root is not None or env.get("FOLEGO_JOB_ROOT") or not env.get("TMPDIR"):
+        return requested, False
+    if requested != Path(env["TMPDIR"]) / "folego-jobs":
+        return requested, False
+    _validate_job_root(requested, mounts)
+    try:
+        requested.lstat()
+        return requested, False
+    except FileNotFoundError:
+        pass
+    # A fresh TMPDIR per invocation would otherwise need a registration
+    # per job. Only reuse this profile's proven, already migrated store.
+    try:
+        _registration_path(requested, env)
+    except JobTempCapacityError:
+        default = _default_job_root(env)
+        _validate_job_root(default, mounts)
+        if _pending_registration(default, env) is None:
+            _check_job_root_owner(default)
+            if store_for(default) != default:
+                return default, True
+    return requested, False
 
 
 def _validate_job_root(root, mounts):
@@ -156,19 +185,25 @@ def check_job_capacity(root, env, mounts):
     _registration_path(root, env)
 
 
-def prepare_job_environment(env=None, *, root=None, mounts=None,
+def prepare_job_environment(env=None, *, root=None, mounts=None, expected_root=None,
                             min_free_bytes=64 * 1024 * 1024, max_runs=MAX_RUNS) -> dict:
     result = dict(os.environ if env is None else env)
     if mounts is None:
         mounts, error = read_mounts_checked()
         if error:
             raise OSError(f"temporários: montagens desconhecidas: {error}")
-    root = job_root_for(result, mounts, root=root)
+    root, reused = select_job_root(result, mounts, root=root)
+    if expected_root is not None and root != Path(expected_root):
+        raise OSError("temporários: destino mudou desde a medição de capacidade")
     _validate_job_root(root, mounts)
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not reused:
+        _registration_path(root, result)
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
     _check_job_root_owner(root)
     with _root_lock(root):
         store, full, inactive, occupied = _check_run_slots(root, max_runs)
+        if reused and (store == root or _registration_path(root, result) is not None):
+            raise OSError("temporários: raiz padrão perdeu o registro ou a migração")
         capacity = os.statvfs(root)
         if capacity.f_bavail * (capacity.f_frsize or capacity.f_bsize) < min_free_bytes:
             raise OSError("temporários: destino sem folga mínima")
@@ -617,7 +652,7 @@ def migrate_job_root(root, *, confirm=False):
             "execution_store": str(store_for(root)) if layout and layout["state"] == "active" else None}
 
 
-def _registration_path(root, env):
+def _pending_registration(root, env):
     from ..actions.accessibility import read_object
     home = Path(env.get("HOME", str(Path.home())))
     state = Path(env.get("XDG_STATE_HOME", str(home / ".local/state")))
@@ -629,6 +664,14 @@ def _registration_path(root, env):
         if previous != expected:
             raise OSError("registro de raiz desconhecido; preservado")
         return  # An unchanged verified registration needs no repeated fsync.
+    return path
+
+
+def _registration_path(root, env):
+    path = _pending_registration(root, env)
+    if path is None:
+        return None
+    folder = path.parent
     try:
         with os.scandir(folder) as entries:
             for index, _ in enumerate(entries):
