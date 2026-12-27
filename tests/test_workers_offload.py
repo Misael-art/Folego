@@ -2,6 +2,7 @@
 import threading
 import time
 
+import pytest
 from PySide6.QtCore import QObject, Slot
 
 from folego.core.snapshot import MemInfo, Snapshot
@@ -126,6 +127,43 @@ def test_pause_keeps_the_worker_alive_and_resume_collects_again(qapp):
         assert poller._timer.isActive()
         assert wait_for(qapp, lambda: spy.snapshots)
     finally:
+        poller.stop()
+
+
+@pytest.mark.parametrize("failed", (False, True))
+def test_resuming_live_readings_discards_inflight_data_and_errors(qapp, failed):
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def collect():
+        calls.append(threading.get_ident())
+        if len(calls) == 1:
+            started.set()
+            assert release.wait(2)
+            if failed:
+                raise RuntimeError("falha anterior à pausa")
+            return "amostra antes da pausa"
+        return "nova leitura"
+
+    poller = workers.Poller(collect, interval_s=300, offload=True, discard_on_pause=True)
+    spy = Spy()
+    poller.snapshot_ready.connect(spy.on_snapshot)
+    poller.error.connect(spy.on_error)
+    try:
+        poller.start()
+        poller.request()
+        assert started.wait(1)
+        poller.pause()
+        poller.resume()
+        poller.request()
+        assert len(calls) == 1
+        release.set()
+        assert wait_for(qapp, lambda: spy.snapshots)
+        assert spy.snapshots == ["nova leitura"] and not spy.errors
+        assert len(calls) == 2 and calls[0] == calls[1] != threading.get_ident()
+        assert not poller._inflight and not poller._drain_timer.isActive()
+    finally:
+        release.set()
         poller.stop()
 
 

@@ -399,17 +399,18 @@ def test_position_menu_returns_to_widget_without_tray_or_losing_current_tab(wind
     assert not hasattr(window, 'back_button')
     assert window.brand.text() == 'FÔLEGO'
     next(a for a in window.widget_position_menu.actions()
-         if a.text() == 'Widget flutuante').trigger();qapp.processEvents()
+         if a.text() == 'Widget compacto').trigger();qapp.processEvents()
     assert not window.isVisible() and window._compact.isVisible() and not poller.stopped
     window._compact.open_button.click();qapp.processEvents()
     assert window.isVisible() and not window._compact.isVisible()
     assert window.tabs.currentWidget() is window.options
     next(a for a in window.widget_position_menu.actions()
-         if a.text() == 'Widget flutuante').trigger();qapp.processEvents()
+         if a.text() == 'Widget compacto').trigger();qapp.processEvents()
     assert window._compact.isVisible() and not window.isVisible() and not poller.stopped
     assert [a.text() for a in window.control_menu.actions()]==[
-        'Sair do Fôlego', 'Posição do widget']
-    window.control_menu.actions()[0].trigger()
+        'Visualizações', 'Barra de tarefas', 'Tema de cores', 'Pausar monitoramento',
+        '', 'Sair do Fôlego']
+    window.control_menu.actions()[-1].trigger()
     assert poller.stopped
 
 
@@ -459,7 +460,7 @@ def test_central_opens_mini_and_mini_returns_to_same_central(window, qapp):
     window.quit()
 
 
-@pytest.mark.parametrize('mode', ('central', 'mini', 'compact', 'left', 'right', 'top'))
+@pytest.mark.parametrize('mode', ('central', 'taskbar', 'mini', 'compact', 'left', 'right', 'top'))
 def test_launch_uses_the_view_saved_in_options(window, qapp, tmp_path, monkeypatch, mode):
     from PySide6.QtCore import QSettings
     from PySide6.QtTest import QTest
@@ -482,7 +483,12 @@ def test_launch_uses_the_view_saved_in_options(window, qapp, tmp_path, monkeypat
     assert not window.isVisible() and window._compact is None
     window.show_startup_view()
     QTest.qWait(350)
-    if mode == 'central':
+    if mode == 'taskbar':
+        assert window.isVisible() and window.isMinimized() and window._compact is None
+        assert 'aguardando' in window.windowTitle()
+        window.raise_to_user()
+        assert window.isVisible() and not window.isMinimized()
+    elif mode == 'central':
         assert window.isVisible() and window._compact is None
     else:
         assert not window.isVisible() and window._compact.isVisible()
@@ -490,11 +496,176 @@ def test_launch_uses_the_view_saved_in_options(window, qapp, tmp_path, monkeypat
     window.quit()
 
 
+def test_taskbar_round_trip_defers_hidden_views_and_only_renders_the_latest_sample(
+        window, qapp, monkeypatch):
+    import time
+    from dataclasses import replace
+    from test_ui_tray import FakeTray
+
+    window.tray._available = lambda: True
+    window.tray._factory = FakeTray
+    assert window.tray.install()
+    window.show()
+    window.show_compact()
+    window.dashboard.taskbar_button.click()
+    qapp.processEvents()
+    assert window.isVisible() and window.isMinimized() and not window._compact.isVisible()
+    shown = []
+    for widget in (window.dashboard, window._compact):
+        original = widget.show_snapshot
+        def render(sample, *args, target=widget, method=original, **kwargs):
+            shown.append((target, sample))
+            return method(sample, *args, **kwargs)
+        monkeypatch.setattr(widget, 'show_snapshot', render)
+    now = time.monotonic()
+    sample = snap(mono=now, cpu_busy_frac=.29, temperature_c=72, temperature_sensor='acpitz',
+                  sources=tuple(SourceQuality(name, 'ok') for name in
+                                ('meminfo', 'processes', 'swaps', 'temperature', 'cpu', 'self_rss')))
+    window.apply_snapshot(sample)
+    newer = replace(sample, cpu_busy_frac=.48)
+    window.apply_snapshot(newer)
+    assert not shown
+    assert all(t in window.windowTitle() for t in ('CPU 48%', 'RAM 65%', 'ACPI 72 °C'))
+    assert window.windowIcon().cacheKey() == window.tray.tray.icon.cacheKey()
+    window.tray.activated()
+    qapp.processEvents()
+    assert not window.isMinimized() and window.isVisible()
+    assert shown == [(window.dashboard, newer)]
+    assert window.dashboard.cards['cpu'].value.text() == '48%'
+    window.show_taskbar()
+    window._refresh_freshness(now_mono=now + 16)
+    assert 'antiga' in window.windowTitle() and '%' not in window.tray.tray.tooltips[-1]
+    window.showNormal()
+    qapp.processEvents()
+    assert window.dashboard.gauge.value is None
+    assert window.dashboard.cards['cpu'].value.text() == '—'
+    window.quit()
+
+
+def test_view_menus_reuse_the_same_routes_and_preserve_auditor_checks(window, qapp, monkeypatch):
+    from folego.ui.desktop_preferences import WIDGET_VIEWS
+    from folego import audit_profile
+    window.show()
+    window.show_compact()
+    view = window._compact
+    tray_menu = window.tray._menu()
+    by_text = {a.text(): a for a in tray_menu.actions()}
+    menus = (window.widget_position_menu, by_text['Visualizações'].menu(), view.layout_menu)
+    assert all([a.text() for a in m.actions()] == [label for _, label in WIDGET_VIEWS]
+               for m in menus)
+    next(a for a in view.control_menu.actions() if a.text() == 'Barra de tarefas').trigger()
+    qapp.processEvents()
+    assert window.isMinimized() and not view.isVisible()
+    quick = {a.text(): a for a in by_text['Ir para'].menu().actions()}
+    quick['Desempenho'].trigger()
+    assert window.tabs.currentWidget() is window.performance and not window.isMinimized()
+    monkeypatch.setattr(audit_profile, 'status', lambda: {**window._profile, 'enabled': True})
+    window._refresh_profile()
+    window.show_taskbar()
+    quick['Desempenho'].trigger()
+    assert window.isVisible() and not window.isMinimized()
+    assert window.tabs.currentWidget() is window.audit
+    assert 'Modo Auditor' in window.restriction_notice.text()
+    assert not window._jobs.calls and not window._tmpfs_jobs.calls
+    window.quit()
+
+
+def test_pause_and_failure_do_not_restore_old_numbers_in_the_panel(window, qapp):
+    from test_ui_tray import FakeTray
+    window.tray._available = lambda: True
+    window.tray._factory = FakeTray
+    window.tray.install()
+    window.show_taskbar()
+    window.pause_watching()
+    assert 'pausado' in window.tray.tray.tooltips[-1]
+    assert window.pause_action.text() == 'Retomar monitoramento'
+    window.apply_snapshot(snap(cpu_busy_frac=.72))
+    assert window._last_snapshot is None
+    window.pause_action.trigger()
+    assert 'aguardando' in window.windowTitle()
+    window.apply_snapshot(snap(cpu_busy_frac=.66))
+    window.show_error('falha de teste')
+    window.raise_to_user()
+    window.show_compact()
+    qapp.processEvents()
+    assert 'falha de teste' in window.tray.tray.tooltips[-1]
+    assert '66%' not in window.tray.tray.tooltips[-1] + window._compact.toolTip()
+    assert window._compact.gauge.value is None and window.dashboard.gauge.value is None
+    window.quit()
+
+
+def test_partial_sources_never_supply_numbers_or_recommendations_across_views(window, qapp):
+    import time
+    from dataclasses import replace
+    from test_ui_tray import FakeTray
+
+    window.tray._available = lambda: True
+    window.tray._factory = FakeTray
+    window.tray.install()
+    window.show()
+    window.show_compact()
+    compact = window._compact
+    sample = snap(mono=time.monotonic(), cpu_busy_frac=.89, temperature_sensor='acpitz',
+                  temperature_c=104, thermal_passive_c=100, self_rss_kb=512 * 1024,
+                  mem=MemInfo(16 * 1024**2, 1024**2), battery=BatteryInfo(4, 'Discharging'),
+                  pressure_memory=Pressure(17, 17, 17, 0),
+                  sources=(SourceQuality('swaps', 'ok'), SourceQuality('tmpfs', 'ok'),
+                           *(SourceQuality(name, 'partial') for name in
+                             ('meminfo', 'temperature', 'cpu', 'pressure_memory',
+                              'battery', 'self_rss', 'processes'))))
+    window.apply_snapshot(sample)
+    dashboard = window.dashboard
+    assert window._last_signal.level == 'unknown'
+    assert all(label.text() == '—' for label in dashboard.summary_values.values())
+    assert not dashboard.rows and not dashboard.primary_button.isEnabled()
+    assert compact.gauge.value is dashboard.gauge.value is None
+    assert compact.mini_memory.text() == compact.mini_cpu.text() == '—'
+    assert compact.mini_temperature.text() == '— °C' and not compact.battery_label.isVisible()
+    for text in (window.windowTitle(), window._last_signal.panel_title, dashboard.diagnostic_text(),
+                 window.tray.tray.tooltips[-1], compact.detail_label.text(), compact.toolTip()):
+        assert not any(term in text for term in ('89%', '94%', '104 °C', '512 MB',
+                                                'psi/memória', 'Bat 4%', 'edge ')), text
+    # A failure in RAM must not bury an independent, verified heat warning.
+    sources = tuple(replace(s, status='ok') if s.name == 'temperature' else s for s in sample.sources)
+    window.apply_snapshot(replace(sample, sources=sources))
+    assert window._last_signal.level == 'red'
+    assert [row.suggestion.id for row in dashboard.rows] == ['thermal']
+    assert '104 °C' in dashboard.hero_alert.text() and '104 °C' in window.tray.tray.tooltips[-1]
+    assert compact.mini_temperature.text() == '104 °C'
+    window.quit()
+
+
+def test_hidden_central_tracks_volume_trend_but_skips_table_work_until_restore(window, qapp, monkeypatch):
+    import time
+    from folego.core.tmpfs import TmpfsVolume
+    from folego.ui import tmpfs_tab
+
+    window.show_taskbar()
+    calls = []
+    original = tmpfs_tab._fill
+    def fill(table, *args, **kw):
+        if table is window.tmpfs.volume_table:
+            calls.append(table)
+        return original(table, *args, **kw)
+    monkeypatch.setattr(tmpfs_tab, '_fill', fill)
+    for used in (10, 17, 28):
+        window.apply_snapshot(snap(mono=time.monotonic(), ts=used,
+                                   tmpfs=(TmpfsVolume('/tmp', 'tmpfs', 100, used, 100 - used),)))
+    assert not calls
+    window.raise_to_user()
+    qapp.processEvents()
+    assert len(calls) == 1 and window.tmpfs.volume_rows[0]['pct'] == 28
+    assert window.tmpfs._samples['/tmp'] == [(10, 10), (17, 17), (28, 28)]
+    window.pause_watching()
+    assert not window.tmpfs.volume_rows and 'pausado' in window.tmpfs.pressure.text()
+    window.quit()
+
+
 def test_tray_action_opens_widget_without_treating_checked_as_mode(window, qapp):
     window.show()
     menu = window.tray._menu()
-    next(action for action in menu.actions()
-         if action.text() == 'Mostrar controle compacto').trigger()
+    views = next(action.menu() for action in menu.actions() if action.text() == 'Visualizações')
+    next(action for action in views.actions() if action.text() == 'Widget compacto').trigger()
     qapp.processEvents()
     assert window._compact is not None and window._compact.isVisible()
     assert window._compact._dock_mode == 'compact'
@@ -534,6 +705,52 @@ def make_window(**kw):
                       jobs=FakeJobs(detect_answer),
                       disk_jobs=FakeJobs(plan_answer),
                       tmpfs_jobs=FakeJobs(tmpfs_answer), **kw)
+
+
+@pytest.mark.parametrize("interruption", ("pause", "expired", "error", "partial", "audit"))
+def test_process_controls_lose_authority_when_the_reading_lapses(qapp, monkeypatch, interruption):
+    import time
+    from dataclasses import replace
+    from folego import audit_profile
+    from folego.core.orphans import OrphanTracker
+
+    jobs = FakeJobs(lambda *_: pytest.fail("nenhum sinal deve ser solicitado"))
+    win = make_window(sessions=_Sessions(), exclusions=_NoExclusions(), process_jobs=jobs,
+                      tracker=OrphanTracker(min_idle_s=5, self_pid=10))
+    proc = proc_info(500, comm="worker", ppid=1, pgid=900, session=901, starttime=777, uid=os.getuid())
+    browser = proc_info(501, comm="chrome", cmdline=("/usr/bin/google-chrome",), uid=os.getuid())
+    now = time.monotonic()
+    sample = snap(ts=1_000, mono=now, boot_id="fixture", procs=(proc, browser),
+                  sources=(SourceQuality("processes", "ok"),))
+    win.apply_snapshot(replace(sample, ts=990, mono=now-10))
+    win.apply_snapshot(sample)
+    panel = win.orphans
+    assert panel.rows() and panel.group_options()
+    panel.select(0)
+    assert panel.term_button.isEnabled() and panel.group_button.isEnabled()
+    target = panel.current_group()
+    if interruption == "pause":
+        win.pause_watching()
+        win.resume_watching()
+    elif interruption == "expired":
+        win._refresh_freshness(now_mono=now+20)
+    elif interruption == "error":
+        win.show_error("erro de leitura")
+    elif interruption == "partial":
+        win.apply_snapshot(replace(sample, sources=(SourceQuality("processes", "partial"),)))
+    else:
+        profile = win._profile
+        monkeypatch.setattr(audit_profile, 'status', lambda: {**profile, 'enabled': True})
+        win._refresh_profile()
+        monkeypatch.setattr(audit_profile, 'status', lambda: profile)
+        win._refresh_profile()
+    assert not panel.rows() and not panel.group_options()
+    assert not any(b.isEnabled() for b in (panel.term_button, panel.group_button, panel.force_button))
+    assert win._group(target, confirm=True).result()['outcome'] == 'recusa'
+    assert not jobs.calls
+    win.apply_snapshot(replace(sample, ts=1_001, mono=now+1))
+    assert not panel.rows() and panel.group_options()
+    win.quit()
 
 
 def test_a_keep_active_session_hides_an_otherwise_proven_orphan(qapp):

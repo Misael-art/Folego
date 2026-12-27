@@ -220,6 +220,20 @@ def test_the_sample_series_keeps_only_the_window_the_eta_can_use(qapp, jobs):
     assert series[-1] == sample(fed - 1)
 
 
+def test_failed_volume_has_no_percentage_and_breaks_the_trend(qapp, jobs):
+    tab = TmpfsTab(jobs=jobs, confirm_fn=lambda *a: False)
+    good = TmpfsVolume("/tmp", "tmpfs", 100, 50, 50)
+    failed = TmpfsVolume("/tmp", "tmpfs", 0, 0, 0, quality="error", error="indisponível")
+    tab.show_volumes((good,), ts=1)
+    bar = tab.volume_table.cellWidget(0, col(VOLUME_COLUMNS, "bar"))
+    tab.show_volumes((failed,), ts=2, quality="partial")
+    assert bar.isHidden() and tab.volume_rows[0]["pct"] is None
+    assert "desconhecida" in tab.pressure.text()
+    tab.show_volumes((good,), ts=3)
+    assert not bar.isHidden() and bar.value() == 50
+    assert tab._samples["/tmp"] == [(3, 50)]
+
+
 def test_repeated_volume_polls_reuse_the_same_bar_instead_of_orphaning_widgets(qapp, jobs):
     """Ensaio F8: `QProgressBar` novo a cada amostra deixava um widget órfão por
     volume (20 mil amostras → milhares de widgets e RSS crescendo)."""

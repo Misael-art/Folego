@@ -210,6 +210,39 @@ class Snapshot:
         return self.source(name).usable
 
     @property
+    def measured_memory(self) -> MemInfo | None:
+        """For reporting only. As with swap, legacy samples have no source list."""
+        if self.sources and self.source("meminfo").status != OK:
+            return None
+        if (self.mem is None or self.mem.mem_total_kb <= 0
+                or not 0 <= self.mem.mem_available_kb <= self.mem.mem_total_kb):
+            return None
+        return self.mem
+
+    @property
+    def measured_self_rss_kb(self) -> int | None:
+        # The collector's integer field also carries a placeholder on failure.
+        if self.sources and self.source("self_rss").status != OK:
+            return None
+        return self.self_rss_kb
+
+    @property
+    def measured_memory_pressure(self) -> Pressure | None:
+        if self.sources and self.source("pressure_memory").status != OK:
+            return None
+        return self.pressure_memory
+
+    @property
+    def processes_known(self) -> bool:
+        return not self.sources or self.source("processes").status == OK
+
+    @property
+    def tmpfs_known(self) -> bool:
+        """A measured volume alone does not establish the combined margin."""
+        return ((not self.sources or self.source("tmpfs").status == OK)
+                and all(v.quality == OK and v.total_bytes > 0 for v in self.tmpfs))
+
+    @property
     def swap_known(self) -> bool:
         """Only a complete inventory can prove zero swap or its usage ratio."""
         return not self.sources or self.source("swaps").status == OK

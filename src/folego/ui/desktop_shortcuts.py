@@ -356,7 +356,7 @@ class ShortcutTabs(QWidget):
         self.top_button.setToolTip('Abrir teclado no topo da tela')
         self.top_button.clicked.connect(lambda: self.open_keyboard('top'))
 
-    def set_orientation(self, mode, menu_button=None):
+    def set_orientation(self, mode, menu_button=None, *, narrow=False, stacked=False):
         """Keep the same actions while adapting their order to the dock."""
         keys = ('select_all', 'delete_all', 'prompts', 'copy', 'paste', 'print')
         labels = ('Selecionar tudo', 'Apagar tudo', 'Prompts', 'Copiar', 'Colar', 'Print')
@@ -385,13 +385,13 @@ class ShortcutTabs(QWidget):
             for key in mini_keys:
                 self.buttons[key].setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
             return
-        columns = 1 if mode in ('left', 'right') else 6 if mode == 'top' else 3
+        columns = 1 if mode in ('left', 'right') else 6 if mode == 'top' and not stacked else 3
         self.actions_layout.setVerticalSpacing(1 if columns == 1 else 2 if compact else 3)
         for index, key in enumerate(keys):
             button = self.buttons[key]
             button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-            button.setText('Selecionar' if index == 0 and (compact or columns == 1)
-                           else 'Apagar' if index == 1 and columns == 1 else labels[index])
+            button.setText('Selecionar' if index == 0 and (compact or columns == 1 or narrow)
+                           else 'Apagar' if index == 1 and (columns == 1 or narrow) else labels[index])
             button.setMinimumHeight(22 if compact else 0)
             button.setMaximumHeight(22 if compact else 16777215)
             self.actions_layout.addWidget(button, index // columns, index % columns)

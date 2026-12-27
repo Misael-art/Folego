@@ -158,6 +158,15 @@ class OrphansPanel(QWidget):
     def investigation_pids(self) -> list[int]:
         return [item.pid for item in getattr(self, "_investigation", [])]
 
+    def invalidate_reading(self):
+        self.show_candidates(())
+        self.show_groups(())
+        self.show_investigation(())
+        self.term_button.setEnabled(False)
+        self.force_button.setEnabled(False)
+        if not self._action_blocked():
+            self.status_label.setText("Análise suspensa. Aguarde uma leitura completa dos processos.")
+
     def show_candidates(self, candidates):
         # a poll lands while the user is pointing at a row: keep that choice
         keep = self._selected_pid()

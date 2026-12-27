@@ -7,12 +7,13 @@ RAISE_VOLUME = 'alerts/raise_volume'
 STARTUP_VIEW = 'widget/startup_view'
 WIDGET_VIEWS = (
     ('mini', 'Mini horizontal'),
-    ('compact', 'Widget flutuante'),
+    ('compact', 'Widget compacto'),
     ('left', 'Lateral esquerda'),
     ('right', 'Lateral direita'),
     ('top', 'Barra superior'),
 )
-STARTUP_VIEWS = (('central', 'Central do Fôlego'), *WIDGET_VIEWS)
+TASKBAR_VIEW = ('taskbar', 'Barra de tarefas')
+STARTUP_VIEWS = (('central', 'Central do Fôlego'), *WIDGET_VIEWS, TASKBAR_VIEW)
 
 
 def startup_view():

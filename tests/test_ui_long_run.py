@@ -4,6 +4,8 @@ The 20 000-cycle run lives in ``tools/soak.py`` and measures RSS; this bounded
 version runs inside the suite (isolated stores, no system reads) so a widget leak
 like the one the F8 soak found fails on the next commit instead of months later.
 """
+import time
+
 import pytest
 
 from folego.core.snapshot import AppRSS, MemInfo, Pressure, Snapshot
@@ -55,7 +57,7 @@ def snap(i):
         apps=(AppRSS("edge", 900 * 1024 + (i % 30) * 1024, 20),),
         self_rss_kb=90_000,
         tmpfs=(TmpfsVolume("/tmp", "tmpfs", 8 * GIB, used, 8 * GIB - used),),
-        mono=1000.0 + i * 2, sources=())
+        mono=time.monotonic(), sources=())
 
 
 def _pump(app):

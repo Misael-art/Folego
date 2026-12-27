@@ -5,9 +5,12 @@ the icon is actually visible from here. So the tray is optional by design: the
 window keeps working, and when the area is unavailable the app says which one it
 fell back to instead of pretending.
 """
+from dataclasses import replace
+import time
+
 import pytest
 
-from folego.core.snapshot import MemInfo, Pressure, Snapshot
+from folego.core.snapshot import BatteryInfo, MemInfo, Pressure, Snapshot, SourceQuality
 from folego.core.tmpfs import TmpfsVolume
 from folego.ui.tray import Tray
 
@@ -45,6 +48,7 @@ class FakeTray:
         self.messages = []
         self.menu_items = []
         self.icon = None
+        self.icon_changes = self.shows = 0
         self.activated = StubSignal()
 
     def setToolTip(self, text):
@@ -52,9 +56,11 @@ class FakeTray:
 
     def setIcon(self, icon):
         self.icon = icon
+        self.icon_changes += 1
 
     def show(self):
         self.visible = True
+        self.shows += 1
 
     def setVisible(self, value):
         self.visible = bool(value)
@@ -80,7 +86,8 @@ class FakeWindow:
     def raise_to_user(self):
         self.raise_calls += 1
 
-    def show_compact(self):
+    def show_widget_view(self, mode):
+        assert mode == 'compact'
         self.compacts += 1
 
     def hide_window(self):
@@ -127,6 +134,52 @@ def test_tray_route_exists_before_the_first_collection_arrives():
     tray.install()
     assert tray.tray.visible
     assert "aguardando primeira leitura" in tray.tray.tooltips[-1]
+
+
+def test_indicator_changes_with_risk_and_never_reuses_old_figures_on_pause_or_expiry():
+    tray, _ = build()
+    tray.install()
+    icon = tray.tray
+    sample = replace(snap(), mono=time.monotonic(), cpu_busy_frac=.73, cpu_count=8,
+                     temperature_sensor='acpitz', temperature_c=59, thermal_passive_c=100,
+                     battery=BatteryInfo(58, 'Discharging', voltage_uv=7_580_000),
+                     sources=tuple(SourceQuality(name, 'ok') for name in
+                                   ('meminfo', 'processes', 'swaps', 'temperature', 'battery',
+                                    'cpu', 'pressure_memory', 'self_rss', 'tmpfs')))
+    tray.show_snapshot(sample)
+    assert 'Folga dos recursos:' in icon.tooltips[-1]
+    healthy = icon.icon.pixmap(22, 22).toImage()
+    count = icon.icon_changes
+    for value in ('CPU 73%', 'ACPI 59 °C', '58%', '7,58 V', 'psi/memória'):
+        assert value in icon.tooltips[-1]
+    tray.show_snapshot(sample)
+    assert icon.icon_changes == count and icon.shows == 1
+    tray.show_snapshot(replace(sample, temperature_c=101))
+    hot = icon.icon.pixmap(22, 22).toImage()
+    assert hot != healthy and 'limite passivo' in icon.tooltips[-1]
+    tray.set_paused(True)
+    paused = icon.icon.pixmap(22, 22).toImage()
+    assert paused not in (healthy, hot) and 'pausado' in icon.tooltips[-1]
+    tray.show_snapshot(sample)
+    assert icon.icon.pixmap(22, 22).toImage() == paused
+    tray.set_paused(False)
+    assert 'aguardando' in icon.tooltips[-1]
+    tray.show_snapshot(replace(sample, mono=sample.mono - 30))
+    assert 'antiga' in icon.tooltips[-1]
+    assert icon.icon.pixmap(22, 22).toImage() not in (healthy, hot, paused)
+    for text in [*icon.tooltips[-3:], *(a.text() for a in tray._context_menu.actions())]:
+        assert not any(unit in text for unit in ('%', '°C', ' V', 'psi/', ' GB', ' MB'))
+
+
+def test_opening_the_tray_context_menu_does_not_also_raise_the_window():
+    from PySide6.QtWidgets import QSystemTrayIcon
+    tray, window = build()
+    tray.install()
+    activation, = tray.tray.activated.handlers
+    activation(QSystemTrayIcon.ActivationReason.Context)
+    assert window.raise_calls == 0
+    activation(QSystemTrayIcon.ActivationReason.Trigger)
+    assert window.raise_calls == 1
 
 
 def test_thermal_alert_escalates_without_repeating_every_poll(monkeypatch):
@@ -234,14 +287,15 @@ def test_the_menu_keeps_hide_pause_and_quit_as_distinct_actions():
     tray.install()
 
     labels = tray.tray.menu_items
-    assert "Mostrar controle compacto" in labels
+    assert "Visualizações" in labels
     assert "Ocultar janela" in labels
     assert "Pausar monitoramento" in labels
     assert "Sair do Fôlego" in labels
 
     menu = tray._context_menu
     by_text = {action.text(): action for action in menu.actions()}
-    by_text["Mostrar controle compacto"].trigger()
+    next(action for action in by_text['Visualizações'].menu().actions()
+         if action.text() == 'Widget compacto').trigger()
     by_text["Ocultar janela"].trigger()
     by_text["Pausar monitoramento"].trigger()
     by_text["Sair do Fôlego"].trigger()

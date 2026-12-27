@@ -7,12 +7,18 @@ where the user still sees the signal (window + title) instead of pretending an
 icon is there. Nothing in this class writes: the menu only brings the window up
 or stops the watcher — an act on the system needs a click inside the window.
 """
-from PySide6.QtGui import QAction, QIcon
 import time
-from PySide6.QtWidgets import QApplication, QMenu, QStyle, QSystemTrayIcon
+
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from . import title_signal
+from .palettes import on_color
+from .theme import TOKENS
+from .view_menu import review_menu, taskbar_action, widget_actions
 from ..adapters.desktop_notices import DesktopNotice
+from ..core.battery_alerts import voltage_text
 
 
 def area_available() -> bool:
@@ -21,6 +27,37 @@ def area_available() -> bool:
 
 def _default_tray(parent):
     return QSystemTrayIcon(parent)
+
+
+def _indicator(level, headroom, paused):
+    """Opaque medallion: readable on both light and dark desktop panels."""
+    color = getattr(TOKENS, title_signal.VERDICT[level][1])
+    ink = QColor(on_color(color))
+    pixmap = QPixmap(64, 64)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(ink, 3))
+    painter.setBrush(QColor(color))
+    painter.drawEllipse(QRectF(2, 2, 60, 60))
+    if paused:
+        for x in (20, 36):
+            painter.fillRect(x, 18, 8, 28, ink)
+    else:
+        if headroom is not None:
+            arc = QPen(ink, 4)
+            arc.setCapStyle(Qt.PenCapStyle.RoundCap)
+            painter.setPen(arc)
+            painter.drawArc(QRectF(8, 8, 48, 48), 225 * 16, round(-270 * 16 * headroom / 100))
+        glyph = {'unknown': '?', 'yellow': '!', 'red': '!!'}.get(
+            level, str(headroom) if headroom is not None else '—')
+        font = painter.font()
+        font.setPixelSize(20 if len(glyph) == 3 else 28 if len(glyph) == 2 else 34)
+        font.setBold(True)
+        painter.setFont(font)
+        painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, glyph)
+    painter.end()
+    return QIcon(pixmap)
 
 
 class Tray:
@@ -35,6 +72,12 @@ class Tray:
         self.fallback = ""
         self._context_menu = None
         self._pause_action = None
+        self._status_action = None
+        self._paused = False
+        self._icon_key = None
+        self._icon = None
+        self._tooltip_text = ""
+        self._summary = "Fôlego · aguardando primeira leitura"
         self._input_note = ""
         self._input_alert = ("", 0)
         self._thermal_alert = (0, 0.0)
@@ -50,11 +93,14 @@ class Tray:
             return False
 
         tray = self._factory(self._window)
-        tray.setIcon(QApplication.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon))
         tray.setContextMenu(self._menu())
         tray.activated.connect(self._on_activated)
         self.tray = tray
-        tray.setToolTip("Fôlego · aguardando primeira leitura")
+        if self._icon is None:
+            self._set_icon("unknown", None)
+        else:
+            tray.setIcon(self._icon)
+        tray.setToolTip(self._tooltip_text or self._summary)
         tray.show()
         return True
 
@@ -62,11 +108,17 @@ class Tray:
         # parentless on purpose: the window here is only duck-typed, and the Tray
         # itself keeps the menu alive (a tray does not take ownership of it)
         menu = QMenu()
+        self._status_action = menu.addAction(self._summary)
+        self._status_action.setEnabled(False)
+        menu.addSeparator()
         open_action = QAction("Abrir Fôlego", menu)
         open_action.triggered.connect(self._window.raise_to_user)
         menu.addAction(open_action)
-        for text, method in (("Mostrar controle compacto", "show_compact"),
-                             ("Ocultar janela", "hide_window"),
+        taskbar_action(menu, self._window)
+        widget_actions(menu.addMenu("Visualizações"), self._window.show_widget_view)
+        review_menu(menu, self._window)
+        menu.addSeparator()
+        for text, method in (("Ocultar janela", "hide_window"),
                              ("Pausar monitoramento", "toggle_pause")):
             callback = getattr(self._window, method, None)
             if callback is None:
@@ -76,6 +128,9 @@ class Tray:
             menu.addAction(action)
             if method == "toggle_pause":
                 self._pause_action = action
+                if self._paused:
+                    action.setText("Retomar monitoramento")
+        menu.addSeparator()
         quit_action = QAction("Sair do Fôlego", menu)
         quit_action.triggered.connect(self._window.quit)
         menu.addAction(quit_action)
@@ -84,13 +139,17 @@ class Tray:
 
     def set_paused(self, paused: bool):
         """Pause is not quit: the icon stays and the menu says how to resume."""
+        self._paused = paused
+        self.show_snapshot(None)
         action = self._pause_action
         if action is not None:
             action.setText("Retomar monitoramento" if paused
                            else "Pausar monitoramento")
 
-    def _on_activated(self, _trigger=None):
-        self.activated()
+    def _on_activated(self, trigger=None):
+        if trigger in (None, QSystemTrayIcon.ActivationReason.Trigger,
+                       QSystemTrayIcon.ActivationReason.DoubleClick):
+            self.activated()
 
     # --------------------------------------------------------------------- reading
 
@@ -98,19 +157,55 @@ class Tray:
         """Icon clicked: bring the window. An act needs a click inside the window."""
         self._window.raise_to_user()
 
-    def show_snapshot(self, snapshot, *, signal=None):
-        if self.tray is None:
+    def _set_icon(self, level, headroom):
+        key = (level, headroom, self._paused, TOKENS.key)
+        if key == self._icon_key:
             return
-        signal = signal or title_signal.compute(snapshot, self._thresholds)
-        self.tray.setToolTip(self._tooltip(signal, snapshot))
-        self.tray.show()
+        self._icon_key = key
+        self._icon = _indicator(level, headroom, self._paused)
+        set_icon = getattr(self._window, "setWindowIcon", None)
+        if set_icon is not None:
+            set_icon(self._icon)
+        if self.tray is not None:
+            self.tray.setIcon(self._icon)
+
+    def refresh_theme(self):
+        if self._icon_key is not None:
+            self._set_icon(*self._icon_key[:2])
+
+    def show_snapshot(self, snapshot, *, signal=None):
+        if self._paused:
+            signal = title_signal.unavailable("Monitoramento pausado", "monitoramento pausado")
+        elif signal is None:
+            signal = (title_signal.compute(snapshot, self._thresholds) if snapshot is not None
+                      else title_signal.unavailable("Aguardando", "aguardando nova leitura"))
+        valid = signal.readable and snapshot is not None
+        headroom = title_signal.headroom_pct(snapshot) if valid and signal.level != "unknown" else None
+        self._set_icon(signal.level, headroom)
+        self._summary = signal.panel_title if valid else signal.unavailable_label or signal.text
+        if self._status_action is not None:
+            self._status_action.setText(self._summary)
+        tip = self._tooltip(signal, snapshot) if valid else signal.text
+        if headroom is not None:
+            tip += f"\nFolga dos recursos: {headroom}%"
+        if self._input_note:
+            tip += "\n" + self._input_note
+        if tip != self._tooltip_text:
+            self._tooltip_text = tip
+            if self.tray is not None:
+                self.tray.setToolTip(tip)
 
     def _tooltip(self, signal, snapshot) -> str:
-        lines = [signal.text]
-        if snapshot.cpu_busy_frac is not None:
-            lines.append(f"cpu {snapshot.cpu_busy_frac * 100:.0f}% de "
-                         f"{snapshot.cpu_count} cpu(s)")
-        if snapshot.zram is not None:
+        lines = [signal.text, *signal.notices]
+        if signal.report:
+            lines.extend(reason.message for reason in signal.report.reasons
+                         if reason.severity in ("alto", "critico") and reason.message not in signal.text)
+        if signal.summary:
+            lines.append(signal.summary)
+        battery = title_signal.readings(snapshot).battery
+        if battery and battery.voltage_uv is not None:
+            lines.append(f"Bateria · {voltage_text(battery)}")
+        if snapshot.zram is not None and (not snapshot.sources or snapshot.source("zram").status == "ok"):
             lines.append(f"zram usado {title_signal.fmt1(snapshot.zram.mem_used_total_kb / title_signal.KB)} MB")
         if not snapshot.swap_known:
             lines.append("zram/swap: inventário desconhecido")
@@ -118,16 +213,15 @@ class Tray:
             lines.append(
                 f"zram/swap {title_signal.fmt1(snapshot.swap_used_kb / title_signal.MB)} GB de "
                 f"{title_signal.fmt1(snapshot.swap_total_kb / title_signal.MB)} GB")
-        if snapshot.pressure_memory:
+        pressure = snapshot.measured_memory_pressure
+        if pressure:
             lines.append("psi/memória avg10 "
-                         f"{title_signal.fmt1(snapshot.pressure_memory.some_avg10)}")
-            if snapshot.pressure_memory.full_avg10 is not None:
+                         f"{title_signal.fmt1(pressure.some_avg10)}")
+            if pressure.full_avg10 is not None:
                 lines.append("psi/full avg10 "
-                             f"{title_signal.fmt1(snapshot.pressure_memory.full_avg10)}")
+                             f"{title_signal.fmt1(pressure.full_avg10)}")
         if snapshot.ts_iso:
             lines.append(f"amostra {snapshot.ts_iso}")
-        if self._input_note:
-            lines.append(self._input_note)
         return "\n".join(lines)
 
     def _notice(self, category, title, body, urgency='normal'):

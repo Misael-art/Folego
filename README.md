@@ -199,6 +199,17 @@ do limite passivo, urgência ao atingi-lo e limite crítico do equipamento. Com 
 bandeja disponível, o Fôlego avisa sem repetir a cada leitura. O alerta não
 reduz a carga nem suspende agentes por conta própria.
 
+Para acompanhar o host sem uma janela flutuante, selecione **Barra de tarefas**
+na Central, no widget ou na bandeja. A Central fica minimizada e o título mostra
+RAM em uso, CPU, temperatura e bateria conforme as leituras disponíveis.
+O Plasma pode exibir só o ícone. Nesse caso, passe o ponteiro sobre a tarefa
+ou consulte a bandeja. O número no ícone da bandeja indica a menor folga
+entre RAM, swap e temporários. Uma leitura incompleta pode ocultar o número.
+Clique para voltar à Central ou abra **Ir para** no menu da bandeja para
+revisar um alerta. A pausa, uma falha ou uma leitura vencida retiram os
+valores atuais até a próxima coleta válida. Em **Opções**, escolha também
+a visualização de abertura.
+
 O **mini horizontal** reúne estado, CPU, temperatura com fonte, RAM, bateria e
 cotas de IA em células de uma linha. A largura acompanha os dados disponíveis;
 entregas, resets resgatáveis e reposição confirmada de cinco horas têm lembretes
@@ -211,7 +222,7 @@ grade abre a **Central**; a seta ao lado reúne os cinco formatos,
 Em **Monitoramento**, a ação alterna entre pausar e retomar. **Modo widget**, na Central, retorna ao
 flutuante mantendo o monitoramento. A saída também fica na bandeja. As duas
 interfaces dispensam botões de minimizar, maximizar e fechar.
-O menu **Posição do widget**, na Central, e o seletor do widget permitem escolher
+O menu **Visualizações**, na Central, e o seletor do widget permitem escolher
 diretamente mini, compacto, lateral esquerda, lateral direita ou barra superior.
 Passe o mouse pela borda esquerda, direita ou superior do widget para revelar a
 faixa de encaixe. A seta leva, respectivamente, à barra lateral direita,

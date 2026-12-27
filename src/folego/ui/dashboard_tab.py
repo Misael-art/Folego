@@ -14,12 +14,14 @@ display and reusable by the tray tooltip.
 import re
 from dataclasses import replace
 
-from PySide6.QtCore import QRectF, Qt, Slot
-from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
+from PySide6.QtCore import QEasingCurve, QRectF, Qt, Slot, QVariantAnimation
+from PySide6.QtGui import QColor, QGuiApplication, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QProgressBar,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from . import title_signal
+from .desktop_preferences import TASKBAR_VIEW, WIDGET_VIEWS
+from .title_signal import VERDICT, headroom_pct
 from .theme import TOKENS
 from ..core import health
 from ..core.snapshot import ERROR, MISSING, PARTIAL
@@ -40,46 +42,51 @@ OPERATION_LABEL = {
 HISTORY_STAMP = re.compile(r"\d{2}/\d{2} \d{2}:\d{2}:\d{2}|data inválida")
 
 
-VERDICT = {health.GREEN: ("Saudável", 'ok'), health.YELLOW: ("Atenção", 'warning'),
-           health.RED: ("Crítico", 'danger'), health.UNKNOWN: ("Desconhecido", 'muted')}
-
-
-def headroom_pct(snapshot) -> int | None:
-    """Smallest free share among memory, swap and the fullest watched tmpfs; None without data."""
-    if not snapshot.swap_known:
-        return None
-    shares = []
-    if snapshot.mem is not None and snapshot.mem.mem_total_kb:
-        shares.append(snapshot.mem.mem_available_kb / snapshot.mem.mem_total_kb)
-    if snapshot.swap_known and snapshot.swap_total_kb:
-        shares.append(1 - snapshot.swap_used_kb / snapshot.swap_total_kb)
-    measured = [v for v in snapshot.tmpfs if v.quality == "ok" and v.total_bytes]
-    if measured:
-        shares.append(1 - max(v.used_frac for v in measured))
-    return round(max(0.0, min(shares)) * 100) if shares else None
-
-
 def usage_level(used_frac: float, *, warning: float, critical: float) -> str:
     return "crítico" if used_frac >= critical else "atenção" if used_frac >= warning else "ok"
 
 
 class HealthGauge(QWidget):
-    """Static ring showing the smallest available share across resources."""
+    """Animate only the arc. The reading and its severity always change immediately."""
 
     def __init__(self, parent=None, *, compact: bool = False):
         super().__init__(parent)
         self._compact = compact
         self.setMinimumSize(*((72, 72) if compact else (136, 136)))
         self.value: int | None = None
+        self._arc = 0.0
+        self._transition = QVariantAnimation(self)
+        self._transition.setDuration(240)
+        self._transition.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._transition.valueChanged.connect(self._draw_value)
         self.verdict, self._color_role = VERDICT[health.UNKNOWN]
         self.setAccessibleName("Folga dos recursos")
         self._sync_accessible()
 
     def set_state(self, value: int | None, level: str) -> None:
+        verdict, role = VERDICT.get(level, VERDICT[health.UNKNOWN])
+        if (self.value, self.verdict) == (value, verdict):
+            return
+        self._transition.stop()
+        if self.isVisible() and self.value is not None and value is not None and self.value != value:
+            self._transition.setStartValue(self._arc)
+            self._transition.setEndValue(float(value))
+            self._transition.start()
+        else:
+            self._arc = float(value or 0)
         self.value = value
-        self.verdict, self._color_role = VERDICT.get(level, VERDICT[health.UNKNOWN])
+        self.verdict, self._color_role = verdict, role
         self._sync_accessible()
         self.update()
+
+    def _draw_value(self, value):
+        self._arc = value
+        self.update()
+
+    def hideEvent(self, event):
+        self._transition.stop()
+        self._arc = float(self.value or 0)
+        super().hideEvent(event)
 
     @property
     def color(self):
@@ -101,10 +108,21 @@ class HealthGauge(QWidget):
         painter.setPen(track)
         painter.drawArc(rect, 225 * 16, -270 * 16)
         if self.value is not None:
-            arc = QPen(QColor(self.color), ring)
+            gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
+            gradient.setColorAt(0, QColor(self.color))
+            gradient.setColorAt(1, QColor(getattr(TOKENS, self._color_role)))
+            arc = QPen(gradient, ring)
             arc.setCapStyle(Qt.PenCapStyle.RoundCap)
             painter.setPen(arc)
-            painter.drawArc(rect, 225 * 16, int(-270 * 16 * self.value / 100))
+            sweep = int(-270 * 16 * self._arc / 100)
+            painter.drawArc(rect, 225 * 16, sweep)
+            painter.save()
+            painter.translate(rect.center())
+            painter.rotate(-225 - sweep / 16)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(TOKENS.surface))
+            painter.drawEllipse(QRectF(side / 2 - ring / 4, -ring / 4, ring / 2, ring / 2))
+            painter.restore()
         painter.setPen(QColor(TOKENS.text))
         font = painter.font()
         scale = 1.2 if self._compact else 2
@@ -142,11 +160,13 @@ class ResourceCard(QFrame):
         self.detail = QLabel("aguardando amostra")
         self.detail.setObjectName("why")
         self.detail.setWordWrap(True)
+        self.detail.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         self.setAccessibleName(title)
         layout = QVBoxLayout(self)
         layout.setSpacing(6)
-        for widget in (self.title, self.value, self.bar, self.detail):
+        for widget in (self.title, self.value, self.bar):
             layout.addWidget(widget)
+        layout.addWidget(self.detail, 1)
 
     def set_value(self, used_frac: float | None, level: str, detail: str) -> None:
         if used_frac is None:
@@ -207,7 +227,7 @@ class SuggestionRow(QWidget):
 
 class DashboardTab(QWidget):
     def __init__(self, *, on_jump=None, thresholds: title_signal.Thresholds | None = None,
-                 on_widget=None, on_mini=None, parent=None):
+                 on_widget=None, on_mini=None, on_taskbar=None, parent=None):
         super().__init__(parent)
         self._jump = on_jump or (lambda target: None)
         self._on_widget = on_widget
@@ -299,7 +319,7 @@ class DashboardTab(QWidget):
         # topo: medidor + veredito + uma ação principal
         self.gauge = HealthGauge()
         self.details.setObjectName("why")
-        self.primary_button = QPushButton("Tudo dentro do orçamento")
+        self.primary_button = QPushButton("Aguardando dados válidos")
         self.primary_button.setObjectName("primary")
         self.primary_button.setEnabled(False)
         self.primary_button.setAccessibleName("Ir para a recomendação mais urgente")
@@ -316,28 +336,38 @@ class DashboardTab(QWidget):
         hero_text.addWidget(self.verdict_line)
         hero_text.addLayout(summary)
         hero_text.addStretch(1)
-        self.widget_button = QPushButton("Widget flutuante")
+        widget_labels = dict(WIDGET_VIEWS)
+        self.widget_button = QPushButton(widget_labels["compact"])
         self.widget_button.setObjectName("pill")
-        self.widget_button.setAccessibleName("Recolher para o widget flutuante e a bandeja")
-        self.widget_button.setToolTip("Minimiza para a bandeja e mostra um widget compacto que não pega o foco")
+        self.widget_button.setAccessibleName("Recolher para o widget compacto")
+        self.widget_button.setToolTip("Acompanhar os recursos no widget compacto e recolher a Central")
         self.widget_button.setVisible(on_widget is not None)
         if on_widget is not None:
             self.widget_button.clicked.connect(on_widget)
-        self.mini_button = QPushButton("Mini horizontal")
+        self.mini_button = QPushButton(widget_labels["mini"])
         self.mini_button.setObjectName("pill")
         self.mini_button.setAccessibleName("Recolher para o mini-widget horizontal")
         self.mini_button.setToolTip("Mostra a barra horizontal com os indicadores essenciais")
         self.mini_button.setVisible(on_mini is not None)
         if on_mini is not None:
             self.mini_button.clicked.connect(on_mini)
+        self.taskbar_button = QPushButton(TASKBAR_VIEW[1])
+        self.taskbar_button.setObjectName("pill")
+        self.taskbar_button.setAccessibleName("Minimizar e acompanhar os recursos na barra de tarefas")
+        self.taskbar_button.setToolTip(
+            "Minimizar com indicador e leituras no título. Em painéis só com ícones, consulte a bandeja.")
+        self.taskbar_button.setVisible(on_taskbar is not None)
+        if on_taskbar is not None:
+            self.taskbar_button.clicked.connect(on_taskbar)
         widget_choices = QVBoxLayout()
         widget_choices.setSpacing(5)
         widget_choices.addWidget(self.widget_button)
         widget_choices.addWidget(self.mini_button)
+        widget_choices.addWidget(self.taskbar_button)
         widget_choices.addStretch(1)
-        hero = QFrame()
-        hero.setObjectName("hero")
-        hero_layout = QHBoxLayout(hero)
+        self.hero = QFrame()
+        self.hero.setObjectName("hero")
+        hero_layout = QHBoxLayout(self.hero)
         hero_layout.addWidget(self.gauge, 0)
         hero_layout.addLayout(hero_text, 1)
         hero_layout.addLayout(widget_choices)
@@ -349,11 +379,13 @@ class DashboardTab(QWidget):
         grid.setSpacing(10)
         for index, card in enumerate(self.cards.values()):
             grid.addWidget(card, 0, index)
+            grid.setColumnStretch(index, 1)
 
         recommendations = QLabel("Recomendações")
         recommendations.setObjectName("section")
         self.no_recommendations = QLabel("Nenhuma recomendação agora: os recursos estão dentro do orçamento.")
         self.no_recommendations.setObjectName("why")
+        self.no_recommendations.setWordWrap(True)
         activity_title = QLabel("Atividade recente")
         activity_title.setObjectName("section")
         activity = QFrame()
@@ -389,7 +421,7 @@ class DashboardTab(QWidget):
         content = QWidget()
         layout = QVBoxLayout(content)
         layout.setSpacing(12)
-        layout.addWidget(hero)
+        layout.addWidget(self.hero)
         layout.addLayout(grid)
         layout.addWidget(recommendations)
         layout.addWidget(self.no_recommendations)
@@ -411,41 +443,37 @@ class DashboardTab(QWidget):
                       thumbnails_kb: int | None = None,
                       extra_notes=(), pressure_status=(), signal=None,
                       last_operation: str = ""):
-        signal = signal or title_signal.compute(snapshot, self._thresholds)
-        if signal.report is not None and signal.report.stale:
+        signal = signal or title_signal.compute(snapshot, self._thresholds, pressure_status=pressure_status)
+        if not signal.readable:
             self.invalidate_health(signal)
             if last_operation:
                 self.show_operation(last_operation)
             return
-        verdict = VERDICT.get(signal.level, VERDICT[health.UNKNOWN])[0]
+        verdict, role = VERDICT.get(signal.level, VERDICT[health.UNKNOWN])
+        self._set_hero_role(role)
         heading = 'Coleta indisponível' if signal.level == health.UNKNOWN else verdict
         self.headline.setText(f'FÔLEGO {signal.emoji} · {heading}')
         self.headline.setToolTip(signal.text)
-        self._show_summary(snapshot)
+        readings = title_signal.readings(snapshot)
+        self._show_summary(snapshot, readings)
         reasons = signal.report.reasons if signal.report else ()
         thermal = next((reason for reason in reasons if reason.code in (
             'thermal_critical', 'thermal_high', 'thermal_near_limit')), None)
         notices = [reason.message for reason in reasons
                    if reason is thermal or reason.code in ('runtime_critical', 'tmpfs_inodes_exhausted')]
+        notices.extend(signal.notices)
         if signal.level == health.UNKNOWN and not notices:
             notices.append(signal.text)
-        pressure_names = {"cpu": "CPU", "memory": "memória", "io": "disco/I/O"}
-        for item in pressure_status:
-            name = pressure_names.get(item.get("kind"), "recurso")
-            if item.get("state") == "high":
-                notices.append(f"Espera sustentada de {name}: PSI 60 s em {item['value']}%. Revise as tarefas na aba Disco.")
-            elif item.get("state") == "unknown":
-                notices.append(f"PSI de {name} indisponível após alerta; o risco ainda não foi reavaliado.")
         self.hero_alert.setText('\n'.join(dict.fromkeys(notices)))
         self.hero_alert.setVisible(bool(notices))
-        self.details.setText(self._details(snapshot))
+        self.details.setText(self._details(snapshot, readings))
         headroom = headroom_pct(snapshot)
         self.gauge.set_state(headroom, signal.level)
         self.verdict_line.setText(
             "A menor folga entre memória, swap e temporários." if headroom is not None
             else "Aguardando dados de memória, swap e temporários.")
-        self._show_cards(snapshot)
-        self.resources.setText(self._resources(snapshot))
+        self._show_cards(snapshot, readings)
+        self.resources.setText(self._resources(snapshot, readings))
         if last_operation:
             self.show_operation(last_operation)
         suggestions = suggest(snapshot, orphan_count=orphan_count, thumbnails_kb=thumbnails_kb)
@@ -453,22 +481,20 @@ class DashboardTab(QWidget):
             suggestions = tuple(replace(item, text=thermal.message) if item.id == 'thermal' else item
                                 for item in suggestions)
         self._sync_rows(suggestions)
-        self._show_empty_state(signal, unavailable=bool(snapshot.errors))
-
         notes = [f"não foi possível ler: {e}" for e in snapshot.errors]
         for quality in snapshot.sources:
             if quality.status in (ERROR, PARTIAL):
                 notes.append(f"{quality.name} {quality.status}: {quality.detail}")
             elif quality.status == MISSING and quality.name in ("meminfo", "processes", "swaps"):
                 notes.append(f"{quality.name} missing: {quality.detail}")
+        self._show_empty_state(signal, unavailable=bool(notes))
         if signal.report is not None:
             for reason in signal.report.reasons:
                 if reason.code in ("snapshot_stale", "hysteresis") or \
                         reason.severity == "critico":
                     notes.append(reason.message)
-        if not self.rows and not notes:
-            notes.append("nada a sugerir: memória, pressão, zram e Edge estão "
-                         "dentro do orçamento")
+        if not self.rows and not notes and signal.level == health.GREEN:
+            notes.append("nada a sugerir para os recursos observados")
         notes.extend(extra_notes)
         self.status.setText(" · ".join(notes))
 
@@ -505,7 +531,15 @@ class DashboardTab(QWidget):
             self.no_recommendations.setText(message)
             self.primary_button.setText(button)
 
+    def _set_hero_role(self, role):
+        if self.hero.property("level") != role:
+            self.hero.setProperty("level", role)
+            self.hero.style().unpolish(self.hero)
+            self.hero.style().polish(self.hero)
+            self.hero.update()
+
     def invalidate_health(self, signal):
+        self._set_hero_role("muted")
         heading = signal.unavailable_label or "Coleta indisponível"
         self.headline.setText(f'FÔLEGO ⚪ · {heading}')
         self.headline.setToolTip(signal.text)
@@ -523,34 +557,35 @@ class DashboardTab(QWidget):
         self._sync_rows(())
         self._show_empty_state(signal, unavailable=True)
 
-    def _show_summary(self, snapshot):
+    def _show_summary(self, snapshot, readings):
         values = self.summary_values
-        if snapshot.mem is None or snapshot.mem.mem_total_kb <= 0:
-            for label in values.values():
-                label.setText('—')
+        rss = snapshot.measured_self_rss_kb
+        values['application'].setText(f'{rss // title_signal.KB} MB' if rss is not None else '—')
+        if readings.memory is None:
+            values['available'].setText('—')
+            values['used'].setText('—')
             return
-        total, available = snapshot.mem.mem_total_kb, snapshot.mem.mem_available_kb
+        total, available = readings.memory.mem_total_kb, readings.memory.mem_available_kb
         gb = lambda value: title_signal.fmt1(value / title_signal.MB) + ' GB'
         values['available'].setText(gb(available))
         values['used'].setText(f'{gb(total - available)} de {gb(total)}')
-        values['application'].setText(f'{snapshot.self_rss_kb // title_signal.KB} MB')
 
-    def _show_cards(self, snapshot) -> None:
+    def _show_cards(self, snapshot, readings) -> None:
         cards, t = self.cards, self._thresholds
-        if snapshot.mem is None:
+        if readings.memory is None:
             cards["memoria"].set_value(None, "ok", "sem meminfo")
         else:
-            total, avail = snapshot.mem.mem_total_kb, snapshot.mem.mem_available_kb
-            used = 1 - avail / max(1, total)
-            level = ("crítico" if 1 - used < t.red_available_frac else
-                     "atenção" if 1 - used < t.yellow_available_frac else "ok")
-            cards["memoria"].set_value(used, level, f"{level} · {title_signal.fmt1(avail / title_signal.MB)} GB livres "
+            total, avail = readings.memory.mem_total_kb, readings.memory.mem_available_kb
+            level = ("crítico" if avail / total < t.red_available_frac else
+                     "atenção" if avail / total < t.yellow_available_frac else "ok")
+            cards["memoria"].set_value(readings.memory_used, level,
+                                       f"{level} · {title_signal.fmt1(avail / title_signal.MB)} GB livres "
                                        f"de {title_signal.fmt1(total / title_signal.MB)} GB")
-        if snapshot.cpu_busy_frac is None:
+        if readings.cpu is None:
             cards["cpu"].set_value(None, "ok", "delta ainda não disponível")
         else:
-            level = usage_level(snapshot.cpu_busy_frac, warning=.75, critical=.95)
-            cards["cpu"].set_value(snapshot.cpu_busy_frac, level, f"{level} · {snapshot.cpu_count} cpu(s)")
+            level = usage_level(readings.cpu, warning=.75, critical=.95)
+            cards["cpu"].set_value(readings.cpu, level, f"{level} · {snapshot.cpu_count} cpu(s)")
         if not snapshot.swap_known:
             quality = snapshot.source("swaps")
             cards["swap"].set_value(None, "unknown",
@@ -595,14 +630,13 @@ class DashboardTab(QWidget):
             f"automação: modo {mode} · preset {preset} · {state} · {grants} · "
             "somente leitura; execução real desligada nesta versão")
 
-    def _resources(self, snapshot) -> str:
+    def _resources(self, snapshot, readings) -> str:
         """One line per resource, in words; colour is never the only signal."""
         parts = []
-        if snapshot.mem is None:
+        if readings.memory is None:
             parts.append("memória: sem dados")
         else:
-            avail_frac = (snapshot.mem.mem_available_kb /
-                          max(1, snapshot.mem.mem_total_kb))
+            avail_frac = readings.memory.mem_available_kb / readings.memory.mem_total_kb
             if avail_frac < self._thresholds.red_available_frac:
                 level = "crítico"
             elif avail_frac < self._thresholds.yellow_available_frac:
@@ -617,17 +651,20 @@ class DashboardTab(QWidget):
             for volume in snapshot.tmpfs:
                 if volume.quality != "ok":
                     parts.append(f"{volume.path}: capacidade desconhecida ({volume.error})")
+                    continue
                 if volume.is_runtime and (volume.used_frac >= .9 or
                         (volume.inodes_total > 0 and volume.inodes_avail == 0)):
                     parts.append("Runtime da sessão crítico — aplicativos podem não abrir")
-            worst = max(snapshot.tmpfs, key=lambda volume: volume.used_frac)
-            parts.append(f"tmpfs {worst.path}: {worst.used_frac * 100:.0f}% usado")
+            worst = max((v for v in snapshot.tmpfs if v.quality == "ok" and v.total_bytes),
+                        key=lambda volume: volume.used_frac, default=None)
+            if worst is not None:
+                parts.append(f"tmpfs {worst.path}: {worst.used_frac * 100:.0f}% usado")
         else:
             parts.append("tmpfs: sem volume observado")
-        if snapshot.cpu_busy_frac is None:
+        if readings.cpu is None:
             parts.append("cpu: delta ainda não disponível")
         else:
-            parts.append(f"cpu: {snapshot.cpu_busy_frac * 100:.0f}% em uso")
+            parts.append(f"cpu: {readings.cpu:.0%} em uso")
         if snapshot.procs:
             parts.append(f"processos: {len(snapshot.procs)} observados")
         qualities = snapshot.sources
@@ -697,33 +734,36 @@ class DashboardTab(QWidget):
         if clipboard is not None:
             clipboard.setText(self.diagnostic_text())
 
-    def _details(self, snapshot) -> str:
-        if snapshot.mem is None:
-            return "coleta sem meminfo"
-        total = snapshot.mem.mem_total_kb
-        avail = snapshot.mem.mem_available_kb
-        parts = [f"usada {title_signal.fmt1((total - avail) / title_signal.MB)} GB / "
-                 f"{title_signal.fmt1(total / title_signal.MB)} GB",
-                 f"livre {title_signal.fmt1(avail / title_signal.MB)} GB",
-                 f"app {snapshot.self_rss_kb // title_signal.KB} MB"]
-        if (snapshot.battery is not None and snapshot.source('battery').status == 'ok'
-                and not snapshot.is_stale(self._thresholds.stale_after_s)):
+    def _details(self, snapshot, readings) -> str:
+        def confirmed(name):
+            return not snapshot.sources or snapshot.source(name).status == 'ok'
+
+        if readings.memory is None:
+            parts = ["coleta sem meminfo"]
+        else:
+            total, avail = readings.memory.mem_total_kb, readings.memory.mem_available_kb
+            parts = [f"usada {title_signal.fmt1((total - avail) / title_signal.MB)} GB / "
+                     f"{title_signal.fmt1(total / title_signal.MB)} GB",
+                     f"livre {title_signal.fmt1(avail / title_signal.MB)} GB"]
+        rss = snapshot.measured_self_rss_kb
+        if rss is not None:
+            parts.append(f"app {rss // title_signal.KB} MB")
+        if readings.battery is not None:
             from ..core.battery_alerts import remaining_text
-            battery = snapshot.battery
+            battery = readings.battery
             estimate = remaining_text(battery.remaining_s) if battery.status == 'Discharging' else ''
             parts.append(f"bateria {battery.percent}%" +
                          (f" · ~{estimate} restantes" if estimate else ''))
-        if snapshot.cpu_busy_frac is not None:
-            parts.append(f"cpu {snapshot.cpu_busy_frac * 100:.0f}% de "
-                         f"{snapshot.cpu_count} cpu(s)")
-        if snapshot.temperature_c is not None:
+        if readings.cpu is not None:
+            parts.append(f"cpu {readings.cpu:.0%} de {snapshot.cpu_count} cpu(s)")
+        if readings.temperature is not None:
             source = "ACPI" if snapshot.temperature_sensor == "acpitz" else snapshot.temperature_sensor
-            parts.append(f"{source or 'sensor térmico'} {snapshot.temperature_c:g} °C")
+            parts.append(f"{source or 'sensor térmico'} {readings.temperature:g} °C")
             if snapshot.thermal_passive_c is not None:
                 parts.append(f"limite passivo {snapshot.thermal_passive_c:g} °C")
         parts.append(f"cooler {snapshot.fan_rpm} RPM" if snapshot.fan_rpm is not None
                      else "cooler RPM indisponível")
-        if snapshot.zram is not None:
+        if snapshot.zram is not None and confirmed("zram"):
             parts.append("zram usado "
                          f"{title_signal.fmt1(snapshot.zram.mem_used_total_kb / title_signal.KB)} MB"
                          f" · comprimido "
@@ -734,19 +774,20 @@ class DashboardTab(QWidget):
             pct = snapshot.swap_used_kb * 100 // snapshot.swap_total_kb
             parts.append(f"zram/swap {title_signal.fmt1(snapshot.swap_used_kb / title_signal.MB)} GB "
                          f"({pct}%)")
-        if snapshot.pressure_memory:
+        pressure = snapshot.measured_memory_pressure
+        if pressure:
             parts.append(f"psi/memória avg10 "
-                         f"{snapshot.pressure_memory.some_avg10:.1f}".replace(".", ","))
-            if snapshot.pressure_memory.full_avg10 is not None:
+                         f"{pressure.some_avg10:.1f}".replace(".", ","))
+            if pressure.full_avg10 is not None:
                 parts.append(f"psi/full "
-                             f"{snapshot.pressure_memory.full_avg10:.1f}".replace(".", ","))
-        if snapshot.pressure_cpu:
+                             f"{pressure.full_avg10:.1f}".replace(".", ","))
+        if snapshot.pressure_cpu and confirmed("pressure_cpu"):
             parts.append(f"psi/cpu avg60 {snapshot.pressure_cpu.some_avg60:.1f}".replace(".", ","))
-        if snapshot.pressure_io:
+        if snapshot.pressure_io and confirmed("pressure_io"):
             parts.append(f"psi/io avg60 {snapshot.pressure_io.some_avg60:.1f}".replace(".", ","))
-        if snapshot.load:
+        if snapshot.load and confirmed("loadavg"):
             parts.append(f"load 1m {snapshot.load.one:.2f}".replace(".", ","))
-        if snapshot.apps:
+        if snapshot.processes_known and snapshot.apps:
             parts.append("top apps (RSS estimado) " + ", ".join(
                 f"{a.group} {a.rss_kb // title_signal.KB} MB" for a in snapshot.apps[:5]))
         if snapshot.ts_iso:

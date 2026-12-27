@@ -15,7 +15,7 @@ from collections import deque
 from concurrent.futures import Future
 
 from PySide6.QtGui import QGuiApplication, QKeySequence, QPainter, QPainterPath, QShortcut
-from PySide6.QtCore import QRectF, QSize, QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QRectF, QSize, QTimer, Qt, Signal
 from PySide6.QtWidgets import (QMainWindow, QStyle, QStyleOptionTab, QStylePainter, QTabBar,
                               QTabWidget, QFrame, QHBoxLayout, QLabel, QPushButton,
                               QToolButton, QMenu)
@@ -23,7 +23,8 @@ from PySide6.QtWidgets import (QMainWindow, QStyle, QStyleOptionTab, QStylePaint
 from .deck_selector import DeckButton
 from . import desktop_caps, title_signal
 from .compact import CompactWindow
-from .desktop_preferences import WIDGET_VIEWS, startup_view
+from .desktop_preferences import TASKBAR_VIEW, startup_view
+from .view_menu import ThemeMenu, taskbar_action, widget_actions
 from .dashboard_tab import DashboardTab
 from .disk_tab import DiskTab, plan_argv
 from .orphans_panel import OrphansPanel
@@ -41,7 +42,7 @@ from .desktop_shortcuts import DesktopController
 from .screen_energy import ScreenEnergy
 from ..actions.power_profile_guard import PowerProfileGuard
 from .. import audit_profile
-from .theme import TOKENS, _background_color, set_control_icon, prepare_surface
+from .theme import TOKENS, _background_color, on_theme_change, set_control_icon, prepare_surface
 from ..core import health
 from ..core.battery_alerts import (BatteryAlertTracker, ExternalPowerTracker,
                                    VoltageSagNotice, power_supply_status, voltage_level)
@@ -59,8 +60,10 @@ from ..orchestration.history import HistoryReader
 TABS = (("central", "dashboard"), ("ajustes", "tunings"),
         ("desempenho", "performance"), ("órfãos", "orphans"), ("disco", "disk"), ("temporários", "tmpfs"), ("acessibilidade", "accessibility"),
         ("auditoria", "audit"), ("prompts", "custom_prompts"), ("opções", "options"))
-JUMPS = {"memoria": "performance", "ajustes": "tunings", "orfaos": "orphans",
-         "disco": "disk", "saude_host": "disk", "tmpfs": "tmpfs", "accessibility": "accessibility"}
+JUMPS = {"central": "dashboard", "opcoes": "options", "prompts": "custom_prompts",
+         "memoria": "performance", "ajustes": "tunings", "orfaos": "orphans",
+         "disco": "disk", "saude_host": "disk", "tmpfs": "tmpfs",
+         "accessibility": "accessibility", "auditoria": "audit"}
 AUDIT_TAB_TIP = ("Indisponível no Modo Auditor, que só observa o host. "
                  "Para usar, desligue o Modo Auditor em Opções.")
 NOTICE_MS = 8000
@@ -135,6 +138,7 @@ class MainWindow(QMainWindow):
                  host_guard_factory=None, power_guard=None, audit_recorder=None,
                  crash_evidence=None):
         super().__init__()
+        self._wayland_taskbar = False
         self.setObjectName('mainWindow')
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
         prepare_surface(self)
@@ -185,6 +189,10 @@ class MainWindow(QMainWindow):
         self._started = False
         self._last_signal = None
         self._collection_error = ""
+        self._pending_central = False
+        self._process_reading_valid = False
+        self._last_candidates = ()
+        self._awaiting_resume = False
         self.ai_monitor = AIMonitor(self)
         self._battery_alerts = BatteryAlertTracker()
         self._voltage_notice = VoltageSagNotice()
@@ -202,7 +210,8 @@ class MainWindow(QMainWindow):
 
         self.dashboard = DashboardTab(on_jump=self.jump_to, thresholds=self._thresholds,
                                       on_widget=self.enter_widget_mode,
-                                      on_mini=lambda: self._show_widget_position('mini'))
+                                      on_mini=lambda: self.show_widget_view('mini'),
+                                      on_taskbar=self.show_taskbar)
         self._widget_confirm = confirm_fn or self._ask_widget_rule
         self._show_automation_state()
         self.tunings = TuningsTab(jobs=self._jobs, confirm_fn=confirm_fn)
@@ -313,9 +322,19 @@ class MainWindow(QMainWindow):
         self._notice_timer = QTimer(self)
         self._notice_timer.setSingleShot(True)
         self._notice_timer.setInterval(NOTICE_MS)
-        self._notice_timer.timeout.connect(self.restriction_notice.hide)
+        self._notice_timer.timeout.connect(self._hide_notice)
         header.addWidget(self.restriction_notice)
         header.addStretch(1)
+        self.status_button = QToolButton()
+        self.status_button.setObjectName("liveStatus")
+        self.status_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.status_button.setIconSize(QSize(22, 22))
+        self.status_button.setText('Aguardando leitura')
+        self.status_button.setAccessibleName('Ver saúde dos recursos na Central')
+        self.status_button.setToolTip('Abrir a Central')
+        self.status_button.clicked.connect(lambda: self.jump_to('central'))
+        self.windowIconChanged.connect(self.status_button.setIcon)
+        header.addWidget(self.status_button)
         self.control_button = QToolButton()
         self.control_button.setObjectName('windowControls')
         self.control_button.setFixedSize(32, 32)
@@ -325,11 +344,14 @@ class MainWindow(QMainWindow):
         self.control_button.setToolTip('Controles do Fôlego')
         self.control_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.control_menu = QMenu(self.control_button)
+        self.widget_position_menu = self.control_menu.addMenu('Visualizações')
+        widget_actions(self.widget_position_menu, self.show_widget_view)
+        taskbar_action(self.control_menu, self)
+        self.theme_menu = ThemeMenu(self.control_menu, self._show_notice)
+        self.control_menu.addMenu(self.theme_menu)
+        self.pause_action = self.control_menu.addAction('Pausar monitoramento', self.toggle_pause)
+        self.control_menu.addSeparator()
         self.control_menu.addAction('Sair do Fôlego', self.quit)
-        self.widget_position_menu = self.control_menu.addMenu('Posição do widget')
-        for mode, label in WIDGET_VIEWS:
-            self.widget_position_menu.addAction(
-                label, lambda checked=False, target=mode: self._show_widget_position(target))
         self.control_button.setMenu(self.control_menu)
         self.deck_button = DeckButton(self)
         header.addWidget(self.deck_button)
@@ -340,6 +362,7 @@ class MainWindow(QMainWindow):
         from .desktop_notices import DesktopNotices
         self._desktop_notices = DesktopNotices(self)
         self.tray = Tray(self, thresholds=self._thresholds, send_notice=self._desktop_notices.send)
+        on_theme_change(self, self.tray.refresh_theme)
         self.ai_monitor.alerts.deliveries_observed.connect(self.tray.show_agent_deliveries)
         self.ai_monitor.alerts.accounts_observed.connect(self.tray.show_account_events)
         # atalhos locais da aplicação (não dependem de portal global do Wayland)
@@ -395,10 +418,27 @@ class MainWindow(QMainWindow):
         # Host scans can take seconds under concurrent builds. Keep the UI
         # responsive and leave idle time between scans; the incident recorder
         # still writes at its own 15 s cadence.
-        self._poller = Poller(collect_fn=collect_fn, interval_s=5.0, offload=True)
-        self._poller.snapshot_ready.connect(self.apply_snapshot)
+        def collect():
+            snapshot = collect_fn()
+            # Session/exclusion stores can wait on file locks. Read alongside the
+            # scan, never in a paint/navigation callback, and publish one result.
+            protection = None if self._audit_restricted else self._read_protection()
+            return snapshot, protection
+
+        self._poller = Poller(collect_fn=collect, interval_s=5.0, offload=True, discard_on_pause=True)
+        self._poller.snapshot_ready.connect(self._collected)
         self._poller.error.connect(self.show_error)
-        self._poller.start()
+        if not self._paused:
+            self._poller.resume()
+
+    def _collected(self, result):
+        snapshot, protection = result
+        if self._paused or self._quitting:
+            return
+        if protection is None and not self._audit_restricted:
+            self._poller.request()
+            return
+        self.apply_snapshot(snapshot, protection=protection)
 
     def _record_audit(self):
         from dataclasses import replace
@@ -414,6 +454,8 @@ class MainWindow(QMainWindow):
         previously_restricted = self._profile is not None and self._audit_restricted
         self._profile = result
         self._audit_restricted = result["enabled"] is not False
+        if self._audit_restricted:
+            self._invalidate_processes()
         self.brand.setText("FÔLEGO · AUDITOR" if result["enabled"] is True else "FÔLEGO")
         self.options.show_audit_profile(result)
         self.audit.show_profile(result)
@@ -426,7 +468,7 @@ class MainWindow(QMainWindow):
             self.tabs.setTabToolTip(self.tabs.indexOf(page), AUDIT_TAB_TIP if self._audit_restricted else "")
         if not self._audit_restricted:
             self._notice_timer.stop()
-            self.restriction_notice.hide()
+            self._hide_notice()
         if not self._started:
             return
         if self._audit_restricted:
@@ -521,7 +563,7 @@ class MainWindow(QMainWindow):
         report = (power_supply_status(self._last_snapshot, now_mono=now_mono)
                   if self._last_snapshot is not None else
                   {'state': 'unknown', 'message': 'Alimentação aguardando leitura.'})
-        if self._paused or self._collection_error:
+        if self._paused or self._collection_error or self._awaiting_resume:
             report = {'state': 'unknown',
                       'message': 'Alimentação desconhecida · monitoramento pausado ou coleta indisponível.'}
         state = self._power_state
@@ -657,11 +699,11 @@ class MainWindow(QMainWindow):
         from .workers import Poller
         observer = self._host_guard_factory()
         self._host_guard_poller = Poller(observer.observe, interval_s=300,
-                                         offload=True, parent=self)
+                                         offload=True, parent=self, discard_on_pause=True)
         self._host_guard_poller.snapshot_ready.connect(self._show_host_report)
         self._host_guard_poller.error.connect(self._show_host_error)
-        self._host_guard_poller.start()
-        self._host_guard_poller.request()
+        if not self._paused:
+            self._host_guard_poller.resume()
 
     def _request_host_guard(self):
         if self._paused:
@@ -734,9 +776,9 @@ class MainWindow(QMainWindow):
                 error=error)
 
     def show_error(self, message: str):
-        self._collection_error = message
-        self.disk.show_thermal({"state": "unknown", "reason": f"falha de coleta: {message}"})
-        self.dashboard.status.setText(f"⚠ última falha de coleta: {message}")
+        if self._paused or self._quitting:
+            return
+        self._collection_error = message or "causa desconhecida"
         self._refresh_freshness()
 
     def _freshness_tick(self):
@@ -758,40 +800,68 @@ class MainWindow(QMainWindow):
         """
         snapshot = self._last_snapshot
         self._show_power_status(now_mono=now_mono)
-        if snapshot is None and not (self._paused or self._collection_error):
-            return
         now = time.monotonic() if now_mono is None else now_mono
         if self._paused or self._collection_error:
             reason = ("monitoramento pausado; saúde não comprovada" if self._paused
                       else f"falha de coleta: {self._collection_error}")
             label = "Monitoramento pausado" if self._paused else "Coleta indisponível"
-            signal = title_signal.TitleSignal("unknown", "⚪", f"Fôlego ⚪ · {reason}",
-                                              unavailable_label=label)
-        elif snapshot.mono > 0 and snapshot.age_s(now) > self._thresholds.stale_after_s:
+            signal = title_signal.unavailable(label, reason)
+        elif self._awaiting_resume:
+            signal = title_signal.unavailable("Aguardando leitura", "aguardando nova leitura")
+        elif (snapshot is not None and snapshot.mono > 0
+              and snapshot.age_s(now) > self._thresholds.stale_after_s):
+            if self._last_signal and self._last_signal.report and self._last_signal.report.stale:
+                return
             signal = title_signal.compute(snapshot, self._thresholds, now_mono=now)
         else:
             return
-        if (self._compact is not None and snapshot is not None
-                and snapshot.is_stale(self._thresholds.stale_after_s, now)):
-            refresh_battery = getattr(self._compact, '_show_battery', None)
-            if refresh_battery is not None:
-                refresh_battery(snapshot, now_mono=now)
-        if self._last_signal is not None and signal.text == self._last_signal.text:
+        if signal == self._last_signal:
             return
-        self._last_signal = signal
-        self.setWindowTitle(signal.text)
+        self._pending_central = False
+        self._present_signal(signal)
+        self.disk.show_thermal({"state": "unknown", "reason": signal.unavailable_label})
         self.dashboard.invalidate_health(signal)
-        if self.tray.tray is not None and snapshot is not None:
-            self.tray.show_snapshot(snapshot, signal=signal)
-        if self._compact is not None and snapshot is not None:
-            self._compact.show_snapshot(snapshot, signal=signal)
-        elif self._compact is not None:
-            self._compact.signal_label.setText(signal.text)
-            self._compact.detail_label.setText("aguardando primeira amostra")
 
-    def apply_snapshot(self, snapshot):
+    def _invalidate_processes(self):
+        self._process_reading_valid = False
+        self._last_candidates = ()
+        self._tracker.reset()
+        self.orphans.invalidate_reading()
+
+    def _present_signal(self, signal):
+        if not signal.readable:
+            self._invalidate_processes()
+            self.tmpfs.invalidate_volumes(signal.unavailable_label)
+        self._last_signal = signal
+        self._update_title()
+        self.tray.show_snapshot(self._last_snapshot, signal=signal)
+        label = signal.unavailable_label or title_signal.VERDICT[signal.level][0]
+        text = f"{label}  ·  {signal.summary}" if signal.summary else label
+        self.status_button.setText(self.status_button.fontMetrics().elidedText(
+            text, Qt.TextElideMode.ElideRight, 390))
+        self.status_button.setAccessibleDescription(text)
+        self.status_button.setToolTip('\n'.join((signal.text, *signal.notices, 'Abrir a Central')))
+        if self._compact is not None and self._compact.isVisible():
+            self._compact.show_snapshot(self._last_snapshot, signal=signal)
+
+    def _update_title(self):
+        if self._last_signal is not None:
+            self.setWindowTitle(self._last_signal.panel_title if self._in_taskbar()
+                                else self._last_signal.text)
+
+    def _in_taskbar(self):
+        # xdg-toplevel has a minimize request but no matching minimized state.
+        # Qt can report WindowNoState while KWin still shows only the task entry.
+        return self._wayland_taskbar or self.isMinimized()
+
+    def apply_snapshot(self, snapshot, *, protection=None):
+        if self._paused or self._quitting:
+            return
         self._request_history()
+        if self._collection_error:
+            self.dashboard.status.clear()
         self._collection_error = ""
+        self._awaiting_resume = False
         battery = (snapshot.battery if not snapshot.is_stale(self._thresholds.stale_after_s)
                    and snapshot.source('battery').status == 'ok' else None)
         cue = self._battery_alerts.observe(battery)
@@ -803,12 +873,10 @@ class MainWindow(QMainWindow):
                   if snapshot.source('external_power').status == 'ok' else None)
         self._observe_power_profile(battery, online)
         power_notice = self._external_power_tracker.observe(snapshot)
-        if power_notice and not self._paused:
+        if power_notice:
             self.tray.show_power_warning(power_notice)
-        signal = title_signal.compute(snapshot, self._thresholds,
-                                      engine=self._health)
         self._last_snapshot = snapshot
-        if (self._audit_poller is not None and not self._paused
+        if (self._audit_poller is not None
                 and (self._profile["enabled"] is True or audit_profile.history_status()["enabled"] is True)):
             self._audit_poller.request()
         self._show_power_status()
@@ -816,10 +884,11 @@ class MainWindow(QMainWindow):
         thermal["frequency_low"] = snapshot.cpu_frequency_state == "low"
         self.disk.show_thermal(thermal)
         self.tray.show_thermal(thermal)
-        if not self._paused:
-            pressure_alert = self._pressure_alert_tracker.observe(snapshot)
-            if pressure_alert:
-                self.tray.show_pressure_alert(pressure_alert)
+        pressure_alert = self._pressure_alert_tracker.observe(snapshot)
+        if pressure_alert:
+            self.tray.show_pressure_alert(pressure_alert)
+        signal = title_signal.compute(snapshot, self._thresholds, engine=self._health,
+                                      pressure_status=self._pressure_alert_tracker.visible_status())
         level = {'danger': 1, 'critical': 2}.get(thermal.get('state'), 0)
         if not self._audit_restricted:
             # The request anticipates the cut from the held recent peak.
@@ -828,39 +897,68 @@ class MainWindow(QMainWindow):
         if level > self._screen_thermal_level:
             self._wake_screen()
         self._screen_thermal_level = level
-        self._last_signal = signal
-        self.setWindowTitle(signal.text)
-        candidates = ()
-        if not self._audit_restricted:
-            # Os predicados usam uma leitura por amostra, compartilhada pelos processos.
-            self._build_protection()
-            candidates = self._tracker.observe(snapshot)
-            if not self.isMinimized() and (not self.isHidden() or self.tray.tray is None):
-                self.orphans.show_candidates(candidates)
-                self.orphans.show_groups(group_targets(
-                    snapshot.procs, protected_fn=self._protection_reason))
-                self.orphans.show_investigation(active_investigation(
-                    snapshot, protected_fn=self._protection_reason))
-                self.orphans.show_protections(self._sessions_view, self._exclusions_view,
-                                              error=self._protect_default or "")
+        self._present_signal(signal)
+        if signal.readable:
+            self.tmpfs.observe_volumes(snapshot.tmpfs, snapshot.ts)
+            if not self._audit_restricted and snapshot.processes_known:
+                self._build_protection(protection)
+                self._last_candidates = self._tracker.observe(snapshot)
+                self._process_reading_valid = True
+            else:
+                self._invalidate_processes()
+        self._pending_central = True
+        if not self._in_taskbar() and (self.isVisible() or not self._started
+                                       and self.tray.tray is None and self._compact is None):
+            self._render_central()
+
+    def _render_central(self):
+        """Render the newest observation once; restoring a window is not a new poll."""
+        if not self._pending_central or self._quitting:
+            return
+        self._pending_central = False
+        snapshot = self._last_snapshot
+        if self._last_signal.readable:
+            self.tmpfs.render_volumes(snapshot.tmpfs, snapshot.ts,
+                                      quality=snapshot.source("tmpfs").status)
+        if self._process_reading_valid:
+            self.orphans.show_candidates(self._last_candidates)
+            self.orphans.show_groups(group_targets(
+                snapshot.procs, protected_fn=self._protection_reason))
+            self.orphans.show_investigation(active_investigation(
+                snapshot, protected_fn=self._protection_reason))
+            self.orphans.show_protections(self._sessions_view, self._exclusions_view,
+                                          error=self._protect_default or "")
         notes = tuple(note for note in (self._tray_note, self._web_mcp_note) if note)
         self.dashboard.show_snapshot(
-            snapshot, orphan_count=len(candidates),
+            snapshot, orphan_count=len(self._last_candidates),
             thumbnails_kb=self.disk.thumbnails_kb, extra_notes=notes,
-            pressure_status=(self._pressure_alert_tracker.visible_status()
-                             if not self._paused else ()),
-            signal=signal, last_operation=self._last_operation_text())
-        self.tmpfs.show_volumes(snapshot.tmpfs, ts=snapshot.ts,
-                               quality=snapshot.source("tmpfs").status)
-        if self.tray.tray is not None:
-            self.tray.show_snapshot(snapshot, signal=signal)
-        if self._compact is not None:
-            self._compact.show_snapshot(snapshot, signal=signal)
-            self._compact.set_operation(self._last_operation_text())
-            self._compact.set_paused(self._paused)
+            signal=self._last_signal, last_operation=self._last_operation_text())
 
-        if self._paused:
-            self._refresh_freshness()
+    def _restore_reading(self):
+        if self._in_taskbar() or not self.isVisible() or self._quitting:
+            return
+        self._refresh_freshness()
+        self._render_central()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._restore_reading()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if (event.type() == QEvent.Type.ActivationChange and self._wayland_taskbar
+                and self.isActiveWindow() and not self.isMinimized()):
+            self._wayland_taskbar = False
+        elif event.type() != QEvent.Type.WindowStateChange:
+            return
+        self._update_title()
+        self._restore_reading()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        if self.isHidden() and self._wayland_taskbar:
+            self._wayland_taskbar = False
+            self._update_title()
 
     def _last_operation_text(self) -> str:
         """Only cached text: widget updates never open or parse the journal."""
@@ -880,30 +978,35 @@ class MainWindow(QMainWindow):
         self._apply_history(f"histórico ilegível ({message}) — mutações não comprovadas")
 
     def _apply_history(self, text):
+        if self._history_text == text:
+            return
         self._history_text = text
         self.dashboard.show_operation(text)
-        if self._compact is not None:
+        if self._compact is not None and self._compact.isVisible():
             self._compact.set_operation(text)
 
     # ---------------------------------------------------------------- protection
 
-    def _build_protection(self):
-        """Carrega sessões/exclusões uma vez por amostra; falha fechado."""
+    def _read_protection(self):
+        try:
+            sessions = tuple(self._sessions.snapshot())
+        except SessionError as exc:
+            return (), (), f"registro de sessões ilegível: {exc}"
+        try:
+            return sessions, tuple(self._exclusions.list()), None
+        except ExclusionError as exc:
+            return sessions, (), f"exclusões ilegíveis: {exc}"
+
+    def _build_protection(self, protection=None):
+        """Share the same read-only protection inventory across all processes."""
         self._protect_sessions = {}
         self._protect_projects = {}
         self._protect_session_ids = {}
-        self._protect_exclusions = ()
-        self._protect_default = None
         self._protect_ready = True
-        self._sessions_view = ()
-        self._exclusions_view = ()
-        try:
-            sessions = self._sessions.snapshot()
-        except SessionError as exc:
-            self._protect_default = f"registro de sessões ilegível: {exc}"
-            return
-        self._sessions_view = tuple(sessions)
-        for session in sessions:
+        self._sessions_view, self._exclusions_view, self._protect_default = (
+            self._read_protection() if protection is None else protection)
+        self._protect_exclusions = self._exclusions_view
+        for session in self._sessions_view:
             key = (session.pid, session.starttime)
             if session.ended:
                 continue
@@ -914,11 +1017,6 @@ class MainWindow(QMainWindow):
                     f"({session.state})")
             if session.project:
                 self._protect_projects[key] = session.project
-        try:
-            self._protect_exclusions = tuple(self._exclusions.list())
-            self._exclusions_view = self._protect_exclusions
-        except ExclusionError as exc:
-            self._protect_default = f"exclusões ilegíveis: {exc}"
 
     def _protection_reason(self, proc):
         if not self._protect_ready:
@@ -957,23 +1055,53 @@ class MainWindow(QMainWindow):
             text = f"{title}: indisponível no Modo Auditor · toque para abrir Opções e desligá-lo"
         else:
             text = f"{title}: indisponível agora · toque para abrir Opções"
+        self._show_notice(text)
+
+    def _show_notice(self, text):
+        self.status_button.hide()
         self.restriction_notice.setText(text)
         self.restriction_notice.setToolTip(AUDIT_TAB_TIP if self._audit_restricted else "")
         self.restriction_notice.show()
         self._notice_timer.start()
 
+    def _hide_notice(self):
+        self.restriction_notice.hide()
+        self.status_button.show()
+
     def _open_options_from_notice(self):
         self._notice_timer.stop()
-        self.restriction_notice.hide()
+        self._hide_notice()
         self._open_options()
         if self._audit_restricted:
             self.options.show_audit_options()
 
     def raise_to_user(self):
-        if not self.isVisible():
+        if self._wayland_taskbar:
+            # A tray activation may carry no Wayland activation token. Remap
+            # only our window on an explicit return; preserve its widgets/tab.
+            self.hide()
+            self.showNormal()
+        elif self.isMinimized():
+            self.showNormal()
+        elif not self.isVisible():
             self.show()
         self.raise_()
         self.activateWindow()
+
+    def open_page(self, target):
+        self.raise_to_user()
+        self.jump_to(target)
+        if self._compact is not None and self._compact.isVisible():
+            self._compact.hide()
+
+    def show_taskbar(self):
+        """Keep the real window and its tab reachable even on desktops without a tray."""
+        self._refresh_freshness()
+        self.showMinimized()
+        self._wayland_taskbar = QGuiApplication.platformName().startswith("wayland")
+        self._update_title()
+        if self._compact is not None and self._compact.isVisible():
+            self._compact.hide()
 
     def _ensure_compact(self):
         if self._compact is None:
@@ -992,6 +1120,7 @@ class MainWindow(QMainWindow):
         # QAction.triggered may pass its checked bool.
         if isinstance(mode, bool):
             mode = None
+        self._refresh_freshness()
         self._request_history()
         self._ensure_compact()
         view = self._automation_view
@@ -1001,18 +1130,20 @@ class MainWindow(QMainWindow):
                 active_grants=view["active_grants"], error=view["error"])
         self._compact.set_operation(self._last_operation_text())
         self._compact.set_paused(self._paused)
-        if self._last_snapshot is not None:
+        if self._last_signal is not None:
             self._compact.show_snapshot(self._last_snapshot,
                                         signal=self._last_signal)
         self._compact.show_compact(desired_mode=mode)
 
-    def _show_widget_position(self, mode):
+    def show_widget_view(self, mode):
         self.show_compact(mode=mode)
         return self._compact.isVisible() and self.hide_window()
 
     def show_startup_view(self):
         mode = startup_view()
-        if mode == 'central' or not self._show_widget_position(mode):
+        if mode == TASKBAR_VIEW[0]:
+            self.show_taskbar()
+        elif mode == 'central' or not self.show_widget_view(mode):
             self.show()
 
     def enter_widget_mode(self) -> bool:
@@ -1087,13 +1218,13 @@ class MainWindow(QMainWindow):
         if self._paused:
             return
         self._paused = True
+        self.pause_action.setText("Retomar monitoramento")
         if self._profile["enabled"] is True:
             self.audit.show_record_error("Monitoramento pausado.")
         if self._poller is not None:
             self._poller.pause()
         if self._host_guard_poller is not None:
             self._host_guard_poller.pause()
-        self.disk.show_thermal({"state": "unknown", "reason": "monitoramento pausado"})
         self._show_host_error("monitoramento pausado; última verificação não é atual")
         if self._compact is not None:
             self._compact.set_paused(True)
@@ -1104,14 +1235,18 @@ class MainWindow(QMainWindow):
         if not self._paused:
             return
         self._paused = False
+        self._collection_error = ""
+        self._awaiting_resume = True
+        self.pause_action.setText("Pausar monitoramento")
         self.audit.show_record_error("")
+        if self._compact is not None:
+            self._compact.set_paused(False)
+        self.tray.set_paused(False)
+        self._refresh_freshness()
         if self._poller is not None:
             self._poller.resume()
         if self._host_guard_poller is not None:
             self._host_guard_poller.resume()
-        if self._compact is not None:
-            self._compact.set_paused(False)
-        self.tray.set_paused(False)
 
     def toggle_pause(self) -> bool:
         if self._paused:
@@ -1180,7 +1315,9 @@ class MainWindow(QMainWindow):
 
     def _queue_process(self, targets, *, force=False, require_orphan=True, group=""):
         from ..actions.orphans.coordinated import plan_for
-        if (self._last_snapshot is None or not self._last_snapshot.boot_id or self._paused
+        if (not self._process_reading_valid or self._last_snapshot is None
+                or not self._last_snapshot.boot_id or self._paused
+                or self._awaiting_resume or self._audit_restricted
                 or self._collection_error or self._last_snapshot.is_stale(15.0)):
             result = Future()
             result.set_result({"outcome": "recusa", "reason": "análise de processos antiga/pausada ou boot desconhecido; reanalise"})

@@ -115,22 +115,16 @@ class HealthEngine:
                 "processos não observados: nenhum órfão pode ser afirmado",
                 source="processes"))
 
-        if snapshot.mem is None:
-            reasons.append(Reason("meminfo_missing", "critico",
-                                  "meminfo indisponível", source="meminfo"))
-            return UNKNOWN, reasons, False, age
-
-        total = snapshot.mem.mem_total_kb
-        avail = snapshot.mem.mem_available_kb
-        frac = avail / total if total else 0.0
-        if frac < self.thresholds.red_available_frac:
+        memory = snapshot.measured_memory
+        frac = memory.mem_available_kb / memory.mem_total_kb if memory is not None else None
+        if frac is not None and frac < self.thresholds.red_available_frac:
             reasons.append(Reason(
                 "memoria_red", _SEVERITY[RED],
                 f"RAM disponível em {frac * 100:.0f}% (limite "
                 f"{self.thresholds.red_available_frac * 100:g}%)",
                 metric="available_frac", value=frac,
                 threshold=self.thresholds.red_available_frac, source="meminfo"))
-        elif frac < self.thresholds.yellow_available_frac:
+        elif frac is not None and frac < self.thresholds.yellow_available_frac:
             reasons.append(Reason(
                 "memoria_yellow", _SEVERITY[YELLOW],
                 f"RAM disponível em {frac * 100:.0f}% (limite "
@@ -138,7 +132,7 @@ class HealthEngine:
                 metric="available_frac", value=frac,
                 threshold=self.thresholds.yellow_available_frac, source="meminfo"))
 
-        pressure = snapshot.pressure_memory
+        pressure = snapshot.measured_memory_pressure
         if pressure is None:
             reasons.append(Reason(
                 "pressure_missing", "info",
@@ -179,11 +173,12 @@ class HealthEngine:
                         threshold=self.thresholds.psi_full_yellow,
                         source="pressure_memory"))
 
-        if snapshot.self_rss_kb > self.thresholds.self_rss_yellow_kb:
+        rss = snapshot.measured_self_rss_kb
+        if rss is not None and rss > self.thresholds.self_rss_yellow_kb:
             reasons.append(Reason(
                 "self_rss", _SEVERITY[YELLOW],
-                f"o próprio Fôlego usa {snapshot.self_rss_kb} kB",
-                metric="self_rss_kb", value=snapshot.self_rss_kb,
+                f"o próprio Fôlego usa {rss} kB",
+                metric="self_rss_kb", value=rss,
                 threshold=self.thresholds.self_rss_yellow_kb,
                 source="self_rss"))
 
@@ -261,6 +256,9 @@ class HealthEngine:
                 "swaps_unknown", "medio",
                 f"inventário swap não comprovado ({quality.status}): {quality.detail}",
                 source="swaps"))
+        if not snapshot.tmpfs_known:
+            reasons.append(Reason("tmpfs_incomplete", "medio",
+                                  "inventário de temporários incompleto", source="tmpfs"))
         level = GREEN
         for reason in reasons:
             if reason.severity == _SEVERITY[RED]:
@@ -268,7 +266,12 @@ class HealthEngine:
                 break
             if reason.severity == _SEVERITY[YELLOW]:
                 level = YELLOW
-        if not snapshot.swap_known and level == GREEN:
+        # A missing memory reading cannot certify a healthy host, nor can it
+        # hide a confirmed thermal, pressure or runtime alert from another source.
+        if memory is None:
+            reasons.append(Reason("meminfo_missing", "critico",
+                                  "meminfo indisponível", source="meminfo"))
+        if (memory is None or not snapshot.swap_known or not snapshot.tmpfs_known) and level == GREEN:
             level = UNKNOWN
         return level, reasons, False, age
 
