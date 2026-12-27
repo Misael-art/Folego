@@ -2,7 +2,7 @@
 from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import QMenu
 
-from .desktop_preferences import TASKBAR_VIEW, WIDGET_VIEWS
+from .desktop_preferences import TASKBAR_VIEW, TRAY_VIEW, WIDGET_VIEWS
 from .theme import THEMES, TOKENS, choose_theme, on_theme_change, theme_swatch
 
 
@@ -18,10 +18,13 @@ def widget_actions(menu, select, *, group=None):
     return actions
 
 
-def taskbar_action(menu, window):
+def background_actions(menu, window):
     show = getattr(window, 'show_taskbar', None)
     if show is not None:
         menu.addAction(TASKBAR_VIEW[1], show)
+    tray_only = getattr(window, 'show_tray_only', None)
+    if tray_only is not None:
+        menu.addAction(TRAY_VIEW[1], tray_only)
 
 
 def review_menu(menu, window):

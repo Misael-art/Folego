@@ -694,6 +694,12 @@ def test_mini_refits_when_space_changes_with_four_accounts_and_the_drawer_open(q
         view.set_dock_mode('mini')
         view.dock_animation.setCurrentTime(view.dock_animation.duration())
         view._animate_actions(True)
+        qapp.processEvents()
+        drawer = view.action_drawer
+        assert drawer.isVisible() and drawer.height() > 0
+        pixels = view.grab().toImage()
+        scale = pixels.devicePixelRatio()
+        assert pixels.pixelColor(round(24 * scale), round(drawer.geometry().center().y() * scale)).alpha() == 0
         for width in (948, 600, 430, 384, 320, 800, 948):
             view._screen_changed()
             qapp.processEvents()

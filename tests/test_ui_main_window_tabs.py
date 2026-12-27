@@ -460,7 +460,7 @@ def test_central_opens_mini_and_mini_returns_to_same_central(window, qapp):
     window.quit()
 
 
-@pytest.mark.parametrize('mode', ('central', 'taskbar', 'mini', 'compact', 'left', 'right', 'top'))
+@pytest.mark.parametrize('mode', ('central', 'tray', 'taskbar', 'mini', 'compact', 'left', 'right', 'top'))
 def test_launch_uses_the_view_saved_in_options(window, qapp, tmp_path, monkeypatch, mode):
     from PySide6.QtCore import QSettings
     from PySide6.QtTest import QTest
@@ -488,11 +488,36 @@ def test_launch_uses_the_view_saved_in_options(window, qapp, tmp_path, monkeypat
         assert 'aguardando' in window.windowTitle()
         window.raise_to_user()
         assert window.isVisible() and not window.isMinimized()
-    elif mode == 'central':
+    elif mode in ('central', 'tray'):  # no system tray in this fixture
         assert window.isVisible() and window._compact is None
     else:
         assert not window.isVisible() and window._compact.isVisible()
         assert window._compact._dock_mode == mode
+    window.quit()
+
+
+def test_tray_only_from_mini_startup_and_taskbar(window, qapp, monkeypatch):
+    from test_ui_tray import FakeTray
+
+    monkeypatch.setattr('folego.ui.main_window.startup_view', lambda: 'tray')
+    window.tray._available = lambda: True
+    window.tray._factory = FakeTray
+    window.show_startup_view()
+    assert window.tray.tray and not window.isVisible() and window._compact is None
+    window.tray.activated()
+    assert window.isVisible()
+    window.show_widget_view('mini')
+    menu = window._compact.control_menu
+    next(a for a in menu.actions() if a.text() == 'Somente bandeja').trigger()
+    assert not window.isVisible() and not window._compact.isVisible()
+    window.show_taskbar()
+    window.show_tray_only()
+    assert not window.isVisible()
+    window.tray.activated()
+    assert window.isVisible() and not window.isMinimized()
+    window.tray._available = lambda: False
+    window.show_tray_only()
+    assert window.isVisible()
     window.quit()
 
 

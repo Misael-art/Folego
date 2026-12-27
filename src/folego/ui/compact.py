@@ -21,7 +21,7 @@ from .desktop_caps import detect
 from .desktop_preferences import WIDGET_VIEWS
 from .theme import (_background_color, background, themed_style, TOKENS,
                     set_control_icon, on_theme_change)
-from .view_menu import ThemeMenu, review_menu, taskbar_action, widget_actions
+from .view_menu import ThemeMenu, review_menu, background_actions, widget_actions
 from .palettes import readable
 from .mini_ai_strip import MiniAIStrip
 from ..core.battery_alerts import (VOLTAGE_BANDS, VOLTAGE_NAMES, battery_band, remaining_text,
@@ -513,7 +513,7 @@ class CompactWindow(QWidget):
                                              group=self.layout_action_group)
         # Put destinations directly in the main menu: one selection from every form.
         self.control_menu.addActions(self.layout_menu.actions())
-        taskbar_action(self.control_menu, self._window)
+        background_actions(self.control_menu, self._window)
         self.control_menu.addAction('Abrir Central', self._open_central)
         self.control_menu.addSeparator()
         review_menu(self.control_menu, self._window)
@@ -563,8 +563,6 @@ class CompactWindow(QWidget):
         self.action_drawer = QWidget(self)
         self.action_drawer.setObjectName('widgetDrawer')
         self.action_drawer.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        themed_style(self.action_drawer, lambda: f'QWidget#widgetDrawer{{background:{background(TOKENS.surface)};'
-                     'border-radius:6px;}')
         self.action_drawer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.drawer_layout = QHBoxLayout(self.action_drawer)
         self.drawer_layout.setContentsMargins(0, 0, 0, 0)
@@ -646,6 +644,9 @@ class CompactWindow(QWidget):
                                              else QBoxLayout.Direction.LeftToRight)
         self.shortcut_tabs.set_orientation(mode, self.control_button, narrow=self._narrow_top,
                                            stacked=stacked_top)
+        themed_style(self.action_drawer, lambda: (
+            'QWidget#widgetDrawer{background:transparent;border:none;}' if mode == 'mini'
+            else f'QWidget#widgetDrawer{{background:{background(TOKENS.surface)};border-radius:6px;}}'))
         self.drawer_layout.removeWidget(self.keyboard_group)
         self.drawer_layout.setAlignment(Qt.AlignmentFlag.AlignRight if mode == 'mini'
                                         else Qt.AlignmentFlag(0))

@@ -13,7 +13,8 @@ WIDGET_VIEWS = (
     ('top', 'Barra superior'),
 )
 TASKBAR_VIEW = ('taskbar', 'Barra de tarefas')
-STARTUP_VIEWS = (('central', 'Central do Fôlego'), *WIDGET_VIEWS, TASKBAR_VIEW)
+TRAY_VIEW = ('tray', 'Somente bandeja')
+STARTUP_VIEWS = (('central', 'Central do Fôlego'), *WIDGET_VIEWS, TASKBAR_VIEW, TRAY_VIEW)
 
 
 def startup_view():

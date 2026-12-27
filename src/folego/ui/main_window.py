@@ -23,8 +23,8 @@ from PySide6.QtWidgets import (QMainWindow, QStyle, QStyleOptionTab, QStylePaint
 from .deck_selector import DeckButton
 from . import desktop_caps, title_signal
 from .compact import CompactWindow
-from .desktop_preferences import TASKBAR_VIEW, startup_view
-from .view_menu import ThemeMenu, taskbar_action, widget_actions
+from .desktop_preferences import TASKBAR_VIEW, TRAY_VIEW, startup_view
+from .view_menu import ThemeMenu, background_actions, widget_actions
 from .dashboard_tab import DashboardTab
 from .disk_tab import DiskTab, plan_argv
 from .orphans_panel import OrphansPanel
@@ -346,7 +346,7 @@ class MainWindow(QMainWindow):
         self.control_menu = QMenu(self.control_button)
         self.widget_position_menu = self.control_menu.addMenu('Visualizações')
         widget_actions(self.widget_position_menu, self.show_widget_view)
-        taskbar_action(self.control_menu, self)
+        background_actions(self.control_menu, self)
         self.theme_menu = ThemeMenu(self.control_menu, self._show_notice)
         self.control_menu.addMenu(self.theme_menu)
         self.pause_action = self.control_menu.addAction('Pausar monitoramento', self.toggle_pause)
@@ -1094,6 +1094,15 @@ class MainWindow(QMainWindow):
         if self._compact is not None and self._compact.isVisible():
             self._compact.hide()
 
+    def show_tray_only(self):
+        if not self.tray.install() or not self.tray.can_restore():
+            self.raise_to_user()
+            self._show_notice("Bandeja indisponível. A Central continua aberta.")
+            return
+        self.hide()
+        if self._compact is not None:
+            self._compact.hide()
+
     def show_taskbar(self):
         """Keep the real window and its tab reachable even on desktops without a tray."""
         self._refresh_freshness()
@@ -1141,7 +1150,9 @@ class MainWindow(QMainWindow):
 
     def show_startup_view(self):
         mode = startup_view()
-        if mode == TASKBAR_VIEW[0]:
+        if mode == TRAY_VIEW[0]:
+            self.show_tray_only()
+        elif mode == TASKBAR_VIEW[0]:
             self.show_taskbar()
         elif mode == 'central' or not self.show_widget_view(mode):
             self.show()

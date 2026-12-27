@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 from . import title_signal
 from .palettes import on_color
 from .theme import TOKENS
-from .view_menu import review_menu, taskbar_action, widget_actions
+from .view_menu import review_menu, background_actions, widget_actions
 from ..adapters.desktop_notices import DesktopNotice
 from ..core.battery_alerts import voltage_text
 
@@ -84,6 +84,9 @@ class Tray:
 
     # ------------------------------------------------------------------ lifecycle
 
+    def can_restore(self):
+        return self.tray is not None and self._available() and self.tray.isVisible()
+
     def install(self) -> bool:
         if self.tray is not None:
             return True
@@ -114,7 +117,7 @@ class Tray:
         open_action = QAction("Abrir Fôlego", menu)
         open_action.triggered.connect(self._window.raise_to_user)
         menu.addAction(open_action)
-        taskbar_action(menu, self._window)
+        background_actions(menu, self._window)
         widget_actions(menu.addMenu("Visualizações"), self._window.show_widget_view)
         review_menu(menu, self._window)
         menu.addSeparator()
