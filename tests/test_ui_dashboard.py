@@ -35,6 +35,12 @@ def panel(qapp):
     return DashboardTab(on_jump=jumps.append), jumps
 
 
+def test_initial_dashboard_does_not_claim_a_healthy_budget(panel):
+    view, _ = panel
+    assert "Aguardando" in view.no_recommendations.text()
+    assert not view.primary_button.isEnabled()
+
+
 def test_the_headline_keeps_the_verdict_without_mixing_resource_values(panel):
     view, jumps = panel
     view.show_snapshot(snap(psi10=14.0))

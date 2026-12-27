@@ -383,7 +383,7 @@ class DashboardTab(QWidget):
 
         recommendations = QLabel("Recomendações")
         recommendations.setObjectName("section")
-        self.no_recommendations = QLabel("Nenhuma recomendação agora: os recursos estão dentro do orçamento.")
+        self.no_recommendations = QLabel("Aguardando a primeira leitura para avaliar os recursos.")
         self.no_recommendations.setObjectName("why")
         self.no_recommendations.setWordWrap(True)
         activity_title = QLabel("Atividade recente")
