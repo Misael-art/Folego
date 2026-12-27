@@ -408,7 +408,7 @@ def test_position_menu_returns_to_widget_without_tray_or_losing_current_tab(wind
          if a.text() == 'Widget compacto').trigger();qapp.processEvents()
     assert window._compact.isVisible() and not window.isVisible() and not poller.stopped
     assert [a.text() for a in window.control_menu.actions()]==[
-        'Visualizações', 'Barra de tarefas', 'Tema de cores', 'Pausar monitoramento',
+        'Visualizações', 'Barra de tarefas', 'Somente bandeja', 'Tema de cores', 'Pausar monitoramento',
         '', 'Sair do Fôlego']
     window.control_menu.actions()[-1].trigger()
     assert poller.stopped

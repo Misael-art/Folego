@@ -256,14 +256,14 @@ class MainWindow(QMainWindow):
         self._power_timer.timeout.connect(lambda: self._power_request('status'))
         self._power_timer.start()
         self.options.power_guard_requested.connect(self._power_request)
-        QTimer.singleShot(0, lambda: self._power_request('status'))
+        QTimer.singleShot(0, self, lambda: self._power_request('status'))
         from ..actions.crash_evidence import CrashEvidence
         self._evidence_controller = DesktopController(
             self, backend=crash_evidence if crash_evidence is not None else CrashEvidence())
         self._evidence_controller.payload.connect(self.options.show_crash_evidence)
         self._evidence_controller.failed.connect(self.options.crash_evidence_error)
         self.options.crash_evidence_requested.connect(self._evidence_request)
-        QTimer.singleShot(0, lambda: self._evidence_request('status'))
+        QTimer.singleShot(0, self, lambda: self._evidence_request('status'))
         self._pressure_controller = DesktopController(self, backend=PressureBackend())
         self._pressure_controller.payload.connect(self.options.show_cooperative_state)
         self._pressure_controller.failed.connect(self.options.cooperative_error)
@@ -535,7 +535,7 @@ class MainWindow(QMainWindow):
             self._notify_power_guard()
         pending, self._power_pending = self._power_pending, None
         if pending:
-            QTimer.singleShot(0, lambda: self._power_request(pending))
+            QTimer.singleShot(0, self, lambda: self._power_request(pending))
 
     def _power_error(self, message):
         self._power_pending = None
@@ -608,7 +608,7 @@ class MainWindow(QMainWindow):
     def _screen_error(self, message):
         self.options.screen_energy_error(message)
         if self._screen_controller.action != 'status':
-            QTimer.singleShot(0, lambda: self._screen_controller.request('status'))
+            QTimer.singleShot(0, self, lambda: self._screen_controller.request('status'))
 
     def _wake_screen(self):
         if self._audit_restricted or not self.options._screen_energy_state.get('enabled'): return
