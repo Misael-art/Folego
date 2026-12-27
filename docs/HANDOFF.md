@@ -1,5 +1,50 @@
 # Passagem para o próximo agente — atualizada em 26/12/2026
 
+## Espera automática por concorrência — 26/12/2026
+
+Código `7849e9f6e15992480a3b500378fe2b729a768a2c` no
+[PR 17](https://github.com/Misael-art/Folego/pull/17). Nesse SHA, dez verificações passaram
+e duas revisões foram puladas.
+
+Substitui o padrão da seção anterior sobre admissão. Em 199 sessões
+concluídas, 82 duraram mais de um minuto e o percentil 95 foi de 269 s.
+Sem a opção `--rechecks`, a concorrência na primeira medição ativa até
+15 pausas de 20 s fora da trava. Até três dessas pausas podem absorver
+pressão transitória após a liberação. As opções explícitas continuam
+válidas. Sem espera automática pela própria sessão, fontes incertas ou
+limites de temporários que exijam revisão. A espera não cria fila durável
+nem garante a ordem de início.
+
+No Jupiter, KDE, Btrfs com 241 GiB livres e limite passivo de 100 °C,
+usei a CLI editável `.dev/venv-headless/bin/folego` com o mesmo estado
+da sessão do KDE, um job de cada vez. As duas compilações passaram por
+`session capacity` e `session run` sem `--rechecks`, com a mesma estimativa
+na consulta e no lançamento. Nenhum perfil foi reconfigurado.
+
+- SteamZero, 512/160 MiB, 6042 MiB disponíveis, pico recente de 80 °C.
+  Após nove pausas, `.venv/bin/python -m compileall -q -j 1 src/steamzero`
+  produziu bytecode para os 368 módulos em cache privado, 11 MiB.
+  Sem wheel, instalação ou publicação.
+- RetroDevStudio, 1680/500 MiB, 6033 MiB disponíveis, pico recente de
+  80 °C. Com o PATH do atalho, ambiente READY. A execução de
+  `bash scripts/new-host.sh --run npm run build -- --outDir DESTINO`
+  passou com o aviso de tamanho do Vite. Duas entradas HTML verificadas,
+  3,4 MiB em área privada. Recibo na sessão
+  `2026-12-27T01-18-05-574Z-1235441` do projeto. O build nativo de desenvolvimento
+  (2800/6000 MiB) continuou aguardando. Após a suíte, a leitura encontrou
+  6228 dos 6896 MiB necessários e uma página de swap lida. Próxima prova
+  quando houver margem, pelo atalho de desenvolvimento do projeto.
+
+Após 13 pausas automáticas, a execução com 450/80 MiB, Python 3.14.7,
+6148 MiB disponíveis e pico recente de 81 °C passou 158 testes em 9,99 s
+no `run-r9k2l8bu`. Comando `./dev test-headless tests/test_{workload_capacity,job_layout,runtime_protection,host_audit,cli_sessions,session_resilience,accessibility}.py`.
+QA anterior superado `run-xjxeefun` preservado sob trava em
+`.scratch/dev-tests-reviewed/20261226-admission`. A execução local de
+`./dev check` da frente de interface, com mudanças locais fora do commit,
+registrou 1742 aprovados e dois pulados no headless. No Qt, 2222 passaram,
+dois foram pulados e três falharam em tema, histórico de /tmp e título da
+janela. Preservar a edição de interface e seu acompanhamento separado.
+
 ## Início de tarefas no SteamZero e RetroDevStudio — 26/12/2026
 
 Código `27c94f930931b5ae8a750027ff910d5366dcab04` confirmado em
