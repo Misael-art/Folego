@@ -4,8 +4,8 @@ Plasma on BigLinux can hide status-notifier items by policy and Wayland gives no
 way to prove an icon is actually painted. So the tray is optional by design:
 ``install()`` reports whether the area exists, and when it does not the app says
 where the user still sees the signal (window + title) instead of pretending an
-icon is there. Nothing in this class writes: the menu only brings the window up
-or stops the watcher — an act on the system needs a click inside the window.
+icon is there. Explicit shortcuts use the same desktop controller as the widget.
+Repairs always open the review page.
 """
 import time
 
@@ -73,6 +73,7 @@ class Tray:
         self._context_menu = None
         self._pause_action = None
         self._status_action = None
+        self._library = None
         self._paused = False
         self._icon_key = None
         self._icon = None
@@ -114,6 +115,9 @@ class Tray:
         self._status_action = menu.addAction(self._summary)
         self._status_action.setEnabled(False)
         menu.addSeparator()
+        if hasattr(self._window, 'tray_shortcut'):
+            self._shortcuts(menu)
+            menu.addSeparator()
         open_action = QAction("Abrir Fôlego", menu)
         open_action.triggered.connect(self._window.raise_to_user)
         menu.addAction(open_action)
@@ -139,6 +143,75 @@ class Tray:
         menu.addAction(quit_action)
         self._context_menu = menu
         return menu
+
+    def _quick_action(self, menu, label, key, value=None, icon=None):
+        action = menu.addAction(label.replace('&', '&&'))
+        if icon:
+            action.setIcon(QIcon.fromTheme(icon))
+        action.triggered.connect(lambda checked=False: self._window.tray_shortcut(key, value))
+        return action
+
+    def _shortcuts(self, menu):
+        from ..core.development_prompts import PROMPTS, PROMPT_CATEGORIES
+        from .desktop_shortcuts import DesktopController
+
+        for label, key, icon in (
+            ('Copiar', 'copy', 'edit-copy'), ('Colar', 'paste', 'edit-paste'),
+            ('Teclado', 'keyboard', 'input-keyboard'),
+            ('Reparo', 'accessibility', 'tools-wizard'),
+        ):
+            self._quick_action(menu, label, key, icon=icon)
+        menu.addSeparator()
+        prompts = menu.addMenu(QIcon.fromTheme('edit-paste-text'), 'Prompts')
+        titles = {p.key: p.title for p in PROMPTS}
+        for _, title, keys in PROMPT_CATEGORIES:
+            group = prompts.addMenu(title)
+            for key in keys:
+                self._quick_action(group, titles[key], 'prompt-copy', key)
+        self._custom = menu.addMenu(QIcon.fromTheme('starred'), 'Custom')
+        self._library = DesktopController(menu)
+        self._library.payload.connect(self._populate_custom)
+        self._library.failed.connect(self._custom_error)
+        self._window.custom_prompts.library_changed.connect(self._populate_custom)
+        self._reload_custom()
+
+    def _reload_custom(self):
+        if self._library.future is None:
+            self._custom.clear()
+            self._custom.addAction('Carregando…').setEnabled(False)
+            self._library.request('custom-load')
+
+    def _custom_error(self, message):
+        self._custom.clear()
+        self._custom.addAction('Biblioteca indisponível').setEnabled(False)
+        self._custom_footer()
+
+    def _populate_custom(self, payload):
+        self._custom.clear()
+        for kind, title in (('text', 'Textos'), ('macro', 'Macros')):
+            rows = [item for item in payload['entries'] if item['kind'] == kind]
+            if not rows:
+                continue
+            group = self._custom.addMenu(title)
+            for item in rows:
+                label = group.fontMetrics().elidedText(item['title'], Qt.TextElideMode.ElideRight, 300)
+                self._quick_action(group, label, 'custom-use',
+                                   dict(id=item['id'], revision=payload['revision']))
+        if not payload['entries']:
+            self._custom.addAction('Nenhum item cadastrado').setEnabled(False)
+        self._custom_footer()
+
+    def _custom_footer(self):
+        self._custom.addSeparator()
+        self._quick_action(self._custom, 'Editar textos e macros…', 'prompts', icon='document-edit')
+        self._custom.addAction(QIcon.fromTheme('view-refresh'), 'Atualizar lista', self._reload_custom)
+
+    def shortcut_error(self, message):
+        self._notice('input', 'Atalho do Fôlego', message)
+
+    def close_shortcuts(self):
+        if self._library is not None:
+            self._library.close()
 
     def set_paused(self, paused: bool):
         """Pause is not quit: the icon stays and the menu says how to resume."""

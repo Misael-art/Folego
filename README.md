@@ -199,6 +199,12 @@ do limite passivo, urgência ao atingi-lo e limite crítico do equipamento. Com 
 bandeja disponível, o Fôlego avisa sem repetir a cada leitura. O alerta não
 reduz a carga nem suspende agentes por conta própria.
 
+Clique com o botão direito no ícone do Fôlego para acessar os atalhos.
+**Copiar** e **Colar** usam o aplicativo em foco. **Teclado** abre o teclado
+virtual e **Reparo** abre Acessibilidade para revisão. Em **Prompts**, escolha
+um modelo para copiar. **Custom** reúne textos e macros, com opções para
+editar e atualizar a lista. Selecionar uma macro executa o atalho salvo.
+
 Para usar **Somente bandeja**, abra o menu da Central, do widget ou do ícone.
 A Central e o widget se recolhem. Clique no ícone para voltar. Em **Opções**,
 escolha esse modo para as próximas aberturas. Sem bandeja disponível, a

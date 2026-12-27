@@ -1094,6 +1094,24 @@ class MainWindow(QMainWindow):
         if self._compact is not None and self._compact.isVisible():
             self._compact.hide()
 
+    def tray_shortcut(self, action, value=None):
+        if self._quitting:
+            return
+        if action in ('accessibility', 'prompts'):
+            self.open_page(action)
+            return
+        self._ensure_compact()
+        shortcuts = self._compact.shortcut_tabs
+        if shortcuts.controller.future is not None:
+            self.tray.shortcut_error('Aguarde o atalho em andamento. Nenhuma ação foi enfileirada.')
+            return
+        if action == 'prompt-copy':
+            shortcuts.copy_prompt(value)
+        elif action == 'custom-use':
+            shortcuts.controller.request(action, value)
+        elif action in ('copy', 'paste', 'keyboard'):
+            shortcuts.activate(action)
+
     def show_tray_only(self):
         if not self.tray.install() or not self.tray.can_restore():
             self.raise_to_user()
@@ -1119,6 +1137,14 @@ class MainWindow(QMainWindow):
                 platform=QGuiApplication.platformName(),
                 tray=self.tray.tray is not None)
             self._compact = self._compact_factory(self, caps)
+            if hasattr(self._compact, 'shortcut_tabs'):
+                self._compact.shortcut_tabs.controller.failed.connect(self._shortcut_error)
+
+    def _shortcut_error(self, message):
+        if self._quitting or self._compact.isVisible():
+            return
+        if self._compact.shortcut_tabs.controller.action in ('copy', 'paste', 'custom-use', 'keyboard-prepare'):
+            self.tray.shortcut_error(message)
 
     def _open_fallback_keyboard(self):
         self._ensure_compact()
@@ -1377,6 +1403,7 @@ class MainWindow(QMainWindow):
             self.accessibility.stop()
             self.options.stop()
             self.ai_monitor.shutdown()
+            self.tray.close_shortcuts()
             self.custom_prompts.shutdown()
             super().closeEvent(event)
             return

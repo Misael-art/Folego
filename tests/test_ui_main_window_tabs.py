@@ -964,3 +964,45 @@ def test_accessibility_opens_existing_fallback_keyboard_without_showing_widget(w
     window.accessibility.fallback_keyboard.click()
     assert calls == ["bottom"]
     assert not window._compact.isVisible()
+
+
+def test_tray_shortcuts_keep_focus_and_route_without_repair_effects(window, monkeypatch):
+    from test_ui_tray import FakeTray
+    from PySide6.QtTest import QTest
+    window.tray._available = lambda: True
+    window.tray._factory = FakeTray
+    window.show_tray_only()
+    tray = window.tray
+    menu = tray._context_menu
+    labels = [a.text() for a in menu.actions() if not a.isSeparator()]
+    assert labels[1:7] == ['Copiar', 'Colar', 'Teclado', 'Reparo', 'Prompts', 'Custom']
+    actions = {a.text(): a for a in menu.actions()}
+    window._ensure_compact()
+    tabs = window._compact.shortcut_tabs
+    calls = []
+    monkeypatch.setattr(tabs, 'activate', calls.append)
+    monkeypatch.setattr(tabs, 'copy_prompt', calls.append)
+    for key in ('Copiar', 'Colar', 'Teclado'):
+        actions[key].trigger()
+    actions['Prompts'].menu().actions()[0].menu().actions()[0].trigger()
+    assert calls == ['copy', 'paste', 'keyboard', 'diagnose']
+    for _ in range(100):
+        if tray._library.future is None:
+            break
+        QTest.qWait(20)
+    assert tray._library.future is None
+    window.custom_prompts.library_changed.emit(dict(revision='r1', entries=[
+        dict(kind='text', id='txt', title='A & B'), dict(kind='macro', id='m', title='M')]))
+    monkeypatch.setattr(tabs.controller, 'request', lambda *args: calls.append(args))
+    custom = actions['Custom'].menu().actions()
+    for group in custom[:2]:
+        group.menu().actions()[0].trigger()
+    assert calls[-2:] == [('custom-use', dict(id='txt', revision='r1')),
+                          ('custom-use', dict(id='m', revision='r1'))]
+    assert not window.isVisible() and not window._compact.isVisible()
+    actions['Reparo'].trigger()
+    assert window.isVisible() and window.tabs.currentWidget() is window.accessibility
+    custom[-2].trigger()
+    assert window.tabs.currentWidget() is window.custom_prompts
+    window.quit()
+    assert tray._library.closed
