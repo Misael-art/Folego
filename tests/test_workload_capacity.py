@@ -46,8 +46,8 @@ def test_gate_blocks_two_launchers_and_preserves_members(tmp_path, monkeypatch):
 
 def test_recheck_releases_lock_then_holds_it_until_single_start(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    args = SimpleNamespace(ram_mib=100, disk_mib=10, destination=".", rechecks=3)
-    responses = iter([dict(decision="wait", reasons=["em execução"], retry_after_s=20),
+    args = SimpleNamespace(ram_mib=100, disk_mib=10, destination=".")
+    responses = iter([dict(decision="wait", reasons=["em execução"], retry_after_s=20, concurrent_work=True),
                       dict(decision="ready")])
     monkeypatch.setattr(workload, "capacity", lambda *a: next(responses))
     pauses = []
@@ -67,20 +67,44 @@ def test_recheck_releases_lock_then_holds_it_until_single_start(tmp_path, monkey
     assert pauses == [20]
 
 
-def test_busy_lock_counts_toward_recheck_limit(tmp_path, monkeypatch):
+@pytest.mark.parametrize("requested,expected", [(None, 15), (0, 0), (2, 2)])
+def test_busy_lock_counts_toward_recheck_limit(tmp_path, monkeypatch, requested, expected):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     pauses = []
     monkeypatch.setattr(workload.time, "sleep", pauses.append)
     with workload._reservation():
-        with workload.admission(SimpleNamespace(rechecks=2), reserve=True) as result:
-            assert result["decision"] == "wait" and result["rechecks_used"] == 2
-    assert pauses == [20, 20]
+        with workload.admission(SimpleNamespace(rechecks=requested), reserve=True) as result:
+            assert result["decision"] == "wait" and result["rechecks_used"] == expected
+    assert pauses == [20] * expected
 
 
+def test_automatic_budget_for_settling_is_bounded_across_new_conflicts(monkeypatch):
+    pauses = []
+    competition = iter([True, False, True, False, False, False])
+    monkeypatch.setattr(workload, "capacity", lambda *a: dict(
+        decision="wait", concurrent_work=next(competition), retry_after_s=20))
+    monkeypatch.setattr(workload.time, "sleep", pauses.append)
+    args = SimpleNamespace(ram_mib=100, disk_mib=10, destination=".", json=True)
+    with workload.admission(args) as result:
+        assert result["decision"] == "wait" and result["rechecks_used"] == 5
+    assert pauses == [20] * 5
+
+
+def test_no_automatic_wait_when_nested_in_the_reserved_session(monkeypatch):
+    previous = dict(state="em execução", pid=os.getsid(0))
+    monkeypatch.setattr(workload, "capacity", lambda *a: dict(
+        decision="wait", concurrent_work=True, previous=previous, retry_after_s=20))
+    monkeypatch.setattr(workload.time, "sleep", lambda _: pytest.fail("waiting on own parent"))
+    with workload.admission(SimpleNamespace(ram_mib=100, disk_mib=10, destination=".")) as result:
+        assert result["decision"] == "wait" and result["retry_after_s"] is None
+
+
+@pytest.mark.parametrize("requested", [None, 6])
 @pytest.mark.parametrize("decision,retry", [("unknown", 20), ("wait", None)])
-def test_recheck_stops_for_unknown_or_storage_review(monkeypatch, decision, retry):
-    args = SimpleNamespace(ram_mib=100, disk_mib=10, destination=".", rechecks=6)
-    monkeypatch.setattr(workload, "capacity", lambda *a: dict(decision=decision, retry_after_s=retry))
+def test_recheck_stops_for_unknown_or_storage_review(monkeypatch, decision, retry, requested):
+    args = SimpleNamespace(ram_mib=100, disk_mib=10, destination=".", rechecks=requested)
+    monkeypatch.setattr(workload, "capacity", lambda *a: dict(
+        decision=decision, retry_after_s=retry, concurrent_work=True))
     monkeypatch.setattr(workload.time, "sleep", lambda _: pytest.fail("unwarranted retry"))
     with workload.admission(args) as result:
         assert result["decision"] == decision and result["rechecks_used"] == 0
@@ -188,6 +212,26 @@ def test_only_small_swap_reads_get_one_contiguous_recheck(tmp_path, monkeypatch,
         assert "initial_swap_pages" not in result
 
 
+@pytest.mark.parametrize("leader", [True, False])
+def test_default_wait_allows_memory_to_recover_after_registered_job(
+        tmp_path, monkeypatch, measured_host, leader):
+    snap = measured_host.collect()
+    pid = 10 if leader else 11
+    member = replace(proc(pid, "bash"), session=10, starttime=22)
+    workload.save_object(workload._state(), dict(schema=1, pid=10, starttime=22, boot_id=BOOT,
+        namespace=(tmp_path / "proc/self/ns/pid").stat().st_ino, session_id=BOOT))
+    low = replace(snap, mem=replace(snap.mem, mem_available_kb=4500 * 1024))
+    samples = iter([replace(low, procs=(member,)), low, snap])
+    measured_host.collect = lambda: next(samples)
+    pauses = []
+    monkeypatch.setattr(workload.time, "sleep", pauses.append)
+    args = SimpleNamespace(ram_mib=1000, disk_mib=10, destination=tmp_path)
+    with workload.admission(args) as result:
+        assert result["decision"] == "ready" and result["rechecks_used"] == 2
+        assert not result["concurrent_work"]
+    assert pauses == [1, 20, 1, 20, 1]
+
+
 def test_swap_confirmation_revalidates_competition_and_never_retries_other_blockers(
         tmp_path, monkeypatch, measured_host):
     values = iter([(0, 0), (1, 0), (1, 0), (1, 0), (2, 0)])
@@ -198,7 +242,7 @@ def test_swap_confirmation_revalidates_competition_and_never_retries_other_block
     samples = iter([snap, busy, busy])
     measured_host.collect = lambda: next(samples)
     first = workload.capacity(2048, 256, tmp_path)
-    assert first["decision"] == "wait"
+    assert first["decision"] == "wait" and first["concurrent_work"]
     assert first["reasons"] == ["Outra carga local: python (PID 77)"]
     second = workload.capacity(2048, 256, tmp_path)
     assert second["decision"] == "wait"

@@ -24,7 +24,25 @@ def test_ready_line_is_exact_even_when_reusing_a_registered_root(monkeypatch, ca
     assert _json(capsys)["temporary_root_reused"]
 
 
-def test_capacity_rechecks_are_opt_in_and_run_still_needs_estimates(monkeypatch, capsys, tmp_path):
+def test_capacity_automatically_waits_for_competition_and_respects_zero(monkeypatch, capsys):
+    from folego.actions import workload
+
+    waits = []
+    busy = dict(decision="wait", concurrent_work=True, retry_after_s=20, reasons=["busy"])
+    responses = iter([busy.copy(), busy.copy(), busy.copy(), busy.copy(),
+                      dict(decision="ready", reasons=[])])
+    monkeypatch.setattr(workload, "capacity", lambda *a: next(responses))
+    monkeypatch.setattr(workload.time, "sleep", waits.append)
+    args = ["session", "capacity", "--ram-mib", "512", "--disk-mib", "64"]
+    assert cli.main([*args, "--rechecks", "0", "--json"]) != 0
+    assert _json(capsys)["rechecks_used"] == 0 and not waits
+    assert cli.main(args) == 0
+    output = capsys.readouterr()
+    assert waits == [20, 20, 20] and output.out == "ready\n"
+    assert output.err.count("busy") == 3
+
+
+def test_non_concurrent_rechecks_are_opt_in_and_run_still_needs_estimates(monkeypatch, capsys, tmp_path):
     from folego.actions import workload
 
     waits = []

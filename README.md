@@ -169,12 +169,16 @@ leituras em `initial_swap_pages` e `swap_pages` quando há confirmação.
 Em caso de espera, confira os PIDs indicados e a diferença entre
 `ram_required_mib` (pico mais reserva) e `ram_available_mib`.
 
-Para aguardar uma carga curta, acrescente `--rechecks 3` a `session capacity`
-ou a `session run` antes de `--`, junto com as estimativas. A CLI permite
-de zero (padrão) a seis novas medições, com pausas de 20 segundos fora da
-trava. Cada medição confere todas as condições de novo. Uma fonte incerta
-ou um limite de temporários que exige revisão encerra a espera. O comando
-é liberado no máximo uma vez. O JSON informa `rechecks_used`.
+Por padrão, `session capacity` e `session run` com estimativas aguardam
+outra tarefa ou uma disputa pela trava por até 15 pausas de 20 segundos.
+Cada pausa libera a trava. A medição seguinte confere todas as condições.
+Se a tarefa terminar e o host ainda estiver sob pressão, a CLI usa até três
+das pausas restantes, sem reiniciar a contagem. Uma chamada na própria
+sessão ocupada recebe a recusa imediatamente. O JSON informa `concurrent_work`
+e `rechecks_used`. Use `--rechecks 0` para consultar ou lançar sem essas
+pausas. Um valor explícito de 1 a 6 permite aguardar também outros
+impedimentos transitórios. Uma fonte incerta ou um limite de temporários
+que exige revisão encerra a espera. O comando é liberado no máximo uma vez.
 
 Com o cadastro de raízes cheio, um `TMPDIR` novo por tarefa pode reutilizar
 a raiz padrão do mesmo perfil se já estiver cadastrada, privada e migrada.

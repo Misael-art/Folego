@@ -523,8 +523,9 @@ def build_parser() -> argparse.ArgumentParser:
         target.add_argument("--disk-mib", type=int, required=target is capacity,
                             help="saída total estimada, incluindo staging e temporários")
         target.add_argument("--destination", default=".", help="diretório de saída da carga")
-        target.add_argument("--rechecks", type=int, choices=range(7), default=0,
-                            help="novas medições a cada 20 s antes de iniciar, somente em espera transitória")
+        target.add_argument("--rechecks", type=int, choices=range(7),
+                            help="padrão: até 15 pausas de 20 s por concorrência. Use 0 para não esperar "
+                                 "ou 1 a 6 para reavaliar também outros impedimentos transitórios")
     run.add_argument("argv", nargs=argparse.REMAINDER,
                      help="comando e argumentos, após --")
     for name, help_text in (

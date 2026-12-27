@@ -27,6 +27,9 @@ MIB = 1024 ** 2
 THERMAL_RECENT_S = 240
 SWAP_WAIT = "Paginação ativa durante a leitura"
 RECHECK_S = 20
+# On the Deck, 82 of 199 observed tasks exceeded a minute and p95 was 269 s.
+CONCURRENCY_RECHECKS = 15
+SETTLE_RECHECKS = 3
 
 
 def _heavy_process(proc):
@@ -186,9 +189,10 @@ def _measure(ram_mib, disk_mib, dest, *, previous_counters=None):
     unknown, wait = [], []
     thermal_history = None
     previous = _previous(snapshot, namespace)
+    occupied = previous is not None and previous["state"] in ("em execução", "membros após saída do líder")
     if previous and previous["state"] in ("inventário incerto", "SID reutilizado"):
         unknown.append("Reserva anterior sem identidade verificável")
-    elif previous and previous["state"] in ("em execução", "membros após saída do líder"):
+    elif occupied:
         wait.append(f"{previous['state']} (sessão Linux {previous['pid']})")
     if snapshot.source("processes").status != "ok":
         unknown.append("Inventário de processos incompleto")
@@ -243,7 +247,8 @@ def _measure(ram_mib, disk_mib, dest, *, previous_counters=None):
     if free < disk_mib + 10240:
         wait.append("Espaço insuficiente para saída, temporários e reserva")
     return {"decision": "unknown" if unknown else "wait" if wait else "ready", "reasons": unknown + wait,
-            "previous": previous, "boot_id": snapshot.boot_id, "namespace": namespace,
+            "previous": previous, "concurrent_work": occupied or bool(busy),
+            "boot_id": snapshot.boot_id, "namespace": namespace,
             "observed_mono": snapshot.mono, "ram_reserve_mib": reserve, "disk_available_mib": free,
             "ram_available_mib": available, "ram_required_mib": required,
             "temporary_root": str(tmp_root), "temporary_root_reused": reused,
@@ -268,18 +273,33 @@ def admission_details(result):
 @contextmanager
 def admission(args, *, reserve=False):
     """Wait outside the lock. Yield once, before any job is prepared or released."""
-    limit = getattr(args, "rechecks", 0)
+    requested = getattr(args, "rechecks", None)
+    limit = CONCURRENCY_RECHECKS if requested is None else requested
+    settling = SETTLE_RECHECKS
     for attempt in range(limit + 1):
         with ExitStack() as stack:
             try:
                 if reserve:
                     stack.enter_context(_reservation())
             except _ReservationBusy as exc:
-                result = {"decision": "wait", "reasons": [str(exc)], "retry_after_s": RECHECK_S}
+                result = {"decision": "wait", "reasons": [str(exc)], "retry_after_s": RECHECK_S,
+                          "concurrent_work": True}
             else:
                 result = capacity(args.ram_mib, args.disk_mib, args.destination)
             result["rechecks_used"] = attempt
             delay = result.get("retry_after_s")
+            if requested is None:
+                previous = result.get("previous") or {}
+                if (previous.get("state") in ("em execução", "membros após saída do líder")
+                        and previous.get("pid") == os.getsid(0)):
+                    # A nested invocation cannot outwait its own parent.
+                    result["retry_after_s"] = delay = None
+                elif not result.get("concurrent_work"):
+                    # Only an initial conflict enables settling. Neither budget resets.
+                    if not attempt or not settling:
+                        delay = None
+                    else:
+                        settling -= 1
             if result["decision"] != "wait" or delay is None or attempt == limit:
                 yield result
                 return
