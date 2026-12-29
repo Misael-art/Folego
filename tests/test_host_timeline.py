@@ -474,3 +474,20 @@ def test_incident_is_private_immutable_and_survives_tail_rollover(tmp_path, monk
     assert incidents.incident(folder, BOOT, item, record=True)["state"] == "unknown"
     assert read_timeline(folder, boot_id=BOOT)["quality"] == "unknown"
     assert path.read_bytes() == raw
+
+
+def test_saved_tail_outlives_two_boot_rollover_even_with_an_older_jsonl(tmp_path, monkeypatch):
+    from folego.adapters.host_incidents import incident
+    folder = tmp_path / "timeline"
+    recorder = HostTimelineRecorder(folder)
+    recorder.record(_snapshot(100))
+    monkeypatch.setattr(host_timeline, "_TOTAL_LIMIT", (folder / f"{BOOT}.jsonl").stat().st_size + 47)
+    recorder.record(_snapshot(115))
+    item = {"end": "inconclusive", "journal_tail": {"mono_us": 100000000}}
+    assert incident(folder, BOOT, item, record=True)["state"] == "saved"
+    for prefix in "ab":
+        recorder.record(_snapshot(50, prefix * 8 + BOOT[8:]))
+    result = read_timeline(folder, boot_id=BOOT)
+    assert result["quality"] == "partial"
+    assert result["incident"]["journal_tail"] == item["journal_tail"]
+    assert [r["mono_ns"] // 10**9 for r in result["samples"]] == [100, 115]

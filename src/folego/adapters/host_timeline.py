@@ -539,16 +539,25 @@ def read_timeline(directory: Path | None = None, *, limit: int = 80,
             quality = "partial"
             limited = True
             reason = (reason + " · " if reason else "") + "janela limitada por saturação do histórico"
-        if boot_id and not samples and quality == "missing":
+        saved = None
+        if boot_id and boot_id != active_boot_id:
             from .host_incidents import load
             try:
                 saved = load(folder, boot_id)
             except (KeyError, RecursionError) as exc:
                 raise ValueError("incidente inválido") from exc
             if saved:
-                samples = saved["samples"][-recent.maxlen:]
-                quality, reason, limited = "partial", "janela preservada do incidente", True
+                # A saturated JSONL can predate its saved tail. Once two more
+                # boots roll over, a nonempty file must not hide the last rows.
+                latest = max((row.get("mono_ns") or 0 for row in samples), default=0)
+                extra_rows = [row for row in saved["samples"] if row["mono_ns"] > latest]
+                if extra_rows:
+                    samples = (samples + extra_rows)[-recent.maxlen:]
+                    quality, limited = "partial", True
+                    reason = (" · ".join(filter(None, [reason if malformed else "",
+                                                       "janela preservada do incidente"])))
         return {"quality": quality, "reason": reason, "samples": samples,
+                **({"incident": {k: v for k, v in saved.items() if k != "samples"}} if saved else {}),
                 "capacity": capacity, "window_limited": limited}
     except (OSError, ValueError, UnicodeError, TypeError) as exc:
         return {"quality": "unknown", "reason": str(exc), "samples": [],

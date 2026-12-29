@@ -141,7 +141,7 @@ def _run(argv, timeout):
                    " -1 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa Wed yesterday\n"
                    "  0 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb Thu today\n"), ""
     if "journalctl" == argv[0] and "-o" in argv and "json" in argv and "-n" in argv and "1" in argv:
-        return 0, json.dumps({"__REALTIME_TIMESTAMP": "1700000010000000",
+        return 0, json.dumps({"_BOOT_ID": "a" * 32, "__REALTIME_TIMESTAMP": "1700000010000000",
                               "__MONOTONIC_TIMESTAMP": "120000000"}), ""
     if "systemd-logind.service" in argv:
         return 1, "", ""
@@ -455,6 +455,7 @@ def test_poweroff_origin_requires_matching_trusted_services_pid_boot_and_time():
     ("100000000", "a" * 32, "tie", 0, "monotonic"),
     (None, "a" * 32, "journal", 10.125, "wall"),
     ("100000001", "b" * 32, None, None, None),
+    ("100000001", None, None, None, None),
 ])
 def test_last_source_and_gap(tmp_path, mono, identity, last, seconds, clock):
     from folego.core.host_guard import gap_text

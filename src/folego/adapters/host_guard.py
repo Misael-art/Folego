@@ -429,13 +429,13 @@ def _sddm_poweroff(run, boot_id: str) -> bool:
 def _last_journal_entry(run, boot_id: str) -> dict:
     """Last retained event only; a silent tail of a failed boot remains unknown."""
     code, out, err = run(["journalctl", "-b", boot_id, "-n", "1", "-o", "json",
-                          "--no-pager"], 2.0)
+                          "--output-fields=_COMM", "--no-pager"], 2.0)
     if code != 0:
         return {"quality": "unknown", "reason": err or "fim do journal indisponível",
                 "last_at": None, "mono_us": None}
     try:
         row = json.loads(out.strip())
-        if not isinstance(row, dict) or row.get("_BOOT_ID", boot_id) != boot_id:
+        if not isinstance(row, dict) or row.get("_BOOT_ID") != boot_id:
             raise ValueError("último registro pertence a outro boot")
         stamp = row["__REALTIME_TIMESTAMP"]
         if (not isinstance(row, dict) or not isinstance(stamp, str)
