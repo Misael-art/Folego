@@ -356,3 +356,27 @@ def test_activity_has_owner_and_swap_deltas_but_no_command(tmp_path):
                           procs=(proc(20, "codex", args=["codex"]), child)))
     top = row["consumers"][0]
     assert top["agent"] == "codex" and top["leader_start"] == 20 and "PRIVATE" not in str(row)
+
+
+def test_checkpoint_rechecks_leader_pressure_and_two_windows(measured_host, tmp_path, monkeypatch):
+    session = 10
+    snap = measured_host.collect()
+    member = replace(proc(session, "pytest"), session=session, starttime=22)
+    workload.save_object(workload._state(), dict(schema=1, pid=session, starttime=22, boot_id=BOOT,
+        namespace=(tmp_path / "proc/self/ns/pid").stat().st_ino, session_id=BOOT))
+    guard = workload.RunningGuard((BOOT, session), tmp_path, 100, 10)
+    now = [100]
+    monkeypatch.setattr(workload.time, "monotonic", lambda: now[0])
+    def observe(*others):
+        now[0] += 20
+        measured_host.collect = lambda: replace(snap, mono=now[0], procs=(member, *others))
+        return guard.check()["decision"]
+    assert observe() == "wait"
+    assert observe(proc(55, "cargo")) == "wait"
+    assert observe() == "wait"
+    assert observe() == "ready"
+    member = replace(member, starttime=23)
+    assert observe() == "unknown"
+    monkeypatch.setattr(os, "getsid", lambda _: 999)
+    with pytest.raises(ValueError, match="participante"):
+        workload.checkpoint(SimpleNamespace())

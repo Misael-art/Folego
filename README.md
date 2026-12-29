@@ -169,6 +169,15 @@ leituras em `initial_swap_pages` e `swap_pages` quando há confirmação.
 Em caso de espera, confira os PIDs indicados e a diferença entre
 `ram_required_mib` (pico mais reserva) e `ram_available_mib`.
 
+Com reserva, o launcher reavalia a margem a cada 20 s e avisa quando convém
+adiar o próximo lote. Entre lotes, o próprio trabalho pode executar
+`folego session checkpoint --ram-mib 768 --disk-mib 256 --destination .`
+com as estimativas adicionais da próxima etapa. O comando exige a mesma
+sessão Linux e duas leituras favoráveis separadas por 20 s. Só prossiga
+com saída zero. Uma recusa preserva o trabalho anterior. O Fôlego não
+envia sinais para controlar a carga. O `./dev check` participante usa
+esse ponto de controle antes da etapa Qt.
+
 Por padrão, `session capacity` e `session run` com estimativas aguardam
 outra tarefa ou uma disputa pela trava por até 15 pausas de 20 segundos.
 Cada pausa libera a trava. A medição seguinte confere todas as condições.

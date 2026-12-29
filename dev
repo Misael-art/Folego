@@ -41,6 +41,9 @@ HELP
     exec "$environment/bin/python" -I "$ROOT/tools/dev_session.py" qa-status "$@" ;;
   check)
     "$ROOT/dev" test-headless
+    if [[ ${FOLEGO_RESERVED_JOB:-} == 1 ]]; then
+      "$ROOT/dev" run session checkpoint --ram-mib 1536 --disk-mib 512 --destination "$ROOT"
+    fi
     "$ROOT/dev" test
     if command -v git >/dev/null 2>&1 && [[ -e .git ]]; then
       git diff --check

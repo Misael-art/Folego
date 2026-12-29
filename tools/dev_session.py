@@ -46,7 +46,7 @@ def test_environment(run: Path) -> dict[str, str]:
     for key in ("PYTHONPATH", "PYTHONHOME", "PYTEST_ADDOPTS", "PYTEST_PLUGINS",
                 "QT_PLUGIN_PATH", "QML2_IMPORT_PATH", "DECKWELLNESS_PROC_ROOT",
                 "DECKWELLNESS_SYS_ROOT", "FOLEGO_RUN_ID", "FOLEGO_RUN_MANIFEST",
-                "FOLEGO_JOB_ROOT", "CODEX_HOME",
+                "FOLEGO_JOB_ROOT", "FOLEGO_RESERVED_JOB", "CODEX_HOME",
                 "CLAUDE_CONFIG_DIR", "GROK_HOME"):
         env.pop(key, None)
     home = run / "home"

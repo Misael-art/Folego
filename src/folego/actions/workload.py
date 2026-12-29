@@ -212,7 +212,7 @@ def capacity(ram_mib, disk_mib, dest):
     return result
 
 
-def _measure(ram_mib, disk_mib, dest, *, previous_counters=None):
+def _measure(ram_mib, disk_mib, dest, *, previous_counters=None, participant=None):
     if type(ram_mib) is not int or ram_mib <= 0 or type(disk_mib) is not int or disk_mib < 0:
         raise ValueError("Informe pico de RAM positivo e saída total em disco não negativa (MiB)")
     root = Path(paths.proc_root())
@@ -238,13 +238,21 @@ def _measure(ram_mib, disk_mib, dest, *, previous_counters=None):
     thermal_history = None
     previous = _previous(snapshot, namespace)
     occupied = previous is not None and previous["state"] in ("em execução", "membros após saída do líder")
+    own_sid = None
+    if participant is not None:
+        # Never discount a task based on a label, environment variable or reused SID.
+        if (not previous or previous["state"] != "em execução"
+                or (previous["session_id"], previous["pid"]) != participant):
+            raise ValueError("Sessão participante não comprovada")
+        own_sid = previous["pid"]
+        occupied = False
     if previous and previous["state"] in ("inventário incerto", "SID reutilizado"):
         unknown.append("Reserva anterior sem identidade verificável")
     elif occupied:
         wait.append(f"{previous['state']} (sessão Linux {previous['pid']})")
     if snapshot.source("processes").status != "ok":
         unknown.append("Inventário de processos incompleto")
-    busy = _busy(snapshot.procs, baseline, time.monotonic() - started)
+    busy = _busy((p for p in snapshot.procs if p.session != own_sid), baseline, time.monotonic() - started)
     if busy:
         names = ", ".join(f"{name} (PID {pid})" for name, pid in busy[:5])
         wait.append("Outra carga local: " + names + (f" e mais {len(busy) - 5}" if len(busy) > 5 else ""))
@@ -306,6 +314,49 @@ def _measure(ram_mib, disk_mib, dest, *, previous_counters=None):
             "retry_after_s": RECHECK_S if (unknown or wait) and not storage_blocked else None}, after
 
 
+class RunningGuard:
+    """Advisory only. A participant chooses its safe boundary before starting another batch."""
+    def __init__(self, participant, dest, ram=1, disk=0):
+        self.participant = participant
+        self.dest, self.ram, self.disk = dest, ram, disk
+        self.good = 0
+        self.last = None
+
+    def check(self):
+        try:
+            report, _ = _measure(self.ram, self.disk, self.dest, participant=self.participant)
+            now = time.monotonic()
+            if not 0 <= now - report["observed_mono"] <= HealthThresholds().stale_after_s:
+                raise ValueError("Medição vencida")
+            if report["decision"] == "ready":
+                if self.last is None or not 15 <= now - self.last <= 35:
+                    self.good = 0
+                self.good += 1
+                self.last = now
+                if self.good < 2:
+                    report.update(decision="wait", reasons=["Aguardando segunda leitura estável"],
+                                  retry_after_s=RECHECK_S)
+            else:
+                self.good, self.last = 0, None
+            return report
+        except (OSError, TypeError, ValueError, KeyError, SessionError, subprocess.SubprocessError) as exc:
+            self.good, self.last = 0, None
+            return {"decision": "unknown", "reasons": [str(exc)], "retry_after_s": None}
+
+
+def checkpoint(args):
+    sid = os.getsid(0)
+    record = read_object(_state())
+    if not record or record.get("pid") != sid or not record.get("session_id"):
+        raise ValueError("Ponto de controle exige uma sessão participante com reserva")
+    guard = RunningGuard((record["session_id"], sid), args.destination, args.ram_mib, args.disk_mib)
+    for attempt in range(args.rechecks + 1):
+        report = guard.check()
+        if report["decision"] != "wait" or not report.get("retry_after_s") or attempt == args.rechecks:
+            return dict(report, rechecks_used=attempt)
+        time.sleep(RECHECK_S)
+
+
 def admission_details(result):
     # Some participants accept exactly the line "ready" on stdout.
     if result["decision"] == "ready":
@@ -365,6 +416,7 @@ def launch(args, argv, store):
             raise SessionError(" · ".join(admission_details(result)))
         env = prepare_job_environment(expected_root=result.get("temporary_root"))
         # EOF cancels an uncommitted start. Once released, the command survives its launcher.
+        env["FOLEGO_RESERVED_JOB"] = "1"
         reader, writer = os.pipe()
         child = None
         try:

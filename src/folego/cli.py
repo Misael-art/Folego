@@ -517,15 +517,18 @@ def build_parser() -> argparse.ArgumentParser:
                      help="intervalo de sinal de vida em segundos (padrão: política)")
     capacity = session_sub.add_parser("capacity", help="avaliar a margem para uma carga local")
     capacity.add_argument("--json", action="store_true")
-    for target in (capacity, run):
-        target.add_argument("--ram-mib", type=int, required=target is capacity,
+    checkpoint = session_sub.add_parser("checkpoint", help="aguardar margem antes do próximo lote participante")
+    checkpoint.add_argument("--json", action="store_true")
+    for target in (capacity, run, checkpoint):
+        target.add_argument("--ram-mib", type=int, required=target is not run,
                             help="pico adicional de RAM; em run ativa a reserva compartilhada")
-        target.add_argument("--disk-mib", type=int, required=target is capacity,
+        target.add_argument("--disk-mib", type=int, required=target is not run,
                             help="saída total estimada, incluindo staging e temporários")
         target.add_argument("--destination", default=".", help="diretório de saída da carga")
         target.add_argument("--rechecks", type=int, choices=range(7),
                             help="padrão: até 15 pausas de 20 s por concorrência. Use 0 para não esperar "
                                  "ou 1 a 6 para reavaliar também outros impedimentos transitórios")
+    checkpoint.set_defaults(rechecks=3)
     run.add_argument("argv", nargs=argparse.REMAINDER,
                      help="comando e argumentos, após --")
     for name, help_text in (
@@ -1633,12 +1636,25 @@ def _session_run(args) -> int:
     interval = max(0.05, float(interval))
     last_beat = time.monotonic()
     beat_errors = False
+    guard = None
+    next_check = last_beat + 20
+    advisory = "ready"
+    if args.ram_mib is not None:
+        guard = workload.RunningGuard((session.session_id, child.pid), args.destination)
     try:
         while True:
             code = child.poll()
             if code is not None:
                 break
             now = time.monotonic()
+            if guard is not None and now >= next_check:
+                report = guard.check()
+                next_check = time.monotonic() + workload.RECHECK_S
+                if report["decision"] != advisory and report["reasons"] != ["Aguardando segunda leitura estável"]:
+                    advisory = report["decision"]
+                    detail = " · ".join(report["reasons"]) or "duas leituras estáveis"
+                    action = "margem recuperada" if advisory == "ready" else "adie o próximo lote"
+                    sys.stderr.write(f"Fôlego · {action} · {detail}\n")
             if now - last_beat >= interval:
                 try:
                     store.heartbeat(session.session_id)
@@ -1678,11 +1694,14 @@ def _session_run(args) -> int:
 def _cmd_session(args) -> int:
     action = f"session.{args.sub}"
     try:
-        if args.sub == "capacity":
+        if args.sub in ("capacity", "checkpoint"):
             from .actions import workload
             try:
-                with workload.admission(args) as report:
-                    result = report
+                if args.sub == "checkpoint":
+                    result = workload.checkpoint(args)
+                else:
+                    with workload.admission(args) as report:
+                        result = report
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 result = {"decision": "unknown", "reasons": [str(exc)], "retry_after_s": 20}
             print(json.dumps(result, ensure_ascii=False) if args.json else
