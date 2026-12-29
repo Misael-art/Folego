@@ -1172,7 +1172,10 @@ def _cmd_host_timeline(args) -> int:
     else:
         print(f"Histórico local: {report['quality']} · {report['reason'] or 'amostras recentes'}")
         capacity = report.get("capacity") or {}
-        if capacity.get("near_limit"):
+        if capacity.get("at_limit"):
+            print(f"Cota do histórico esgotada ({capacity.get('remaining_bytes', 0)} bytes restantes). "
+                  "Use folego disk timeline-archive para revisar o arquivamento.")
+        elif capacity.get("near_limit"):
             print(f"Histórico: {capacity['boot_files']}/{capacity['boot_files_limit']} boots ativos. "
                   "Use folego disk timeline-archive para revisar o arquivamento.")
         for row in report["samples"][-10:]:

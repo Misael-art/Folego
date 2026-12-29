@@ -422,3 +422,27 @@ def test_priority_load_sample_is_synced_between_periodic_samples(tmp_path, monke
     assert len(rows) == 2
     assert rows[-1]["load_event"] == "expensive_inventory_under_load"
     assert rows[-1]["mono_ns"] == 105 * 10**9
+
+
+def test_remaining_bytes_and_cadence_after_fallback(tmp_path, monkeypatch):
+    folder = tmp_path / "timeline"
+    rec = HostTimelineRecorder(folder)
+    rec.record(_snapshot(80))
+    actual = (folder / f"{BOOT}.jsonl").stat().st_size
+    calls = []
+    original = host_timeline._entries
+    with monkeypatch.context() as m:
+        m.setattr(host_timeline, "_TOTAL_LIMIT", actual + 47)
+        m.setattr(host_timeline, "_entries", lambda *a: calls.append(1) or original(*a))
+        for mono in range(100, 156, 5):
+            rec.record(_snapshot(mono))
+        assert len(calls) == 4
+        report = read_timeline(folder, active_boot_id=BOOT)
+        cap = report["capacity"]
+        assert cap["at_limit"] and cap["remaining_bytes"] == 47 < cap["last_row_bytes"]
+        assert [r["mono_ns"] // 10**9 for r in report["samples"]] == [80, 100, 115, 130, 145]
+    rec.record(_snapshot(160))
+    assert not rec.last_error
+    report = read_timeline(folder, active_boot_id=BOOT)
+    assert not report["capacity"]["at_limit"]
+    assert report["samples"][-1]["mono_ns"] == 160 * 10**9

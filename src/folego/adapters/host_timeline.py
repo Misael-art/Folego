@@ -241,7 +241,7 @@ class HostTimelineRecorder:
                          or (snapshot.cpu_busy_frac or 0) >= .85
                          and (snapshot.process_scan_ms or 0) >= 1000)
         urgent = load_evidence and snapshot.mono - self._last_load_evidence >= 60
-        if not (events or urgent) and snapshot.mono - self._last_mono < self.interval_s:
+        if not (events or urgent) and snapshot.mono - max(self._last_mono, self._last_fallback) < self.interval_s:
             self._remember_power(online, critical)
             return
         load_event = ("sustained_frequency_drop" if snapshot.cpu_frequency_state == "low"
@@ -291,10 +291,7 @@ class HostTimelineRecorder:
             finally:
                 os.close(fd)
         except _TimelineFull as exc:
-            if not (events or urgent) and snapshot.mono - self._last_fallback < self.interval_s:
-                return
             self.last_error = str(exc)
-            self._last_fallback = snapshot.mono
             try:
                 if item is None:
                     item = _sample(snapshot)
@@ -303,6 +300,7 @@ class HostTimelineRecorder:
                 if urgent:
                     item["load_event"] = load_event
                 _save_tail(self.directory, item)
+                self._last_fallback = snapshot.mono
                 self._remember_power(online, critical)
                 self.last_error += " · últimas amostras preservadas em janela limitada"
             except (OSError, ValueError) as error:
@@ -490,6 +488,20 @@ def read_timeline(directory: Path | None = None, *, limit: int = 80,
                           if row["boot_id"] == tail_boot), default=0)
             fallback = [row for row in fallback if row["mono_ns"] > latest]
             recent.extend(fallback)
+        # A positive byte balance may already have rejected a complete row.
+        # Only charge a per-boot limit to the boot being recorded.
+        remaining = _TOTAL_LIMIT - total_bytes
+        if active_bytes is not None:
+            remaining = min(remaining, _PER_BOOT_LIMIT - active_bytes)
+        capacity["remaining_bytes"] = max(0, remaining)
+        if fallback:
+            needed = len((json.dumps(fallback[-1], ensure_ascii=False,
+                                     separators=(",", ":")) + "\n").encode())
+            capacity["last_row_bytes"] = needed
+            if needed > _TOTAL_LIMIT - total_bytes or (
+                    active_bytes is not None and tail_boot == active_boot_id
+                    and needed > _PER_BOOT_LIMIT - active_bytes):
+                capacity.update(at_limit=True, near_limit=True)
         samples = list(recent)
         quality = ("partial" if malformed or len(entries) > _MAX_FILES and samples else "ok" if samples else "unknown"
                    if no_complete_line else "missing")

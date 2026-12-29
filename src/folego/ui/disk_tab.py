@@ -295,7 +295,10 @@ class HostHealthPanel(QWidget):
         elif timeline.get("quality") in ("missing", "unknown", "stale"):
             boot_text += " · amostras locais indisponíveis"
         capacity = timeline.get("capacity") or {}
-        if capacity.get("near_limit"):
+        if capacity.get("at_limit"):
+            boot_text += (" · cota do histórico esgotada · para revisar o arquivamento, "
+                          "use folego disk timeline-archive")
+        elif capacity.get("near_limit"):
             boot_text += " · histórico perto do limite; gravação pode parar"
         self.rows["reboot"].setText(boot_text)
 
