@@ -515,6 +515,15 @@ def read_timeline(directory: Path | None = None, *, limit: int = 80,
             quality = "partial"
             limited = True
             reason = (reason + " · " if reason else "") + "janela limitada por saturação do histórico"
+        if boot_id and not samples and quality == "missing":
+            from .host_incidents import load
+            try:
+                saved = load(folder, boot_id)
+            except (KeyError, RecursionError) as exc:
+                raise ValueError("incidente inválido") from exc
+            if saved:
+                samples = saved["samples"][-recent.maxlen:]
+                quality, reason, limited = "partial", "janela preservada do incidente", True
         return {"quality": quality, "reason": reason, "samples": samples,
                 "capacity": capacity, "window_limited": limited}
     except (OSError, ValueError, UnicodeError, TypeError) as exc:

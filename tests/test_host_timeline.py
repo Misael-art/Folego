@@ -446,3 +446,31 @@ def test_remaining_bytes_and_cadence_after_fallback(tmp_path, monkeypatch):
     report = read_timeline(folder, active_boot_id=BOOT)
     assert not report["capacity"]["at_limit"]
     assert report["samples"][-1]["mono_ns"] == 160 * 10**9
+
+
+def test_incident_is_private_immutable_and_survives_tail_rollover(tmp_path, monkeypatch):
+    from folego.adapters import host_incidents as incidents
+    folder = tmp_path / "timeline"
+    monkeypatch.setattr(host_timeline, "_TOTAL_LIMIT", 1)
+    recorder = HostTimelineRecorder(folder)
+    recorder.record(_snapshot(100))
+    item = {"end": "inconclusive", "journal_tail": {"mono_us": 9}}
+    assert incidents.incident(folder, BOOT, item)["state"] == "missing"
+    assert incidents.incident(folder, BOOT, item | {"end": "unknown"}, record=True)["state"] == "missing"
+    assert incidents.incident(folder, BOOT, item, record=True)["state"] == "saved"
+    path = incidents._path(folder, BOOT)
+    inode = path.stat().st_ino
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert incidents.incident(folder, BOOT, item, record=True)["state"] == "saved"
+    assert path.stat().st_ino == inode
+    monkeypatch.setattr(incidents, "MAX_REPORTS", 1)
+    for boot in ["a" * 8 + BOOT[8:], "b" * 8 + BOOT[8:]]:
+        recorder.record(_snapshot(125, boot))
+        assert incidents.incident(folder, boot, item, record=True)["state"] == "unknown"
+    report = read_timeline(folder, boot_id=BOOT)
+    assert report["quality"] == "partial" and report["samples"][0]["boot_id"] == BOOT
+    raw = path.read_bytes().replace(b'"mono_us":9', b'"mono_us":8')
+    path.write_bytes(raw)
+    assert incidents.incident(folder, BOOT, item, record=True)["state"] == "unknown"
+    assert read_timeline(folder, boot_id=BOOT)["quality"] == "unknown"
+    assert path.read_bytes() == raw

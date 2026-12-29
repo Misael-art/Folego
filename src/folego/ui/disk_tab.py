@@ -269,6 +269,8 @@ class HostHealthPanel(QWidget):
         previous = boots.get("items", [])[-2] if count >= 2 else None
         if previous and (end_text := boot_end_text(previous)):
             boot_text += f"\nBoot anterior: {end_text}"
+        if previous and previous.get("incident"):
+            boot_text += " · " + previous["incident"]["detail"]
         previous_timeline = previous.get("timeline", {}) if previous else {}
         if previous_timeline.get("last"):
             boot_text += f"\nBoot anterior: última amostra {previous_timeline['last']['at']}"

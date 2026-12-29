@@ -1107,6 +1107,8 @@ def _cmd_host_health(args) -> int:
             from .core.host_guard import boot_end_text, last_discharge_text
             if end_text := boot_end_text(items[-2]):
                 print(f"Registro do boot anterior: {end_text}")
+            if items[-2].get("incident"):
+                print(items[-2]["incident"]["detail"])
             evidence = items[-2].get('timeline', {})
             last = evidence.get('last')
             if last:

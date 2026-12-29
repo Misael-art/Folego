@@ -530,6 +530,11 @@ class HostObserver:
                         item["sample_to_journal_s"] = round(difference, 1)
                     else:
                         item["gap_clock"] = None
+                if item["end"] == "inconclusive":
+                    from .host_incidents import incident
+                    matched = boots["items"][-1]["boot_id"] == boot_id.replace("-", "")
+                    item["incident"] = incident(self.timeline_dir, timeline_id, item,
+                                                record=self.record and matched and boot_id != timeline_id)
             for item in reversed(boots["items"][:-1]):
                 if item.get("end_kind") == "poweroff" and _sddm_poweroff(run, item["boot_id"]):
                     item["request_origin"] = "sddm-greeter"
