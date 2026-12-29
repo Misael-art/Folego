@@ -192,6 +192,7 @@ class Snapshot:
     tmpfs_scan_ms: float | None = None
     cpu_frequency_state: str | None = None
     cpu_frequency_khz: tuple[int, ...] | None = None
+    desktop: dict | None = None
 
     @property
     def ts_iso(self) -> str:

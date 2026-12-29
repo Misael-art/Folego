@@ -43,6 +43,8 @@ def describe(row):
              f"temperatura {number(row.get('temperature_c'))} °C",
              "Espera em 10 s · " + " · ".join(f"{label} {number(row.get(key))}%"
               for label, key in (("CPU", "psi_cpu_avg10"), ("RAM", "psi_mem_avg10"), ("I/O", "psi_io_avg10")))]
+    if video := desktop_text(row):
+        lines.append(video)
     frequencies = row.get("cpu_frequency_khz")
     if frequencies and all(type(v) is int and v > 0 for v in frequencies):
         lines.append(f"Frequência informada pela CPU · {min(frequencies)/1000:.0f} a "
@@ -97,3 +99,45 @@ def describe_summary(summary):
             lines.append(f"{name} · RSS entre {rss['min']/1024:.0f} e {rss['max']/1024:.0f} MiB "
                          f"em {rss['samples']} amostras")
     return "\n".join(lines)
+
+
+def desktop_text(row):
+    data = row.get("desktop")
+    if not isinstance(data, dict):
+        return ""
+    def value(v, scale=1):
+        return f"{v/scale:.1f}" if isinstance(v, (int, float)) and abs(v) < 2**60 else "?"
+    states = {"unknown": "desconhecido", "partial": "parcial", "timeout": "tempo esgotado",
+              "stale": "antigo", "ok": "observado"}
+    parts = ["Vídeo " + states.get(data.get("state"), "desconhecido")]
+    cards = data.get("cards")
+    if isinstance(cards, dict):
+        for card in list(cards.values())[:2]:
+            if isinstance(card, dict):
+                parts.append(f"GPU {value(card.get('busy'))}% · {value(card.get('temperature_c'))} °C · "
+                             f"VRAM {value(card.get('vram'), 2**20)} MiB · GTT {value(card.get('gtt'), 2**20)} MiB")
+    outputs = data.get("connectors")
+    if isinstance(outputs, dict):
+        enabled = [key for key, v in outputs.items() if v == ["connected", "enabled"]]
+        parts.append("saídas ativas " + (", ".join(enabled) or "não confirmadas"))
+    if data.get("changed"):
+        parts.append("mudança de saída observada")
+    if data.get("gui_age_s") is not None:
+        parts.append(f"pulso da interface há {value(data['gui_age_s'])} s")
+    if "kwin_status" in data:
+        parts.append(f"KWin {states.get(data['kwin_status'], 'desconhecido')} "
+                     f"{value(data.get('kwin_ms'))} ms há {value(data.get('kwin_age_s'))} s")
+    return " · ".join(parts)
+
+
+def incident_video(boot):
+    lines = [desktop_text(boot.get("timeline", {}).get("last") or {})]
+    journal = boot.get("display_events", {})
+    if journal.get("state") == "unknown":
+        lines.append("Diário de vídeo indisponível")
+    elif events := journal.get("events"):
+        labels = {"topology": "topologia", "link": "conexão", "hang": "bloqueio",
+                  "timeout": "tempo esgotado", "reset": "reinicialização", "fault": "falha"}
+        lines.append(f"Último evento de vídeo na janela do kernel · {labels[events[-1]['kind']]} "
+                     f"aos {events[-1]['mono_us'] / 1e6:.1f} s de boot")
+    return "\n".join(line for line in lines if line)

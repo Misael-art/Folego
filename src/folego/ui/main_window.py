@@ -371,6 +371,7 @@ class MainWindow(QMainWindow):
         self._pause_shortcut = QShortcut(QKeySequence("Ctrl+Shift+P"), self)
         self._pause_shortcut.activated.connect(self.toggle_pause)
         self._freshness_timer = QTimer(self)
+        self.gui_pulse = None
         self._last_gui_tick = time.monotonic()
         self._gui_tick_delay_ms = None
         self._gui_delay_samples = deque(maxlen=64)
@@ -785,6 +786,7 @@ class MainWindow(QMainWindow):
         now = time.monotonic()
         interval = self._freshness_timer.interval()
         self._gui_tick_delay_ms = round(max(0, (now - self._last_gui_tick) * 1000 - interval), 1)
+        self.gui_pulse = (now, self._gui_tick_delay_ms)
         self._last_gui_tick = now
         self._gui_delay_samples.append((now, self._gui_tick_delay_ms))
         while now - self._gui_delay_samples[0][0] > 60:

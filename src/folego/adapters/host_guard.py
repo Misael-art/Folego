@@ -535,7 +535,9 @@ class HostObserver:
                     if difference >= 0:
                         item["sample_to_journal_s"] = round(difference, 1)
                 if item["end"] == "inconclusive":
+                    from .display_health import journal_events
                     from .host_incidents import incident
+                    item["display_events"] = journal_events(run, item["boot_id"])
                     matched = boots["items"][-1]["boot_id"] == boot_id.replace("-", "")
                     item["incident"] = incident(self.timeline_dir, timeline_id, item,
                                                 record=self.record and matched and boot_id != timeline_id)

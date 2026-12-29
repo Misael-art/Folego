@@ -185,6 +185,7 @@ def _sample(snapshot: Snapshot) -> dict:
             "battery_power_uw": battery.power_uw if battery else None,
             "external_power_online": (snapshot.external_power_online
                                       if snapshot.source("external_power").status == OK else None),
+            **({"desktop": snapshot.desktop} if snapshot.desktop is not None else {}),
             "top_cpu": top,
             # None: process list not observed; {}: observed, no agent running.
             "monitor": {"rss_kb": snapshot.self_rss_kb if snapshot.source("self_rss").status == OK else None,
@@ -579,7 +580,7 @@ def summarize_boot_timeline(directory: Path, boot_id: str) -> dict:
               "temperature_c", "temperature_sensor", "thermal_passive_c", "thermal_critical_c",
               "battery_percent", "battery_status", "battery_voltage_uv",
               "battery_voltage_min_design_uv", "battery_current_ua", "battery_power_uw",
-              "external_power_online", "power_events", "load_event", "top_cpu", "agents", "monitor")
+              "external_power_online", "power_events", "load_event", "top_cpu", "agents", "monitor", "desktop")
     power_event = next((row for row in reversed(rows)
                         if row.get("schema") == 2 and row.get("power_events")), None)
     return {"quality": quality, "reason": reason,

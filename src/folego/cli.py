@@ -1107,6 +1107,9 @@ def _cmd_host_health(args) -> int:
             from .core.host_guard import boot_end_text, gap_text, last_discharge_text
             if end_text := boot_end_text(items[-2]):
                 print(f"Registro do boot anterior: {end_text}")
+            from .core.workload_history import incident_video
+            if video := incident_video(items[-2]):
+                print(video)
             if items[-2].get("incident"):
                 print(items[-2]["incident"]["detail"])
             evidence = items[-2].get('timeline', {})
@@ -1177,7 +1180,10 @@ def _cmd_host_timeline(args) -> int:
         elif capacity.get("near_limit"):
             print(f"Histórico: {capacity['boot_files']}/{capacity['boot_files_limit']} boots ativos. "
                   "Use folego disk timeline-archive para revisar o arquivamento.")
+        from .core.workload_history import desktop_text
         for row in report["samples"][-10:]:
+            if video := desktop_text(row):
+                print("  " + video)
             battery = (f" · bateria {row['battery_percent']}% ({row['battery_status']})"
                        if row.get("battery_percent") is not None else "")
             electrical = ""
