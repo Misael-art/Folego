@@ -43,6 +43,14 @@ def describe(row):
              f"temperatura {number(row.get('temperature_c'))} °C",
              "Espera em 10 s · " + " · ".join(f"{label} {number(row.get(key))}%"
               for label, key in (("CPU", "psi_cpu_avg10"), ("RAM", "psi_mem_avg10"), ("I/O", "psi_io_avg10")))]
+    if activity := row.get("swap_activity"):
+        lines.append(f"Swap em {activity['seconds']:g} s · {activity['in']} páginas lidas · "
+                     f"{activity['out']} gravadas")
+    for item in row.get("consumers") or []:
+        owner = item.get("agent") or "agente não identificado"
+        group = item["sid"] if item.get("leader_start") else "não confirmada"
+        lines.append(f"{item['name']} (PID {item['pid']}) · {item['cpu']:g}% de uma CPU · "
+                     f"sessão {group} · grupo {item['group']} · {owner}")
     if video := desktop_text(row):
         lines.append(video)
     frequencies = row.get("cpu_frequency_khz")

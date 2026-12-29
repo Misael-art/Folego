@@ -3,6 +3,7 @@ from contextlib import ExitStack, contextmanager
 import fcntl
 import math
 import os
+import re
 from pathlib import Path
 import stat
 import subprocess
@@ -37,10 +38,56 @@ def _heavy_process(proc):
         return False
     if proc.comm in HEAVY:
         return True
+    if proc.comm == "java" and any(arg in ("org.gradle.wrapper.GradleWrapperMain",
+                                      "worker.org.gradle.process.internal.worker.GradleWorkerMain")
+                                   for arg in proc.cmdline):
+        return True
     if proc.comm == "java" and "smsforge.ForgeSMS" in proc.cmdline:
         return any(arg.startswith("-Dsmsforge.session=") for arg in proc.cmdline)
     return any(arg == "pytest" or arg.endswith(("/pytest", "/pytest.py"))
                for arg in proc.cmdline[:3])
+
+
+def _cpu_start(root):
+    """Only stat ticks, never a second inventory of process arguments."""
+    from ..core.procfs import _parse_stat
+    baseline = {}
+    for index, path in enumerate(root.glob("[0-9]*/stat")):
+        if index >= 8192:
+            raise ValueError("Inventário de CPU excedeu o limite")
+        try:
+            raw = path.read_bytes().decode(errors="replace")
+        except (ProcessLookupError, FileNotFoundError, PermissionError):
+            continue
+        if not re.match(r"^[0-9]+ \((?:ffmpeg|python[0-9.]*)\)", raw):
+            continue
+        row = _parse_stat(raw)
+        if row:
+            baseline[row[0], row[7]] = row[5] + row[6]
+    return baseline, time.monotonic()
+
+
+def _busy(procs, baseline, elapsed):
+    """Group related workers. A name alone is never enough for Python or ffmpeg."""
+    busy = set()
+    groups = {}
+    ticks = os.sysconf("SC_CLK_TCK")
+    for p in procs:
+        if _heavy_process(p):
+            busy.add((p.comm, p.pid))
+        if p.state == "Z" or not re.fullmatch(r"ffmpeg|python[0-9.]*", p.comm):
+            continue
+        old = baseline.get((p.pid, p.starttime))
+        if old is None or elapsed < .5:
+            continue
+        percent = (p.utime + p.stime - old) * 100 / (ticks * elapsed)
+        if percent > 0:
+            groups.setdefault((p.session, p.pgrp), []).append((percent, p.comm, p.pid))
+    for members in groups.values():
+        if sum(row[0] for row in members) >= 80:
+            _, name, pid = max(members)
+            busy.add((name, pid))
+    return sorted(busy)
 
 
 def _state():
@@ -182,6 +229,7 @@ def _measure(ram_mib, disk_mib, dest, *, previous_counters=None):
     except OSError:
         deck = False
     before = _swap(root) if previous_counters is None else previous_counters
+    baseline, started = _cpu_start(root)
     time.sleep(1 if previous_counters is None else 2)
     snapshot = MetricsCollector().collect()
     uuid.UUID(snapshot.boot_id)
@@ -196,7 +244,7 @@ def _measure(ram_mib, disk_mib, dest, *, previous_counters=None):
         wait.append(f"{previous['state']} (sessão Linux {previous['pid']})")
     if snapshot.source("processes").status != "ok":
         unknown.append("Inventário de processos incompleto")
-    busy = sorted((p.comm, p.pid) for p in snapshot.procs if _heavy_process(p))
+    busy = _busy(snapshot.procs, baseline, time.monotonic() - started)
     if busy:
         names = ", ".join(f"{name} (PID {pid})" for name, pid in busy[:5])
         wait.append("Outra carga local: " + names + (f" e mais {len(busy) - 5}" if len(busy) > 5 else ""))

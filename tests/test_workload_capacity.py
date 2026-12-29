@@ -324,3 +324,35 @@ def test_smsforge_emulation_is_a_heavy_participant():
     assert workload._heavy_process(proc(10, "java", args=args))
     assert not workload._heavy_process(proc(10, "java", args=("java", "other")))
     assert not workload._heavy_process(replace(proc(10, "java", args=args), state="Z"))
+
+
+def test_busy_group_uses_real_ticks_and_same_identity():
+    ticks = os.sysconf("SC_CLK_TCK")
+    one = replace(proc(1, "python3"), utime=ticks // 2)
+    two = replace(proc(2, "ffmpeg"), session=1, pgrp=1, stime=ticks // 2)
+    procs = [one, two]
+    assert not workload._busy(procs, {(1, 1): 0, (2, 3): 0}, 1)
+    assert workload._busy(procs, {(1, 1): 0, (2, 2): 0}, 1)
+    assert not workload._busy([one, replace(two, pgrp=2)], {(1, 1): 0, (2, 2): 0}, 1)
+    assert workload._heavy_process(proc(3, "java", args=["java", "org.gradle.wrapper.GradleWrapperMain"]))
+    assert not workload._heavy_process(proc(4, "java"))
+
+
+def test_activity_has_owner_and_swap_deltas_but_no_command(tmp_path):
+    from folego.adapters.host_timeline import _sample
+    from folego.core.collector import MetricsCollector
+    collector = MetricsCollector()
+    vm = tmp_path / "vmstat"
+    vm.write_text("pswpin 10\npswpout 11\n")
+    assert collector._swap_activity(tmp_path, BOOT, 1) is None
+    vm.write_text("pswpin 14\npswpout 16\n")
+    delta = collector._swap_activity(tmp_path, BOOT, 6)
+    assert delta == {"in": 4, "out": 5, "seconds": 5}
+    assert collector._swap_activity(tmp_path, "other", 7) is None
+    vm.write_text("pswpin 0\npswpout 17\n")
+    assert collector._swap_activity(tmp_path, "other", 8) is None
+    child = replace(proc(21, "ffmpeg", ppid=20, args=["ffmpeg", "PRIVATE"], cpu=123), session=20)
+    row = _sample(replace(_snapshot(100), swap_activity=delta,
+                          procs=(proc(20, "codex", args=["codex"]), child)))
+    top = row["consumers"][0]
+    assert top["agent"] == "codex" and top["leader_start"] == 20 and "PRIVATE" not in str(row)

@@ -128,7 +128,7 @@ def _sample(snapshot: Snapshot) -> dict:
     pressure_cpu = (snapshot.pressure_cpu
                     if snapshot.source("pressure_cpu").status == OK else None)
     top = None
-    agents = None
+    agents = consumers = None
     if snapshot.source("processes").status == OK:
         candidates = [p for p in snapshot.procs if p.cpu_frac is not None]
         if candidates:
@@ -137,7 +137,17 @@ def _sample(snapshot: Snapshot) -> dict:
                    "name": process.comm[:80], "cpu_core_percent": round(process.cpu_frac, 1)}
         # Per-agent instances and footprint: correlates agent growth with host degradation.
         from ..core.agents import footprint
-        agents = footprint(snapshot.procs)
+        identities = set()
+        agents = footprint(snapshot.procs, identities=identities)
+        owners = {(pid, start): name for name, pid, start in identities}
+        leaders = {p.pid: p.starttime for p in snapshot.procs if p.pid == p.session}
+        import heapq
+        consumers = [
+            {"pid": p.pid, "start": p.starttime, "name": p.comm[:32],
+             "sid": p.session, "leader_start": leaders.get(p.session), "group": p.pgrp,
+             "agent": owners.get((p.pid, p.starttime)), "cpu": round(p.cpu_frac, 1)}
+            for p in heapq.nlargest(3, candidates, key=lambda proc: proc.cpu_frac)
+            if p.cpu_frac > 0]
     monitor = next((p for p in snapshot.procs if p.pid == os.getpid()), None)
     battery = snapshot.battery if snapshot.source("battery").status == OK else None
     issues = {}
@@ -186,7 +196,7 @@ def _sample(snapshot: Snapshot) -> dict:
             "external_power_online": (snapshot.external_power_online
                                       if snapshot.source("external_power").status == OK else None),
             **({"desktop": snapshot.desktop} if snapshot.desktop is not None else {}),
-            "top_cpu": top,
+            "top_cpu": top, "consumers": consumers, "swap_activity": snapshot.swap_activity,
             # None: process list not observed; {}: observed, no agent running.
             "monitor": {"rss_kb": snapshot.self_rss_kb if snapshot.source("self_rss").status == OK else None,
                         "cpu_pct": monitor.cpu_frac if monitor else None,
@@ -580,7 +590,8 @@ def summarize_boot_timeline(directory: Path, boot_id: str) -> dict:
               "temperature_c", "temperature_sensor", "thermal_passive_c", "thermal_critical_c",
               "battery_percent", "battery_status", "battery_voltage_uv",
               "battery_voltage_min_design_uv", "battery_current_ua", "battery_power_uw",
-              "external_power_online", "power_events", "load_event", "top_cpu", "agents", "monitor", "desktop")
+              "external_power_online", "power_events", "load_event", "top_cpu", "agents", "monitor", "desktop",
+              "consumers", "swap_activity")
     power_event = next((row for row in reversed(rows)
                         if row.get("schema") == 2 and row.get("power_events")), None)
     return {"quality": quality, "reason": reason,

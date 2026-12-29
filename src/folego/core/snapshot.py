@@ -193,6 +193,7 @@ class Snapshot:
     cpu_frequency_state: str | None = None
     cpu_frequency_khz: tuple[int, ...] | None = None
     desktop: dict | None = None
+    swap_activity: dict | None = None
 
     @property
     def ts_iso(self) -> str:

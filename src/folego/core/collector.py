@@ -50,6 +50,25 @@ class MetricsCollector:
     _last_inventory: float = field(default=-float("inf"), init=False, repr=False)
     _slow_inventories: int = field(default=0, init=False, repr=False)
     _frequency: FrequencyTracker = field(default_factory=FrequencyTracker, init=False, repr=False)
+    _swap_previous: tuple | None = field(default=None, init=False, repr=False)
+
+    def _swap_activity(self, root, boot, now):
+        previous, self._swap_previous = self._swap_previous, None
+        try:
+            with (root / "vmstat").open() as stream:
+                counters = dict(line.split() for line in stream if line.startswith(("pswpin ", "pswpout ")))
+            values = int(counters["pswpin"]), int(counters["pswpout"])
+        except (OSError, ValueError, KeyError):
+            return None
+        if not boot or min(values) < 0:
+            return None
+        self._swap_previous = boot, now, values
+        if not previous or previous[0] != boot or not 0 < now - previous[1] <= 60:
+            return None
+        incoming, outgoing = (b - a for a, b in zip(previous[2], values))
+        if min(incoming, outgoing) < 0:
+            return None
+        return {"in": incoming, "out": outgoing, "seconds": round(now - previous[1], 3)}
     _prev_mono: float | None = field(default=None, init=False, repr=False)
     _prev_process_mono: float | None = field(default=None, init=False, repr=False)
     _prev_cpu: CpuTimes | None = field(default=None, init=False, repr=False)
@@ -186,6 +205,7 @@ class MetricsCollector:
                 boot=boot_id, now=finished,
                 online=external_power if power_quality.status == OK else None,
                 busy=cpu_busy_frac, frequencies=frequencies),
+            swap_activity=self._swap_activity(root, boot_id, finished),
             process_scan_ms=process_scan_ms,
             tmpfs_scan_ms=tmpfs_scan_ms,
         )
