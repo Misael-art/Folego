@@ -117,6 +117,10 @@ class NavigationHeader(QFrame):
 
 
 class MainWindow(QMainWindow):
+    def _startup_mark(self, name):
+        if name not in self.startup_ms:
+            self.startup_ms = {**self.startup_ms, name: round((time.monotonic() - self._created) * 1000, 1)}
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -126,6 +130,7 @@ class MainWindow(QMainWindow):
         painter.fillPath(path, _background_color(TOKENS.background))
         painter.end()
         super().paintEvent(event)
+        self._startup_mark("first_paint")
 
     def __init__(self, collector_factory=None,
                  thresholds: title_signal.Thresholds | None = None,
@@ -137,7 +142,10 @@ class MainWindow(QMainWindow):
                  accessibility_factory=None, startup_defaults=False,
                  host_guard_factory=None, power_guard=None, audit_recorder=None,
                  crash_evidence=None):
+        started = time.monotonic()
         super().__init__()
+        self._created = started
+        self.startup_ms = {}
         self._wayland_taskbar = False
         self.setObjectName('mainWindow')
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
@@ -384,31 +392,46 @@ class MainWindow(QMainWindow):
         self._profile_timer.timeout.connect(self._refresh_profile)
         self._refresh_profile()
         self._profile_timer.start()
+        self._startup_mark("window")
 
     # -------------------------------------------------------------------- polling
 
+    def _start_background(self):
+        if self._quitting or self._audit_restricted:
+            return
+        self.ai_monitor.start()
+        self._screen_controller.request('reconcile')
+        self._screen_timer.start()
+
+    def _after_open(self, delay, action):
+        if self._startup_defaults:
+            QTimer.singleShot(delay, self, lambda: None if self._quitting else action())
+        else:
+            action()
+
     def start(self):
         self._started = True
-        if not self._audit_restricted:
-            self.ai_monitor.start()
-            self._screen_controller.request('reconcile')
-            self._screen_timer.start()
+        # Keep the first inventory and power guard immediate. Stagger secondary
+        # readers so they don't all compete with the first paint or tray setup.
+        self._after_open(400, self._start_background)
         if self._audit_recorder is not None and self._audit_poller is None:
             from .workers import Poller
             self._audit_poller = Poller(self._record_audit, parent=self, offload=True)
             self._audit_poller.snapshot_ready.connect(self.audit.show_record_error)
             self._audit_poller.error.connect(self.audit.show_record_error)
-        if self._startup_defaults:
-            self.options.start(sync=True)
-            self._startup_defaults = False
-        self._request_history()
+        self._after_open(150, self._request_history)
         if self._accessibility_factory:
-            self.accessibility.start()
-        self._start_host_guard()
+            self._after_open(700, self.accessibility.start)
+        self._after_open(250, self._start_host_guard)
+        if self._startup_defaults:
+            self._after_open(1200, lambda: self.options.start(sync=True))
+            self._startup_defaults = False
         if self._collector_factory is None or self._poller is not None:
             return
+        self._startup_mark("tray_begin")
         if not self.tray.install():
             self._tray_note = self.tray.fallback
+        self._startup_mark("tray_end")
         self._caps = desktop_caps.detect(
             session_type=os.environ.get("XDG_SESSION_TYPE"),
             platform=QGuiApplication.platformName(),
@@ -786,6 +809,7 @@ class MainWindow(QMainWindow):
         now = time.monotonic()
         interval = self._freshness_timer.interval()
         self._gui_tick_delay_ms = round(max(0, (now - self._last_gui_tick) * 1000 - interval), 1)
+        self._startup_mark("first_tick")
         self.gui_pulse = (now, self._gui_tick_delay_ms)
         self._last_gui_tick = now
         self._gui_delay_samples.append((now, self._gui_tick_delay_ms))

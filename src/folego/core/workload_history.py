@@ -118,6 +118,10 @@ def desktop_text(row):
     states = {"unknown": "desconhecido", "partial": "parcial", "timeout": "tempo esgotado",
               "stale": "antigo", "ok": "observado"}
     parts = ["Vídeo " + states.get(data.get("state"), "desconhecido")]
+    if isinstance(initial := data.get("startup_ms"), dict):
+        labels = {"window": "janela", "tray_begin": "início da bandeja", "tray_end": "fim da bandeja",
+                  "first_paint": "primeira pintura", "first_tick": "primeiro pulso"}
+        parts.extend(f"{label} em {value(initial[key])} ms" for key, label in labels.items() if key in initial)
     cards = data.get("cards")
     if isinstance(cards, dict):
         for card in list(cards.values())[:2]:

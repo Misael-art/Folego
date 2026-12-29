@@ -56,11 +56,13 @@ def main() -> int:
             def collect():
                 snapshot = collector.collect()
                 desktop = display.sample()
-                now = time.monotonic()
                 tick = win.gui_pulse
+                kwin = audit.kwin
+                now = time.monotonic()
+                if now - win._created <= 90:
+                    desktop["startup_ms"] = win.startup_ms
                 if tick:
                     desktop.update(gui_age_s=round(now - tick[0], 2), gui_delay_ms=tick[1])
-                kwin = audit.kwin
                 if kwin and kwin[0] == snapshot.boot_id:
                     age = now - kwin[1]
                     desktop.update(kwin_age_s=round(age, 2), kwin_ms=kwin[3] if age <= 75 else None,
