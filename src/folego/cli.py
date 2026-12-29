@@ -1104,7 +1104,7 @@ def _cmd_host_health(args) -> int:
               f"({report['boots'].get('reason', '')})")
         items = report['boots'].get('items', [])
         if len(items) >= 2:
-            from .core.host_guard import boot_end_text, last_discharge_text
+            from .core.host_guard import boot_end_text, gap_text, last_discharge_text
             if end_text := boot_end_text(items[-2]):
                 print(f"Registro do boot anterior: {end_text}")
             if items[-2].get("incident"):
@@ -1115,11 +1115,8 @@ def _cmd_host_health(args) -> int:
                 print(f"Última amostra daquele boot: {last['at']} · "
                       f"qualidade {evidence['quality']} · "
                       f"janela recente {evidence['recent_samples']} amostra(s)")
-                if items[-2].get('sample_to_journal_s') is not None:
-                    print(f"Até o último registro retido no journal: "
-                          f"{items[-2]['sample_to_journal_s']:g} s "
-                          f"({items[-2].get('gap_clock', 'relógio desconhecido')}; "
-                          "o fim real do boot pode não ter sido registrado)")
+                if gap := gap_text(items[-2]):
+                    print(gap)
             else:
                 print(f"Amostras daquele boot: {evidence.get('quality', 'desconhecido')} "
                       f"({evidence.get('reason', 'sem evidência local')})")

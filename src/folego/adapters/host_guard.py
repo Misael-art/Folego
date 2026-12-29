@@ -435,6 +435,8 @@ def _last_journal_entry(run, boot_id: str) -> dict:
                 "last_at": None, "mono_us": None}
     try:
         row = json.loads(out.strip())
+        if not isinstance(row, dict) or row.get("_BOOT_ID", boot_id) != boot_id:
+            raise ValueError("último registro pertence a outro boot")
         stamp = row["__REALTIME_TIMESTAMP"]
         if (not isinstance(row, dict) or not isinstance(stamp, str)
                 or not stamp.isdecimal() or len(stamp) > 17):
@@ -447,7 +449,7 @@ def _last_journal_entry(run, boot_id: str) -> dict:
         return {"quality": "unknown", "reason": str(exc), "last_at": None,
                 "mono_us": None}
     return {"quality": "ok", "reason": "último registro retido, não o fim comprovado do boot",
-            "last_at": last_at.isoformat(timespec="seconds"), "mono_us": mono_us}
+            "last_at": last_at.isoformat(timespec="microseconds"), "mono_us": mono_us}
 
 
 class HostObserver:
@@ -516,6 +518,7 @@ class HostObserver:
                 last_event = item["journal_tail"].get("last_at")
                 item["sample_to_journal_s"] = None
                 item["gap_clock"] = None
+                item["gap"] = None
                 if boot_last and last_event:
                     sample_mono = boot_last.get("mono_ns")
                     event_mono = item["journal_tail"].get("mono_us")
@@ -526,10 +529,11 @@ class HostObserver:
                         difference = (datetime.fromisoformat(last_event).timestamp()
                                       - datetime.fromisoformat(boot_last["at"]).timestamp())
                         item["gap_clock"] = "wall"
+                    item["gap"] = {
+                        "last": "journal" if difference > 0 else "sample" if difference < 0 else "tie",
+                        "seconds": round(abs(difference), 3), "clock": item["gap_clock"]}
                     if difference >= 0:
                         item["sample_to_journal_s"] = round(difference, 1)
-                    else:
-                        item["gap_clock"] = None
                 if item["end"] == "inconclusive":
                     from .host_incidents import incident
                     matched = boots["items"][-1]["boot_id"] == boot_id.replace("-", "")

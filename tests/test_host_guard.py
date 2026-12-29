@@ -445,3 +445,33 @@ def test_poweroff_origin_requires_matching_trusted_services_pid_boot_and_time():
     assert "tela de login" in boot_end_text({"end_kind": "poweroff", "end": "shutdown_recorded",
                                             "end_source": "systemd-logind.service",
                                             "request_origin": "sddm-greeter"})
+
+
+@pytest.mark.parametrize("mono,identity,last,seconds,clock", [
+    ("93457144", "a" * 32, "sample", 6.543, "monotonic"),
+    ("100000000", "a" * 32, "tie", 0, "monotonic"),
+    (None, "a" * 32, "journal", 10.125, "wall"),
+    ("100000001", "b" * 32, None, None, None),
+])
+def test_last_source_and_gap(tmp_path, mono, identity, last, seconds, clock):
+    from folego.core.host_guard import gap_text
+    proc, sys, _ = _host(tmp_path)
+    folder = tmp_path / "timeline"
+    snap = _pressure_sample(100, boot_id="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+    HostTimelineRecorder(folder).record(snap)
+
+    def run(args, timeout):
+        if "-n" in args and "1" in args and "json" in args:
+            return 0, json.dumps({"_BOOT_ID": identity, "__REALTIME_TIMESTAMP": "1700000110125000",
+                                  "__MONOTONIC_TIMESTAMP": mono}), ""
+        return _run(args, timeout)
+
+    item = HostObserver(proc_root=proc, sys_root=sys, timeline_dir=folder,
+                        state_path=tmp_path / "state.json", run=run).observe()["boots"]["items"][0]
+    if last is None:
+        assert item["gap"] is None and not gap_text(item)
+    else:
+        assert item["gap"] == {"last": last, "seconds": seconds, "clock": clock}
+        if last == "sample":
+            assert "6,5 s após" in gap_text(item) and item["sample_to_journal_s"] is None
+        assert ("relógio civil" in gap_text(item)) == (clock == "wall")

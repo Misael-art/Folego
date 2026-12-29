@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QMessag
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..actions.disk.planner import fmt_bytes
-from ..core.host_guard import GUIDES, boot_end_text, last_discharge_text, storage_lines
+from ..core.host_guard import GUIDES, boot_end_text, gap_text, last_discharge_text, storage_lines
 
 PLAN_PENDING = "ainda não analisado — use Reconsultar o disco."
 PLAN_LOADING = "consultando o disco (dry-run, nada é escrito)…"
@@ -274,11 +274,8 @@ class HostHealthPanel(QWidget):
         previous_timeline = previous.get("timeline", {}) if previous else {}
         if previous_timeline.get("last"):
             boot_text += f"\nBoot anterior: última amostra {previous_timeline['last']['at']}"
-            if previous.get("sample_to_journal_s") is not None:
-                boot_text += (f" · {previous['sample_to_journal_s']:g} s até o último "
-                              "registro retido no journal")
-                if previous.get("gap_clock") == "wall":
-                    boot_text += " (relógio civil; sujeito a ajuste)"
+            if gap := gap_text(previous):
+                boot_text += "\n" + gap
             if previous_timeline.get("quality") != "ok":
                 boot_text += " · evidência parcial"
         elif previous_timeline.get("quality") == "missing":

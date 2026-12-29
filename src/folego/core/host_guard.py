@@ -34,6 +34,22 @@ def boot_end_text(boot: dict) -> str | None:
     return f"{label} registrado pelo logind; conclusão não comprovada"
 
 
+def gap_text(boot: dict) -> str:
+    gap = boot.get("gap")
+    if not gap:
+        return ""
+    seconds = f"{gap['seconds']:.1f}".replace(".", ",")
+    if gap["last"] == "sample":
+        text = f"O Fôlego registrou atividade {seconds} s após o último evento do sistema"
+    elif gap["last"] == "journal":
+        text = f"O sistema registrou atividade {seconds} s após a última amostra do Fôlego"
+    else:
+        text = "Os dois últimos registros têm o mesmo horário"
+    if gap["clock"] == "wall":
+        text += " (relógio civil sujeito a ajuste)"
+    return text + ". A duração de uma eventual parada é desconhecida."
+
+
 def last_discharge_text(boot: dict) -> str:
     change = boot.get("timeline", {}).get("last_discharge_change")
     if not change:
