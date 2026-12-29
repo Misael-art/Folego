@@ -145,6 +145,9 @@ def _run(argv, timeout):
                               "__MONOTONIC_TIMESTAMP": "120000000"}), ""
     if "systemd-logind.service" in argv:
         return 1, "", ""
+    if "-k" in argv:
+        assert "-g" in argv and "amdgpu" in argv[argv.index("-g") + 1]
+        return 1, "", ""
     if "-g" in argv:
         assert "Corrupt index block signature" in argv[argv.index("-g") + 1]
         return 0, "\n".join(json.dumps({"MESSAGE": message,

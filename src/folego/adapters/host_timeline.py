@@ -196,7 +196,9 @@ def _sample(snapshot: Snapshot) -> dict:
             "external_power_online": (snapshot.external_power_online
                                       if snapshot.source("external_power").status == OK else None),
             **({"desktop": snapshot.desktop} if snapshot.desktop is not None else {}),
-            "top_cpu": top, "consumers": consumers, "swap_activity": snapshot.swap_activity,
+            "top_cpu": top,
+            **({"consumers": consumers} if consumers else {}),
+            **({"swap_activity": snapshot.swap_activity} if snapshot.swap_activity else {}),
             # None: process list not observed; {}: observed, no agent running.
             "monitor": {"rss_kb": snapshot.self_rss_kb if snapshot.source("self_rss").status == OK else None,
                         "cpu_pct": monitor.cpu_frac if monitor else None,
@@ -213,6 +215,7 @@ class HostTimelineRecorder:
         self._boot_id = None
         self._last_mono = -float("inf")
         self._last_fallback = -float("inf")
+        self._fallback_directory = None
         self._written = 0
         self._last_load_evidence = -float("inf")
         self._last_external_power = None
@@ -252,9 +255,18 @@ class HostTimelineRecorder:
                          or (snapshot.cpu_busy_frac or 0) >= .85
                          and (snapshot.process_scan_ms or 0) >= 1000)
         urgent = load_evidence and snapshot.mono - self._last_load_evidence >= 60
-        if not (events or urgent) and snapshot.mono - max(self._last_mono, self._last_fallback) < self.interval_s:
-            self._remember_power(online, critical)
-            return
+        if not (events or urgent):
+            if snapshot.mono - self._last_mono < self.interval_s:
+                self._remember_power(online, critical)
+                return
+            if snapshot.mono - self._last_fallback < self.interval_s:
+                # A manual archive can restore capacity between pulses.
+                try:
+                    if self.directory.lstat().st_mtime_ns == self._fallback_directory:
+                        self._remember_power(online, critical)
+                        return
+                except OSError:
+                    pass
         load_event = ("sustained_frequency_drop" if snapshot.cpu_frequency_state == "low"
                       else "expensive_inventory_under_load")
         if urgent:
@@ -311,6 +323,7 @@ class HostTimelineRecorder:
                 if urgent:
                     item["load_event"] = load_event
                 _save_tail(self.directory, item)
+                self._fallback_directory = self.directory.lstat().st_mtime_ns
                 self._last_fallback = snapshot.mono
                 self._remember_power(online, critical)
                 self.last_error += " · últimas amostras preservadas em janela limitada"
