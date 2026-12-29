@@ -1,10 +1,23 @@
 # Roadmap de resiliência do host
 
-Atualizado em 13/12/2026. O Fôlego observa, explica e protege sua coleta e as
+Atualizado em 28/12/2026. O Fôlego observa, explica e protege sua coleta e as
 capacidades com recuperação autorizada. PhaseZero, SteamZero, RetroFE,
 KDE/BigLinux e serviços do sistema mantêm seus responsáveis. As intervenções
 seguem contratos específicos de identidade, coordenação e confirmação.
 O diagnóstico de reinício abrupto permanece **indeterminado**.
+
+## Diagnóstico após o travamento de 28/12
+
+A [prévia b26](RELEASE-0.2.0b26.md) identifica a saturação efetiva da cota e
+preserva uma janela por incidente, mesmo após a rotação da contingência. A coleta
+agora correlaciona os relógios, vídeo, resposta do desktop, paginação e atividade
+por sessão. O launcher participante verifica a margem ao longo do trabalho e
+o wrapper usa um ponto de espera entre os perfis de teste.
+
+Próxima validação em uso normal com monitor externo. Comparar a evolução das
+saídas de vídeo, o pulso da interface e os consumidores de CPU antes de um
+eventual incidente. Preservar as lacunas como desconhecidas. Medir também o
+atraso máximo da interface nas duas horas contínuas do ensaio original.
 
 ## Reinício de 13/12 e desempenho do Jupiter
 

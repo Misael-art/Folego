@@ -1,4 +1,12 @@
-# Passagem para o próximo agente — atualizada em 27/12/2026
+# Passagem para o próximo agente — atualizada em 28/12/2026
+
+## Resiliência do host e diagnóstico de vídeo b26 — 28/12/2026
+
+1. PR #17 aberto. O diagnóstico do congelamento com perda de sinal no monitor externo e desligamento pelo botão permanece inconclusivo. A amostra das 22h00min45s ficou 6,543 s depois do último evento retido do journal no mesmo boot. Essa diferença não mede a duração do congelamento. A linha do tempo tinha apenas 47 bytes livres na cota interna e operava em contingência.
+2. Começamos pela cota e pela preservação das últimas amostras em 77a220b e df6cb82. A ordem dos eventos e os sinais de vídeo estão em 71e8408 e 510405e. Atribuição de CPU, paginação, medição de concorrência e reavaliação entre lotes estão em 979c0cd e 1722ceb. A coleta retoma após o arquivamento em a256fe1. A abertura escalonada e os tempos da interface estão em acf8147. O último commit de código 7f93e0f exige identidade do boot e recupera a janela mesmo quando restou um JSONL mais antigo. Consulte as [notas da b26](RELEASE-0.2.0b26.md).
+3. O trabalho local anterior da b25 em acessibilidade foi preservado separado. A origem para distribuição é o commit limpo da b26. Os primeiros testes remotos detectaram dez falhas no perfil sem Qt. Após as correções, [push](https://github.com/Misael-art/Folego/actions/runs/52430575121) e [PR](https://github.com/Misael-art/Folego/actions/runs/52430580716) passaram em 09ad5f9, com 1.754 testes sem Qt e 2.242 com Qt, dois pulados por perfil. A regressão de rotação posterior exige nova validação.
+4. No Deck, 107 testes direcionados passaram em 7,78 s com Python 3.14.7 e Qt offscreen. Comando `./dev test tests/test_host_timeline.py tests/test_host_guard.py tests/test_host_audit.py tests/test_display_health.py tests/test_workload_capacity.py tests/test_ui_host_guard.py tests/test_ui_history.py`. Um job lançado por `folego session run`, estimativas de 930 MiB de RAM e 600 MiB em disco. Disponíveis 8.162 MiB, 231.225 MiB em disco e 59 °C com passivo a 100 °C. A checagem integral local foi inicialmente adiada para preservar outro trabalho participante. Provas privadas em `.scratch/release-b26/`.
+5. Manter o monitor de entrada e a sessão de trabalho. Acompanhar a cota, a resposta do KWin e o pulso da interface. Ainda falta um ensaio contínuo de duas horas na b26 segundo o orçamento original. O ensaio da b24 abaixo continua reprovado.
 
 ## Release Linux b24 — 27/12/2026
 
