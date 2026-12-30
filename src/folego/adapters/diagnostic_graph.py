@@ -1,5 +1,5 @@
 """One bounded, read-only load per graph request, outside the GUI thread."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from . import host_audit, host_timeline
@@ -64,7 +64,11 @@ def read_graph(boot=None, *, active=None, anchor=None):
             invalid = True
             return
         if anchor is None or abs(p.at - anchor) <= 300:
-            samples.setdefault(p.mono_ns, p)
+            old = samples.setdefault(p.mono_ns, p)
+            if (old is not p and old.at == p.at and old.mhz == p.mhz
+                    and old.temperature == p.temperature and "kwin_status" in row):
+                samples[p.mono_ns] = replace(old, kwin_ms=p.kwin_ms, kwin_age=p.kwin_age,
+                                             gui_ms=p.gui_ms if p.gui_ms is not None else old.gui_ms)
 
     timeline = host_timeline.read_timeline(boot_id=boot, active_boot_id=active or None,
                                            limit=576, include_rolling=True)

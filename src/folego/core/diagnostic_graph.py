@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 
+from . import apu
 from .cpu_frequency import FLOOR_KHZ, jupiter_khz, valid_clocks
 from .deck_sensors import hot_zero, pd_change, pd_text, valid_pd
 from .host_guard import at_thermal_margin
@@ -36,6 +37,15 @@ class Point:
     battery_volts: float | None = None
     battery_amps: float | None = None
     battery_watts: float | None = None
+    core_peak: float | None = None
+    core_mhz: tuple[int, ...] = ()
+    delivered: float | None = None
+    delivery_s: float | None = None
+    limits: tuple[str, ...] = ()
+    apu_state: str = ""
+    kwin_ms: float | None = None
+    kwin_age: float | None = None
+    gui_ms: float | None = None
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -64,6 +74,22 @@ def _apu(desktop):
             gpu = _number(apu.get("gpu_mhz"), 1, 10_000)
             return gpu, mw / 1000 if mw else None, age
     return None, None, None
+
+
+def _response(row):
+    desktop = row.get("desktop")
+    data = desktop if isinstance(desktop, dict) else {}
+    gui = _number(row.get("gui_tick_delay_ms"), 0, 600_000)
+    if gui is None and _number(data.get("gui_age_s"), 0, 5) is not None:
+        gui = _number(data.get("gui_delay_ms"), 0, 600_000)
+    # The auditor's direct reply wins over a cached reply on the same tick.
+    if "kwin_status" in row:
+        reply = _number(row.get("kwin_reply_ms"), 0, 10_000) if row["kwin_status"] == "ok" else None
+        return reply, 0 if reply is not None else None, gui
+    age = _number(data.get("kwin_age_s"), 0, 6)
+    if data.get("kwin_status") == "ok" and age is not None:
+        return _number(data.get("kwin_ms"), 0, 10_000), age, gui
+    return None, None, gui
 
 
 def point(row, boot):
@@ -120,6 +146,21 @@ def point(row, boot):
     pd = row.get("usb_pd") if deck else None
     pd_watts, pd_label, changed = None, "", False
     flags = []
+    kwin, reply_age, gui = _response(row)
+    extra = {}
+    if "apu" in row:
+        gpu = watts = age = None
+        frame = row["apu"]
+        if deck and apu.valid(frame):
+            extra["apu_state"] = frame["state"]
+            if frame["state"] == "measured":
+                gpu, watts = frame["gfx_mhz"], frame["socket_mw"] / 1000
+                limits = apu.reasons(frame)
+                extra.update(core_peak=max(frame["core_c"]), core_mhz=tuple(frame["core_mhz"]),
+                             delivered=frame.get("delivery_pct"), delivery_s=frame.get("delivery_s"),
+                             limits=limits)
+                if limits:
+                    flags.append("Restrição AMD · " + ", ".join(limits))
     if pd is not None:
         pd_label = pd_text(pd, online)
         if valid_pd(pd, online):
@@ -148,6 +189,7 @@ def point(row, boot):
                  temp, sensor[:40], online, battery, rpm, gpu, watts, age,
                  low, hot is True, state if state in ("clear", "hold", "recovering") else "",
                  tuple(flags), boot=boot, floor=floor, pd_watts=pd_watts,
+                 kwin_ms=kwin, kwin_age=reply_age, gui_ms=gui, **extra,
                  pd_label=pd_label, renegotiated=changed,
                  fan_status=row.get("fan_status") if isinstance(row.get("fan_status"), str) else "",
                  zero_hot=zero_hot, battery_status=battery_status,
@@ -190,6 +232,8 @@ def adjacent(left, right):
 
 
 def _edges(previous, current):
+    if current.limits and (not previous or previous.limits != current.limits):
+        yield "Restrição AMD · " + ", ".join(current.limits)
     if current.renegotiated:
         yield "Renegociação USB-C"
     if current.fan_status == "fault" and (not previous or previous.fan_status != "fault"):

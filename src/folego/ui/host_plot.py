@@ -28,7 +28,25 @@ def detail(p, mode="overview"):
     source = "ACPI" if p.sensor == "acpitz" else p.sensor or "Sensor"
     online = {True: "Fonte conectada", False: "Sem fonte", None: "Fonte desconhecida"}[p.online]
     parts = [clock(p.at, "%d/%m %H:%M:%S"), online, f"CPU {number(p.mhz, 'MHz')} ({number(p.busy, '%')})"]
-    if mode == "power":
+    if mode == "apu":
+        if p.core_mhz:
+            parts.append("Núcleos " + "/".join(map(str, p.core_mhz)) + " MHz")
+            if not p.limits:
+                parts.append("Sem sinal de restrição neste quadro")
+        elif p.apu_state:
+            parts.append({"deferred": "APU adiada", "timeout": "APU demorou",
+                          "inactive": "GPU inativa", "unsupported": "Formato AMD desconhecido"}.get(
+                              p.apu_state, "APU sem leitura válida"))
+        parts.extend((f"Máx. {number(p.core_peak, '°C', 1)}", f"APU {number(p.watts, 'W', 2)}"))
+    elif mode == "response":
+        delivery = number(p.delivered, "%", 1)
+        if p.delivery_s is not None:
+            delivery += " em " + number(p.delivery_s, "s", 1)
+        parts.append("CPPC " + delivery)
+        parts.append("KWin " + number(p.kwin_ms, "ms", 1) + (
+            f" há {number(p.kwin_age, 's', 1)}" if p.kwin_ms is not None and p.kwin_age else ""))
+        parts.append("Atraso da interface " + number(p.gui_ms, "ms", 1))
+    elif mode == "power":
         parts.append(p.pd_label or "USB-C sem registro")
         status = {"Charging": "carregando", "Discharging": "descarregando",
                   "Full": "cheia", "Not charging": "sem carregar"}.get(p.battery_status, "")
@@ -68,6 +86,14 @@ def _tracks(samples, mode):
         yield "USB-C (PD)", "pd_watts", "W", 0, ceiling("pd_watts", 5, 10), TOKENS.ok
         yield "Carga", "battery", "%", 0, 100, TOKENS.muted
         return
+    if mode == "apu":
+        yield "Núcleo máx.", "core_peak", "°C", 0, ceiling("core_peak", 10, 80), TOKENS.ok
+        yield "APU", "watts", "W", 0, ceiling("watts", 5, 5), TOKENS.muted
+        return
+    if mode == "response":
+        yield "Entrega", "delivered", "%", 0, ceiling("delivered", 25, 100), TOKENS.ok
+        yield "KWin", "kwin_ms", "ms", 0, ceiling("kwin_ms", 10, 20), TOKENS.muted
+        return
     temperatures = [p.temperature for p in samples if p.temperature is not None]
     floor = math.floor(min(temperatures, default=40) / 10)*10 - 10
     ceil = max(floor+30, math.ceil(max(temperatures, default=60)/10)*10+5)
@@ -80,6 +106,7 @@ def _tracks(samples, mode):
 
 def _warning(field, sample):
     return ((field == "mhz" and sample.low) or (field == "temperature" and sample.hot)
+            or (field in ("watts", "core_peak", "delivered") and bool(sample.limits))
             or (field == "rpm" and (sample.zero_hot or sample.fan_status == "fault")))
 
 
@@ -93,7 +120,7 @@ class HostPlot(QWidget):
         self.setMinimumSize(340, 252)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.mode = "overview"
-        self.setAccessibleName("CPU, temperatura, ventoinha, USB-C e bateria ao longo do tempo")
+        self.setAccessibleName("CPU, refrigeração, USB-C, bateria, APU e resposta do KDE")
         self.setToolTip("Clique para consultar uma leitura. Use ← e → para navegar e End para voltar à última.")
         self.samples = ()
         self.cursor = self.marker = None
@@ -203,7 +230,7 @@ class HostPlot(QWidget):
             qp.setFont(nums)
             qp.setPen(QColor(TOKENS.danger if _warning(field, sample) else TOKENS.text))
             value = getattr(sample, field)
-            label = number(value, unit, 1 if unit == "W" else 0)
+            label = number(value, unit, 1 if unit in ("W", "ms") else 0)
             if qp.fontMetrics().horizontalAdvance(label) > left - 52:
                 qp.setFont(base_font)
             qp.drawText(QPointF(12, top+line_height*2+3), label)

@@ -72,6 +72,8 @@ class DiagnosticDialog(QDialog):
         self.view.addItem("Visão geral", "overview")
         self.view.addItem("Refrigeração", "cooling")
         self.view.addItem("USB-C e bateria", "power")
+        self.view.addItem("APU e núcleos", "apu")
+        self.view.addItem("Resposta do KDE", "response")
         self.view.setMinimumContentsLength(14)
         self.events = _combo("Registros críticos e marcadores")
         self.events.setToolTip("Escolha um registro para ver cinco minutos antes e depois, na mesma inicialização.")
@@ -120,6 +122,10 @@ class DiagnosticDialog(QDialog):
                          "CPU baixa ou calor. Fundo destacado indica espera liberada. Clique ou use ← →."),
             "cooling": ("Traços no topo indicam falha do sensor. 0 RPM sob calor persistente pede atenção. "
                         "A proximidade dos eventos no tempo não comprova a causa. Clique ou use ← →."),
+            "apu": ("Temperatura do núcleo mais quente e potência média da APU. Os avisos da AMD "
+                    "valem para a leitura. A série não mede a potência do carregador."),
+            "response": ("Entrega CPPC em relação ao desempenho nominal. KWin mede a resposta pelo D-Bus. "
+                         "Os pontos podem ser esparsos. Clique ou use ← →."),
             "power": ("USB-C mostra a potência negociada. O consumo pode variar. A carga e os valores "
                       "da bateria vêm de outro sensor. Clique ou use ← → para consultar."),
         }[mode])

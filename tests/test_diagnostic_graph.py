@@ -49,6 +49,34 @@ def test_unknown_sources_and_cached_apu_are_not_new_measurements():
     assert bad.busy is bad.temperature is bad.online is bad.mhz is None
 
 
+def test_amd_and_response_tracks_need_current_agreeing_evidence():
+    from folego.core.diagnostic_graph import correlations
+    gpu = dict(state="measured", core_mhz=[400]*4, core_c=[51, 52, 54, 53], socket_mw=2810,
+               gfx_mhz=200, throttle=16, independent=1 << 33, delivery_pct=14.29, delivery_s=5)
+    sample = replace(_reading(15), apu=gpu, desktop=dict(kwin_status="ok", kwin_age_s=4,
+                                                        kwin_ms=30, gui_delay_ms=13, gui_age_s=.4))
+    p = live_point(sample)
+    assert p.watts == 2.81 and p.core_peak == 54 and p.delivered == 14.29
+    assert p.kwin_ms == 30 and p.gui_ms == 13 and p.limits == ("temperatura",)
+    assert any("Restrição AMD" in m.label for m in correlations([live_point(_reading(10, mhz=1600)), p]))
+    old = live_point(replace(sample, apu={"state": "timeout"},
+                             desktop=dict(sample.desktop, kwin_age_s=17, gui_age_s=10)))
+    assert old.kwin_ms is old.gui_ms is old.core_peak is old.watts is old.delivered is None
+    assert not old.limits
+
+
+def test_audit_reply_joins_the_timeline_only_on_the_same_observation(monkeypatch):
+    row = host_timeline.signal_sample(_reading(15))
+    monkeypatch.setattr(host_timeline, "read_timeline", lambda **_: {"samples": [row]})
+    audit = dict(row, kwin_reply_ms=26, kwin_status="ok")
+    monkeypatch.setattr(host_audit, "history", lambda **_: {"events": [
+        dict(boot_id=BOOT, source="metrics", kind="sample", data=audit)]})
+    points = read_graph(BOOT, active=BOOT).points
+    assert len(points) == 1 and points[0].kwin_ms == 26
+    audit["at"] = host_timeline.signal_sample(_reading(30))["at"]
+    assert read_graph(BOOT, active=BOOT).points[0].kwin_ms is None
+
+
 def test_release_highlight_needs_guard_and_compatible_evidence():
     def observed(t, guard, **kw):
         return live_point(replace(_reading(t, **kw), recovery_guard={"state": guard}))

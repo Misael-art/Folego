@@ -215,6 +215,31 @@ def test_deck_views_keep_cursor_frozen_data_and_one_history_request(qapp):
         dialog.stop()
 
 
+def test_amd_and_kwin_keep_the_same_record_on_deck(qapp):
+    from folego.ui.host_plot import _tracks
+    from test_host_timeline import _deck_sample
+    dialog = DiagnosticDialog()
+    try:
+        dialog.resize(744, 524)
+        gpu = dict(state="measured", core_mhz=[400]*4, core_c=[59, 53, 52, 55], gfx_mhz=200,
+                   socket_mw=2810, throttle=1, independent=16, delivery_pct=14.29, delivery_s=5)
+        one = live_point(replace(_deck_sample(20), apu=gpu,
+                                 desktop={"kwin_status": "ok", "kwin_age_s": 2, "kwin_ms": 30}))
+        dialog.show()
+        dialog.plot.set_data([one], one.at-60, one.at+60)
+        for mode, fields, words in (("apu", ["mhz", "core_peak", "watts"], ("2,81 W", "59,0 °C")),
+                                    ("response", ["mhz", "delivered", "kwin_ms"], ("14,3%", "30,0 ms"))):
+            dialog.view.setCurrentIndex(dialog.view.findData(mode))
+            qapp.processEvents()
+            assert dialog.plot.samples == [one] and dialog.height() <= 524
+            assert [track[1] for track in _tracks([one], mode)] == fields
+            assert "Restrição AMD" in dialog.details.text()
+            assert all(word in dialog.details.text() for word in words)
+            assert not dialog.plot.grab().isNull()
+    finally:
+        dialog.stop()
+
+
 def test_multiline_marker_uses_actual_width_at_deck_scale(qapp):
     from folego.core.diagnostic_graph import Marker
     from test_host_timeline import _CHANGED, _deck_sample
