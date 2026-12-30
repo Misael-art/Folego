@@ -431,14 +431,15 @@ contas usam um fundo contínuo, com os elementos internos transparentes.
 O alvo é **Linux**, com KDE Plasma para a integração completa com o desktop.
 O wrapper gerencia Python **3.14.7**, uv e dependências fixadas em `uv.lock`.
 Não é necessário ativar um ambiente virtual ou instalar pacotes Python globalmente.
-A [prévia 0.2.0b30](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b30)
-traz [gráficos da APU, resposta do KDE e revisão do driver da Valve](docs/RELEASE-0.2.0b30.md).
+A [prévia 0.2.0b31](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b31)
+corrige a [instalação opcional do driver da Valve](docs/RELEASE-0.2.0b31.md) e mantém os
+[gráficos da APU e a resposta do KDE](docs/RELEASE-0.2.0b30.md).
 Os anexos incluem fonte completa, wheel, sdist e SHA256SUMS. A fonte completa
 inclui o wrapper e o lockfile. Os pacotes Python exigem Python 3.14 e a
 dependência GUI opcional.
 
 ```bash
-git clone --branch v0.2.0b30 https://github.com/Misael-art/Folego.git
+git clone --branch v0.2.0b31 https://github.com/Misael-art/Folego.git
 cd Folego
 ./dev setup
 ./dev gui
@@ -595,7 +596,7 @@ e uma única entrada de alimentação do sistema. Veja os
 
 **Driver da Valve.** Abra **Opções → Diagnóstico → Steam Deck · driver da
 Valve e kernel** ou consulte `folego deck-kernel status`. A consulta
-é de leitura. A [manutenção opcional no BigLinux](docs/RELEASE-0.2.0b30.md)
+é de leitura. A [manutenção opcional no BigLinux](docs/RELEASE-0.2.0b31.md)
 exige revisão, confirmação única e uma autenticação do Polkit. O assistente
 instala em paralelo somente o pacote revisado, com SHA-256 fixado e assinatura
 conferida pelo Pacman. Não sincroniza índices nem exige a atualização completa
