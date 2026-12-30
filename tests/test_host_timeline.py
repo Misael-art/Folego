@@ -619,3 +619,70 @@ def test_cli_timeline_reads_rolling_pages_with_a_bounded_limit(tmp_path, monkeyp
     for count in ("0", "577"):
         with pytest.raises(SystemExit):
             parser.parse_args(["disk", "timeline", "--samples", count])
+
+
+def _deck_sample(mono, *, online=True, pd=None, rpm=2800, khz=1400000):
+    original = _snapshot(mono)
+    if pd is None:
+        pd = {"state": "unbound" if online else "offline"}
+    return replace(original, jupiter=True, usb_pd=pd, external_power_online=online,
+                   fan_rpm=rpm, fan_sensor="steamdeck_hwmon · fan1",
+                   fan_status="measured" if rpm is not None else "fault",
+                   cpu_frequency_khz=(khz,) * 7 + (1400000,),
+                   sources=original.sources + (SourceQuality("external_power", OK),))
+
+
+_CHANGED = {"state": "confirmed", "voltage_mv": 9000, "current_ma": 3000, "power_w": 27,
+            "previous": {"voltage_mv": 15000, "current_ma": 3000}}
+
+
+def test_deck_history_preserves_neighbours_even_in_fallback(tmp_path, monkeypatch):
+    for saturated in (False, True):
+        for kind, edge in enumerate(({"pd": _CHANGED}, {"rpm": None}, {"khz": 400000}, {"online": False})):
+            directory = tmp_path / f"{saturated}-{kind}" / "timeline"
+            recorder = HostTimelineRecorder(directory, interval_s=60)
+            with monkeypatch.context() as patch:
+                if saturated:
+                    patch.setattr(host_timeline, "_TOTAL_LIMIT", 0)
+                recorder.record(_deck_sample(100))
+                recorder.record(_deck_sample(105, rpm=3210))
+                recorder.record(_deck_sample(110, **edge))
+                recorder.record(_deck_sample(115, **({"online": False} if kind == 3 else {})))
+                recorder.record(_deck_sample(120, **({"online": False} if kind == 3 else {})))
+            report = read_timeline(directory, boot_id=BOOT, include_rolling=True)
+            assert report["quality"] == ("partial" if saturated else "ok")
+            rows = report["samples"]
+            assert [r["mono_ns"] // 10**9 for r in rows] == [100, 105, 110, 115]
+            assert rows[1]["fan_rpm"] == 3210 and rows[1]["source_issues"]["processes"] != OK
+            if kind == 0:
+                assert rows[2]["usb_pd"] == _CHANGED
+                assert summarize_boot_timeline(directory, BOOT)["last_power_event"]["usb_pd"] == _CHANGED
+            if kind == 3:
+                assert rows[2]["power_events"] == ["external-power-disconnected"]
+
+
+def test_deck_does_not_link_across_pauses_or_sync_each_floor_sample(tmp_path):
+    folder = tmp_path / "timeline"
+    recorder = HostTimelineRecorder(folder, interval_s=90)
+    recorder.record(_deck_sample(100))
+    recorder.record(_deck_sample(105))
+    for t in range(127, 170, 5):
+        recorder.record(_deck_sample(t, khz=400000 if t % 3 else 1200000))
+    assert [r["mono_ns"] // 10**9 for r in read_timeline(folder)["samples"]] == [100, 127, 132]
+
+
+def test_untrusted_deck_readings_never_become_negotiated_watts():
+    from folego.core.workload_history import fan_text
+    row = host_timeline.signal_sample(_deck_sample(100, pd=_CHANGED))
+    assert host_timeline._valid_sample(row)
+    assert "9 V" in fan_text(row) and "3 A" in fan_text(row) and "45 → 27 W" in fan_text(row)
+    for broken in ({"usb_pd": None}, {"usb_pd": {**_CHANGED, "power_w": 45}},
+                   {"usb_pd": {**_CHANGED, "current_ma": True}},
+                   {"usb_pd": {"state": "pending", "power_w": 27}},
+                   {"usb_pd": {**_CHANGED, "previous": {"voltage_mv": 0, "current_ma": 100}}},
+                   {"external_power_online": False}, {"source_issues": {"external_power": "error"}},
+                   {"jupiter": False}):
+        assert not host_timeline._valid_sample({**row, **broken})
+    assert host_timeline._valid_sample({k: v for k, v in row.items() if k != "usb_pd"})
+    assert host_timeline.signal_sample(_deck_sample(115, pd={"state": "bad"}))["usb_pd"] == {
+        "state": "unknown"}

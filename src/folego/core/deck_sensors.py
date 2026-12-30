@@ -4,6 +4,7 @@ import math
 from pathlib import Path
 
 from . import sysfs
+from .snapshot import OK
 
 
 MAX_GAP_S = 15
@@ -50,6 +51,31 @@ def valid_pd(pd, online):
     return (len(pd) == 5 and isinstance(before, dict) and len(before) == 2
             and _valid_pair(before.get("voltage_mv"), before.get("current_ma"))
             and (mv, ma) != (before["voltage_mv"], before["current_ma"]))
+
+
+def pd_fields(snapshot):
+    """Do not put a contract in the live view or history without a valid source."""
+    if snapshot.jupiter is not True or snapshot.usb_pd is None:
+        return {}
+    online = (snapshot.external_power_online
+              if snapshot.source("external_power").status == OK else None)
+    if not snapshot.boot_id or not math.isfinite(snapshot.mono) or snapshot.mono <= 0:
+        return {}
+    pd = snapshot.usb_pd if valid_pd(snapshot.usb_pd, online) else {"state": "unknown"}
+    return {"usb_pd": pd, "external_power_online": online}
+
+
+def pd_text(pd, online):
+    if not valid_pd(pd, online):
+        return "USB-C · leitura inconclusiva"
+    if pd["state"] != "confirmed":
+        return "USB-C · " + UNAVAILABLE[pd["state"]]
+    pair = f"{pd['voltage_mv'] / 1000:g} V × {pd['current_ma'] / 1000:g} A"
+    change = ""
+    if before := pd.get("previous"):
+        old = before["voltage_mv"] * before["current_ma"] / 1_000_000
+        change = f"{old:g} → "
+    return f"USB-C · {pair} · {change}{pd['power_w']:g} W negociados"
 
 
 def _identity(root, board):

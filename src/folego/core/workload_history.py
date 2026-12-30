@@ -116,6 +116,17 @@ def describe_summary(summary):
 
 
 def fan_text(row):
+    from .deck_sensors import pd_text
+    text = _fan_text(row)
+    if row.get("usb_pd") is not None:
+        online = row.get("external_power_online")
+        if "external_power" in (row.get("source_issues") or {}):
+            online = None
+        text += " · " + pd_text(row["usb_pd"], online)
+    return text
+
+
+def _fan_text(row):
     status, rpm = row.get("fan_status"), row.get("fan_rpm")
     if status in (None, "measured") and type(rpm) is int and 0 <= rpm <= 100_000:
         return f"Cooler: {rpm} RPM"

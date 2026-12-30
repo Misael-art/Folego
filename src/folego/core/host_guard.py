@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 import math
 import time
 
+from .deck_sensors import pd_fields
 from .snapshot import OK, Snapshot
 
 WINDOW_S = 240.0
@@ -200,7 +201,7 @@ class ThermalTracker:
                           recovery_guard=snapshot.recovery_guard,
                           cpu_frequency_khz=snapshot.cpu_frequency_khz,
                           cpu_frequency_state=snapshot.cpu_frequency_state,
-                          desktop=snapshot.desktop)
+                          desktop=snapshot.desktop, **pd_fields(snapshot))
         return result
 
     def _temperature(self, snapshot: Snapshot) -> dict:

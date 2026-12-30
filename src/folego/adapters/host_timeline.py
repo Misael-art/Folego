@@ -15,6 +15,8 @@ from pathlib import Path
 from .. import paths
 from ..actions.accessibility import private_path, save_object
 from ..core.battery_alerts import voltage_level
+from ..core.cpu_frequency import FLOOR_KHZ, jupiter_khz, valid_clocks
+from ..core.deck_sensors import MAX_GAP_S, pd_fields, valid_pd
 from ..core.host_guard import at_thermal_margin
 from ..core.snapshot import ERROR, MISSING, OK, PARTIAL, Snapshot, SourceQuality
 from ..safely.atomicfile import fsync_dir
@@ -179,6 +181,7 @@ def signal_sample(snapshot: Snapshot) -> dict:
             "battery_power_uw": battery.power_uw if battery else None,
             "external_power_online": (snapshot.external_power_online
                                       if snapshot.source("external_power").status == OK else None),
+            **pd_fields(snapshot),
             **({"recovery_guard": snapshot.recovery_guard} if snapshot.recovery_guard else {}),
             **({"desktop": snapshot.desktop} if snapshot.desktop is not None else {})}
 
@@ -217,6 +220,55 @@ def _sample(snapshot: Snapshot) -> dict:
             "agents": agents}
 
 
+class _DeckWindow:
+    """One skipped projection, never a second process list or a new timer."""
+    def __init__(self):
+        self.last = self.before = None
+        self.after = False
+        self.active = set()
+        self.notified = {}
+
+    def observe(self, snapshot, events, heat_edge):
+        fields = pd_fields(snapshot)
+        if not fields:
+            self.last = self.before = None
+            self.after = False
+            self.active.clear()
+            return False, None
+        now = snapshot.mono
+        if self.last is not None:
+            dt, wall = now - self.last[0], snapshot.ts - self.last[1]
+            if not (0 < dt <= MAX_GAP_S and 0 < wall <= MAX_GAP_S and abs(wall - dt) <= 1):
+                self.before = None
+                self.after = False
+                self.active.clear()
+        self.last = now, snapshot.ts
+        clocks = snapshot.cpu_frequency_khz
+        active = set()
+        if valid_clocks(clocks, 8) and jupiter_khz(clocks) <= FLOOR_KHZ:
+            active.add("floor")
+        if snapshot.fan_status == "fault":
+            active.add("fault")
+        # Debounce extra writes during oscillations. Confirmed changes to the
+        # contract or power source retain their own immediate records.
+        edge = bool(events or heat_edge or "previous" in fields["usb_pd"])
+        for kind in active - self.active:
+            if now - self.notified.get(kind, -float("inf")) >= 60:
+                edge = True
+                self.notified[kind] = now
+        self.active = active
+        force, before = edge or self.after, self.before if edge else None
+        self.after, self.before = edge, None
+        return force, before
+
+    def skip(self, snapshot):
+        if self.last is None:
+            return
+        row = signal_sample(snapshot)
+        row["source_issues"].setdefault("processes", MISSING)
+        self.before = (snapshot.mono, dict(row, agents=None, monitor=None, top_cpu=None))
+
+
 class HostTimelineRecorder:
     """Sync each sample, including bounded early evidence of host incidents."""
 
@@ -234,13 +286,22 @@ class HostTimelineRecorder:
         self._last_external_power = None
         self._voltage_critical = False
         self.last_error = ""
+        self._deck = _DeckWindow()
         self._thermal = ThermalWindow(self.directory.parent / "thermal-window.json")
         from .timeline_window import PageWriter
         self._pages = PageWriter(self.directory)
 
     def record(self, snapshot: Snapshot) -> None:
+        try:
+            self._record(snapshot)
+        except (ValueError, OSError, OverflowError) as exc:
+            self.last_error = str(exc)
+            self._deck = _DeckWindow()
+
+    def _record(self, snapshot):
         if not _BOOT_ID.fullmatch(snapshot.boot_id or ""):
             self.last_error = "boot ID ausente ou inválido"
+            self._deck = _DeckWindow()
             return
         if snapshot.boot_id != self._boot_id:
             self._boot_id = snapshot.boot_id
@@ -252,6 +313,7 @@ class HostTimelineRecorder:
             self._hot = False
             self._last_external_power = None
             self._voltage_critical = False
+            self._deck = _DeckWindow()
         self._thermal.record(snapshot)
         battery = snapshot.battery if snapshot.source("battery").status == OK else None
         level = voltage_level(battery)
@@ -283,14 +345,17 @@ class HostTimelineRecorder:
                 self._hot = hot
                 if heat_edge:
                     self._last_heat_evidence = snapshot.mono
-        if not (events or urgent or heat_edge):
+        force, before = self._deck.observe(snapshot, events, heat_edge)
+        if not (events or urgent or heat_edge or force):
             if snapshot.mono - self._last_mono < self.interval_s:
+                self._deck.skip(snapshot)
                 self._remember_power(online, critical)
                 return
             if snapshot.mono - self._last_fallback < self.interval_s:
                 # A manual archive can restore capacity between pulses.
                 try:
                     if self.directory.lstat().st_mtime_ns == self._fallback_directory:
+                        self._deck.skip(snapshot)
                         self._remember_power(online, critical)
                         return
                 except OSError:
@@ -299,14 +364,27 @@ class HostTimelineRecorder:
                       else "expensive_inventory_under_load")
         if urgent:
             self._last_load_evidence = snapshot.mono
-        item = None
+        prior_error = ""
+        if before is not None and not self._persist(*before):
+            prior_error = "Amostra anterior indisponível · " + self.last_error
+        item = _sample(snapshot)
+        if events:
+            item["power_events"] = events
+        if urgent:
+            item["load_event"] = load_event
+        if self._persist(snapshot.mono, item):
+            self._remember_power(online, critical)
+        if prior_error:
+            self.last_error = " · ".join(filter(None, (prior_error, self.last_error)))
+
+    def _persist(self, mono, item):
         try:
             if self.directory.is_symlink():
                 raise ValueError("diretório de histórico é link simbólico")
             self.directory.mkdir(parents=True, mode=0o700, exist_ok=True)
             _private_directory(self.directory)
             entries = _entries(self.directory, _MAX_FILES)
-            path = self.directory / f"{snapshot.boot_id}.jsonl"
+            path = self.directory / f"{item['boot_id']}.jsonl"
             if len(entries) == _MAX_FILES and path not in entries:
                 raise _TimelineFull("limite de 64 boots atingido; use disk timeline-archive")
             size = 0
@@ -314,11 +392,6 @@ class HostTimelineRecorder:
                 if entry.is_symlink() or not entry.is_file():
                     raise ValueError("entrada de histórico inesperada")
                 size += entry.stat().st_size
-            item = _sample(snapshot)
-            if events:
-                item["power_events"] = events
-            if urgent:
-                item["load_event"] = load_event
             raw = (json.dumps(item, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
             if size + len(raw) > _TOTAL_LIMIT:
                 raise _TimelineFull("limite de 32 MiB de histórico alcançado")
@@ -344,32 +417,26 @@ class HostTimelineRecorder:
         except _TimelineFull as exc:
             self.last_error = str(exc)
             try:
-                if item is None:
-                    item = _sample(snapshot)
-                if events:
-                    item["power_events"] = events
-                if urgent:
-                    item["load_event"] = load_event
                 batch = _save_tail(self.directory, item)
                 self._fallback_directory = self.directory.lstat().st_mtime_ns
-                self._last_fallback = snapshot.mono
-                self._remember_power(online, critical)
+                self._last_fallback = mono
                 self.last_error += " · últimas amostras preservadas em janela limitada"
                 self._pages.record(batch)
                 if self._pages.error:
                     self.last_error += " · " + self._pages.error
-                elif self._pages.last and self._pages.last[0] == snapshot.boot_id:
+                elif self._pages.last and self._pages.last[0] == item["boot_id"]:
                     self.last_error += " · janela rotativa ativa"
+                return True
             except (OSError, ValueError) as error:
                 self.last_error += f" · janela indisponível: {error}"
-            return
+            return False
         except (OSError, ValueError) as exc:
             self.last_error = str(exc)
-            return
-        self._last_mono = snapshot.mono
+            return False
+        self._last_mono = mono
         self._written += 1
-        self._remember_power(online, critical)
         self.last_error = ""
+        return True
 
     def _remember_power(self, online: bool | None, critical: bool) -> None:
         if online is not None:
@@ -403,8 +470,10 @@ def _valid_sample(row: object) -> bool:
     if stamp.tzinfo is None:
         return False
     schema = row.get("schema", 1)
+    if type(schema) is not int:
+        return False
     if schema == 1:
-        return True  # historical lines predate source quality and monotonic time
+        return "usb_pd" not in row  # legacy records lack source quality
     if schema != 2:
         return False
     statuses = row.get("source_issues")
@@ -412,6 +481,11 @@ def _valid_sample(row: object) -> bool:
             or any(value not in (PARTIAL, MISSING, ERROR)
                    for value in statuses.values())):
         return False
+    if "usb_pd" in row:
+        online = row.get("external_power_online") if "external_power" not in statuses else None
+        if (row.get("jupiter") is not True or not valid_pd(row["usb_pd"], online)
+                or not row.get("mono_ns")):
+            return False
     mono_ns = row.get("mono_ns")
     if mono_ns is not None and (type(mono_ns) is not int or mono_ns <= 0):
         return False
@@ -648,7 +722,7 @@ def summarize_boot_timeline(directory: Path, boot_id: str) -> dict:
             gaps.append(round((b - a) / 1_000_000_000, 2))
     fields = ("at", "mono_ns", "collector_read_ms", "process_scan_ms", "cpu_busy_frac",
               "cpu_frequency_khz", "cpu_frequency_state", "source_issues",
-              "fan_status", "fan_rpm", "fan_sensor", "recovery_guard",
+              "fan_status", "fan_rpm", "fan_sensor", "recovery_guard", "usb_pd",
               "mem_available_kb", "swap_used_kb", "psi_mem_avg10", "psi_mem_avg60",
               "psi_io_avg10", "psi_io_avg60", "psi_cpu_avg10", "psi_cpu_avg60",
               "temperature_c", "temperature_sensor", "thermal_passive_c", "thermal_critical_c",
@@ -657,7 +731,8 @@ def summarize_boot_timeline(directory: Path, boot_id: str) -> dict:
               "external_power_online", "power_events", "load_event", "top_cpu", "agents", "monitor", "desktop",
               "consumers", "swap_activity")
     power_event = next((row for row in reversed(rows)
-                        if row.get("schema") == 2 and row.get("power_events")), None)
+                        if row.get("schema") == 2 and (row.get("power_events")
+                            or "previous" in row.get("usb_pd", {}))), None)
     return {"quality": quality, "reason": reason,
             "last": {key: last.get(key) for key in fields} if last else None,
             "last_power_event": ({key: power_event.get(key) for key in fields}
