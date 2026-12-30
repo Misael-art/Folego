@@ -21,6 +21,8 @@ class FakeHost:
     def __init__(self):
         self.selected = ""
         self.installed = self.damaged = self.lost_reply = self.download_required = False
+        self.refused = self.unsigned = False
+        self.prompts = 0
         self.writes = []
         self.model, self.release = "Jupiter", OLD
 
@@ -33,7 +35,19 @@ class FakeHost:
     def eligible(self, fallback):
         pass
 
-    def check(self, request):
+    def authorize(self):
+        # Prompted once, before any step exists.
+        assert not action._read()["receipt"]["steps"]
+        self.prompts += 1
+        if self.refused:
+            raise Unproven("Autorização cancelada")
+
+    def package(self, request):
+        assert not self.download_required
+        if self.unsigned:
+            raise Unproven("assinatura")
+
+    def identity(self, request):
         assert request.model == self.model
 
     def prepare(self, fallback):
@@ -82,7 +96,7 @@ def host(monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "config_dir", lambda: tmp_path / "config")
     monkeypatch.setattr(action, "read_boot_id", lambda: BOOT)
     monkeypatch.setattr(action, "_capacity", lambda participant=False: None)
-    monkeypatch.setattr(native, "_write", lambda *a, **k: pytest.fail("unexpected write"))
+    monkeypatch.setattr(native, "Admin", lambda: pytest.fail("unexpected elevation"))
     monkeypatch.setattr(native, "_query", lambda *a, **k: pytest.fail("unexpected query"))
     return FakeHost()
 
@@ -98,6 +112,7 @@ def test_explicit_one_use_request_installs_in_parallel_and_restores_after_boot(h
     result = apply(host, plan["id"])
     assert result["ok"] and result["state"] == "done"
     assert host.writes == ["download", "fallback", "install", "select"]
+    assert host.prompts == 1
     assert host.selected == NEW_ID and all(s["result"] == "confirmed" for s in result["steps"])
     with pytest.raises(Unproven):
         apply(host, plan["id"])
@@ -236,122 +251,176 @@ def test_manual_download_only_unless_success_and_true_flags(monkeypatch, result,
             native._network()
 
 
-def test_pinned_single_package_only_and_no_partial_upgrade(monkeypatch):
-    line = "|".join([native.REPO, native.PACKAGE, native.VERSION, "x86_64", native.SHA256, native.FILE,
-                     "big-secureboot<1.3.0", ""])
-    def query(name, op, *args, **kwargs):
-        assert name == "pacman"
-        if op == "-Sp":
-            assert args[-1] == native.TARGET
-            return subprocess.CompletedProcess([], 0, output, "")
-        if op == "-T":
-            return subprocess.CompletedProcess([], 127, args[0], "")
-        assert op == "-Qu"
-        return subprocess.CompletedProcess([], 0 if pending else 1, pending, "")
-    monkeypatch.setattr(native, "_query", query)
-    output, pending = line, ""
-    native._transaction()
-    for output, pending in ((line + "\nextra", ""), (line + "linux618", ""),
-                            (line.replace(native.SHA256, "bad"), ""), (line, "update"),
-                            (line.replace("big-secureboot", "linux618"), "")):
-        with pytest.raises(Unproven):
-            native._transaction()
+@pytest.mark.parametrize("flag", ["refused", "unsigned"])
+def test_refusal_before_the_first_write_leaves_nothing_to_reconcile(host, flag):
+    setattr(host, flag, True)
+    result = apply(host, action.propose(host)["id"])
+    assert not result["ok"] and result["state"] == "stopped" and not host.writes
+    assert not action.status(host)["pending"]
 
 
-def test_pacman_uses_pinned_package_in_isolated_network_without_untrusted_paths(monkeypatch):
-    host = native.BigLinux()
-    req = native.Request(BOOT, "Jupiter", OLD, OLD, "install", True)
+def test_only_the_signed_local_file_is_resolved_and_pending_upgrades_do_not_matter(monkeypatch):
     calls = []
-    for name in ("preinstall", "check"):
-        monkeypatch.setattr(host, name, lambda r: None)
+    def query(name, op, *args, **kwargs):
+        calls.append((name, op))
+        assert name == "pacman" and op == "-Up" and args[-1] == "/file"
+        return subprocess.CompletedProcess([], code, output, problem)
+    monkeypatch.setattr(native, "_query", query)
+    line = f"{native.PACKAGE}|{native.VERSION}|x86_64"
+    code, output, problem = 0, line, ""
+    native._transaction("/file")
+    for code, output, problem in ((0, line + "\nglibc|1|x86_64", ""), (0, "", ""), (1, "", ""),
+                                  (0, line, "error: invalid or corrupted package (PGP signature)"),
+                                  (0, line.replace(native.VERSION, "7.3.9-1"), "")):
+        with pytest.raises(Unproven):
+            native._transaction("/file")
+    assert set(calls) == {("pacman", "-Up")}
+
+
+@pytest.mark.parametrize("missing,conflict,allowed", [(0, 127, True), (127, 127, False), (0, 0, False)])
+def test_kernel_requirements_and_conflict(monkeypatch, missing, conflict, allowed):
+    def command(argv, **kwargs):
+        code = conflict if argv[-1].startswith("big-secureboot") else missing
+        return subprocess.CompletedProcess(argv, code, argv[-1] + "\n" if code else "", "")
+    monkeypatch.setattr(native, "_tool", lambda name: name)
+    monkeypatch.setattr(native, "bounded_command", command)
+    if allowed:
+        native._requirements()
+    else:
+        with pytest.raises(Unproven):
+            native._requirements()
+
+
+def test_install_hands_the_verified_file_to_root_only_while_the_return_is_selected(monkeypatch):
+    host = native.BigLinux()
+    req = native.Request(BOOT, "Jupiter", OLD, OLD, "install", False)
+    calls = []
+    host.admin = SimpleNamespace(write=lambda *args: calls.append(args))
+    monkeypatch.setattr(host, "preinstall", lambda r: None)
     monkeypatch.setattr(host, "saved", lambda: SAVED)
-    for name in ("_power", "_margin"):
-        monkeypatch.setattr(native, name, lambda: None)
-    monkeypatch.setattr(native, "_tool", lambda name: "/usr/bin/" + name)
     monkeypatch.setattr(native, "_trusted", lambda *a, **k: "stamp")
-    monkeypatch.setattr(native, "_cached", lambda: bool(calls))
-    monkeypatch.setattr(native, "_network", lambda: calls.append("checked"))
-    monkeypatch.setattr(native, "_write", lambda *args: calls.append(args))
-    host.download(req)
+    monkeypatch.setattr(native, "_verified", lambda: "/home/user/Downloads/" + native.FILE)
     host.install(req, SAVED, "stamp")
-    assert calls == ["checked", ("pacman", "-Sw", "--needed", "--noconfirm", native.TARGET),
-                     ("unshare", "--net", "--", "/usr/bin/pacman", "-S", "--needed", "--noconfirm", native.TARGET)]
-    with pytest.raises(Unproven):
-        host.install(req, "other", "stamp")
-    assert len(calls) == 3
+    assert calls == [("stage", "/home/user/Downloads/" + native.FILE), ("install",)]
+    for selector, stamp in (("other", "stamp"), (SAVED, "changed")):
+        with pytest.raises(Unproven):
+            host.install(req, selector, stamp)
+    assert len(calls) == 2
 
 
-def test_cache_requires_expected_bytes_and_digest(tmp_path, monkeypatch):
-    path = tmp_path / native.FILE
-    path.write_bytes(b"ABC")
-    (tmp_path / (native.FILE + ".sig")).write_bytes(b"sig")
-    monkeypatch.setattr(native, "CACHE", tmp_path)
-    monkeypatch.setattr(native, "_trusted", lambda *a, **kw: "same")
+def test_file_is_found_in_downloads_and_requires_expected_bytes(tmp_path, monkeypatch):
+    downloads = tmp_path / "Baixados"
+    downloads.mkdir()
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/user-dirs.dirs").write_text(f'XDG_DOWNLOAD_DIR="{downloads}"\n')
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setattr(native, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(native, "SIZE", 3)
     monkeypatch.setattr(native, "SHA256", hashlib.sha256(b"ABC").hexdigest())
-    assert native._cached()
+    assert native._verified() is None
+    path = downloads / native.FILE
+    path.write_bytes(b"AB")
+    assert native._verified() is None
+    path.write_bytes(b"ABC")
+    assert native._verified() == path
     path.write_bytes(b"XYZ")
     with pytest.raises(Unproven):
-        native._cached()
+        native._verified()
 
 
-def test_menu_bound_to_image_module_tree_and_root(monkeypatch):
+def test_partial_download_never_gets_the_final_name(tmp_path, monkeypatch):
+    target = tmp_path / native.FILE
+    monkeypatch.setattr(native, "_tool", lambda name: name)
+    def run(argv, **kwargs):
+        assert argv[0] == "curl" and argv[-1] == native.URL and "=https" in argv and not kwargs.get("shell")
+        (tmp_path / (native.FILE + ".part")).write_bytes(b"AB")
+        return SimpleNamespace(returncode=code)
+    monkeypatch.setattr(native.subprocess, "run", run)
+    for code, size in ((22, 2), (0, 3)):
+        with pytest.raises(Unproven):
+            native._fetch(native.URL, target, size, size)
+        assert not target.exists()
+    code = 0
+    native._fetch(native.URL, target, 2, 2)
+    assert target.read_bytes() == b"AB"
+
+
+class Listing:
+    def __init__(self, storage="nvme"):
+        self.storage, self.asked = storage, []
+
+    def read(self, verb, arg=None):
+        self.asked.append(verb)
+        if verb != "initrd":
+            return {"code": 0, "out": config() if verb == "menu" else "", "err": ""}
+        release = NEW if "linux-big73" in arg else OLD
+        return {"code": 0, "err": "",
+                "out": f"init\nusr/lib/modules/{release}/kernel/drivers/{self.storage}.ko.zst\n"}
+
+
+def test_menu_bound_to_image_module_tree_root_and_disk_driver(monkeypatch, tmp_path):
     monkeypatch.setattr(native, "_trusted", lambda *a, **kw: "stamp")
     monkeypatch.setattr(native, "_image", lambda r: "vmlinuz-6.18-x86_64" if r == OLD else native.IMAGE)
     monkeypatch.setattr(native, "_drivers", lambda: None)
-    monkeypatch.setattr(native, "_menu", lambda: config())
+    monkeypatch.setattr(native, "MODULES", tmp_path)
+    for release in (OLD, NEW):
+        (tmp_path / release).mkdir()
+        (tmp_path / release / "modules.builtin").write_text("kernel/fs/btrfs/btrfs.ko\n")
     host = native.BigLinux()
-    monkeypatch.setattr(host, "check", lambda r: None)
-    def query(name, *args, **kwargs):
-        release = NEW if "linux-big73" in str(args[-1]) else OLD
-        text = "111-222 /@" if name == "findmnt" else f"init\nusr/lib/modules/{release}/kernel/core.ko.zst"
-        return SimpleNamespace(stdout=text)
-    monkeypatch.setattr(native, "_query", query)
+    monkeypatch.setattr(host, "identity", lambda r: None)
+    source = "/dev/nvme0n1p2"
+    monkeypatch.setattr(native, "_query", lambda name, *a, **k:
+                        SimpleNamespace(stdout=source if "SOURCE" in a else "111-222 /@"))
     request = native.Request(BOOT, "Jupiter", OLD, OLD, "install", False)
+    host.admin = Listing()
     assert host.entries(request, both=True) == (SAVED, "", NEW_ID, "stamp")
-    monkeypatch.setattr(native, "_query", lambda *a, **k: SimpleNamespace(stdout="init"))
+    assert host.admin.asked == ["check", "menu", "initrd", "initrd"]
+    # An initramfs for the right kernel still cannot boot without the disk driver.
+    host.admin = Listing("core")
+    with pytest.raises(Unproven, match="nvme"):
+        host.entries(request, both=True)
+    for release in (OLD, NEW):
+        (tmp_path / release / "modules.builtin").write_text("kernel/drivers/nvme/host/nvme.ko\n")
+    assert host.entries(request, both=True)[2] == NEW_ID
+    host.admin = Listing()
+    source = "/dev/mapper/root"
     with pytest.raises(Unproven):
         host.entries(request, both=True)
 
 
-def test_root_programs_use_fixed_argv_and_never_timeout_a_write(monkeypatch):
-    calls = []
-    monkeypatch.setattr(native, "_tool", lambda name: "/usr/bin/" + name)
-    def run(argv, **kw):
-        assert "timeout" not in kw and not kw.get("shell") and kw["env"] == native.SAFE_ENV
-        assert kw["cwd"] == "/" and kw["stdin"] == subprocess.DEVNULL and kw["start_new_session"]
-        calls.append(argv)
-        return SimpleNamespace(returncode=0)
-    monkeypatch.setattr(native.subprocess, "run", run)
+def test_selection_is_confirmed_after_a_single_write(monkeypatch):
     host = native.BigLinux()
-    state = iter((SAVED, NEW_ID))
+    calls = []
+    host.admin = SimpleNamespace(write=lambda *args: calls.append(args))
+    state = iter((SAVED, NEW_ID, "other"))
     monkeypatch.setattr(host, "saved", lambda: next(state))
     monkeypatch.setattr(host, "check", lambda _: None)
     monkeypatch.setattr(native, "_trusted", lambda *a, **k: "stamp")
-    for name in ("_power", "_margin"):
-        monkeypatch.setattr(native, name, lambda: None)
     host.choose(None, SAVED, NEW_ID, "stamp")
-    assert calls == [["/usr/bin/pkexec", "--disable-internal-agent", "/usr/bin/grub-editenv",
-                      "/boot/grub/grubenv", "set", "saved_entry=" + NEW_ID]]
+    assert calls == [("select", NEW_ID)]
+    with pytest.raises(Unproven):
+        host.choose(None, SAVED, NEW_ID, "stamp")
+    assert len(calls) == 1
 
 
 def test_unreadable_external_grub_block_is_not_an_empty_default(monkeypatch):
     monkeypatch.setattr(native, "_trusted", lambda *a, **kw: "stamp")
-    def query(name, *args, **kw):
-        assert name == "grub-editenv" and kw["admin"] and args[-1] == "list"
-        return SimpleNamespace(stdout="menu_auto_hide=1\n", stderr="cannot open device")
-    monkeypatch.setattr(native, "_query", query)
+    host = native.BigLinux()
+    host.admin = SimpleNamespace(read=lambda verb: {"code": 0, "out": "menu_auto_hide=1\n",
+                                                    "err": "cannot open device"})
     with pytest.raises(Unproven):
-        native.BigLinux().saved()
+        host.saved()
 
 
 def test_revoke_exemption_before_transfer_and_preserve_caller(monkeypatch):
     host = native.BigLinux()
     request = native.Request(BOOT, "Jupiter", OLD, OLD, "install", True)
     monkeypatch.setattr(host, "preinstall", lambda r: None)
-    monkeypatch.setattr(native, "_cached", lambda: False)
+    monkeypatch.setattr(native, "_located", lambda: None)
     monkeypatch.setattr(native, "bounded_command", lambda *a, **kw:
                         SimpleNamespace(returncode=0, stdout='{"ok":true,"exempt":false}'))
-    monkeypatch.setattr(native, "_write", lambda *a: pytest.fail("download"))
+    monkeypatch.setattr(native, "_fetch", lambda *a: pytest.fail("download"))
     with pytest.raises(Unproven):
         host.download(request)
 
@@ -365,6 +434,7 @@ def test_power_and_clock_require_evidence(monkeypatch):
     pack.status = "Discharging"
     with pytest.raises(Unproven):
         native._power()
+    monkeypatch.setattr(native.time, "sleep", lambda _: None)
     monkeypatch.setattr(native.sysfs, "cpu_frequencies", lambda *_: (400000,)*8)
     with pytest.raises(Unproven):
         native._margin()

@@ -596,9 +596,14 @@ e uma única entrada de alimentação do sistema. Veja os
 **Driver da Valve.** Abra **Opções → Diagnóstico → Steam Deck · driver da
 Valve e kernel** ou consulte `folego deck-kernel status`. A consulta
 é de leitura. A [manutenção opcional no BigLinux](docs/RELEASE-0.2.0b30.md)
-exige revisão, confirmação única e autorização do Polkit. O assistente pode
-instalar um kernel compatível em paralelo e selecionar a entrada verificada
-no GRUB. Preserva a entrada anterior e deixa o reinício a cargo do usuário.
+exige revisão, confirmação única e uma autenticação do Polkit. O assistente
+instala em paralelo somente o pacote revisado, com SHA-256 fixado e assinatura
+conferida pelo Pacman. Não sincroniza índices nem exige a atualização completa
+do BigLinux. Se a rede não tiver exceção, baixe o arquivo indicado pelo
+navegador. O Fôlego o encontra na pasta de downloads. O kernel novo só vira
+padrão no GRUB depois de conferidos os módulos da Valve, a entrada do menu e
+o driver do disco no initramfs. A entrada anterior é preservada e o reinício
+fica a cargo do usuário.
 Instalar ou abrir o Fôlego nunca dispara essa operação.
 
 Ao observar a entrada na margem térmica, o gravador pode antecipar uma

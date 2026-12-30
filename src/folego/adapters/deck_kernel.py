@@ -9,41 +9,44 @@ import json
 import os
 from pathlib import Path
 import re
+import selectors
 import stat
 import subprocess
 import sys
+import time
 
-from .. import paths
+from .. import paths, shortcuts
 from ..core import deck_driver, deck_grub, sysfs
 from ..core.cpu_frequency import jupiter_floor
 from ..core.deck_grub import Unproven
 from ..core.host_guard import thermal_guard
 from ..core.sessions import read_boot_id
 from ..core.snapshot import OK
-from .accessibility import bounded_command, bounded_read, present
+from . import deck_kernel_root as root_side
+from .accessibility import bounded_command, bounded_read, observation_clock, present
+from .deck_kernel_root import FILE, PACKAGE, SHA256, SIZE, VERSION
 
-REPO, PACKAGE, VERSION = "biglinux-stable", "linux-big73", "7.3.11-10"
+REPO = "biglinux-stable"
 RELEASE = VERSION + "-big"
 TARGET = REPO + "/" + PACKAGE + "=" + VERSION
 IMAGE = "vmlinuz-" + PACKAGE
-FILE = PACKAGE + "-" + VERSION + "-x86_64.pkg.tar.zst"
-SHA256 = "c3abd9b12122ccfb2bc43316173e66cd4dd892d8497181a186e7b452978dc106"
-SIZE = 157_577_123
 SERVER = "https://packages.biglinux.com.br/biglinux-stable/x86_64"
-CACHE = Path("/var/cache/pacman/pkg")
+URL = SERVER + "/" + FILE
+CACHE = Path(root_side.CACHE)
 MODULES = Path("/usr/lib/modules")
 BOOT = Path("/boot")
-CFG = BOOT / "grub/grub.cfg"
-ENV = BOOT / "grub/grubenv"
+CFG = Path(root_side.CFG)
+ENV = Path(root_side.ENV)
 DB = Path("/var/lib/pacman")
 TOOLS = Path("/usr/bin")
 SAFE_ENV = {"PATH": "/usr/bin", "LC_ALL": "C"}
 SECURE_BOOT = Path("/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c")
-MANUAL = (f"Baixe o pacote assinado pelo Pacman em {CACHE} com "
-          f"sudo pacman -Sw {TARGET} ou escolha uma rede com exceção nas opções do Fôlego. "
-          "Em seguida, revise novamente.")
-STALE = ("O catálogo precisa oferecer a revisão conferida do canal estável. "
-         "Revise a atualização completa do BigLinux separadamente. Não sincronize só os índices.")
+MANUAL = (f"Baixe pelo navegador, sem mudar o nome, e revise novamente. {URL} · {SIZE / 1e6:.0f} MB. "
+          "O Fôlego procura o arquivo na pasta de downloads e confere tamanho, SHA-256 e assinatura. "
+          "Como alternativa, marque esta rede como exceção em Opções.")
+# Modules an initramfs needs before it can reach the root device of a Deck.
+STORAGE = {"nvme": ("nvme",), "mmcblk": ("mmc_block", "sdhci_pci")}
+AUTHENTICATION = 300
 
 
 def _require(ok, why):
@@ -76,29 +79,94 @@ def _tool(name):
     return str(path)
 
 
-def _command(name, args, admin):
-    argv = [_tool(name), *map(str, args)]
-    if admin:
-        argv[:0] = [_tool("pkexec"), "--disable-internal-agent"]
-    return argv
-
-
-def _query(name, *args, admin=False, codes=(0,), limit=262144):
-    result = bounded_command(_command(name, args, admin), timeout=120 if admin else 20,
-                             max_bytes=limit, env=SAFE_ENV)
-    if admin and result.returncode in (126, 127):
-        raise Unproven("Autorização do Polkit cancelada ou indisponível.")
+def _query(name, *args, codes=(0,), limit=262144, timeout=20):
+    result = bounded_command([_tool(name), *map(str, args)], timeout=timeout, max_bytes=limit, env=SAFE_ENV)
     _require(result.returncode in codes and "\ufffd" not in result.stdout,
              f"Não foi possível conferir {name}.")
     return result
 
 
-def _write(name, *args):
-    # Neither a time budget nor a GUI close may kill ALPM, its hooks or GRUB.
-    code = subprocess.run(_command(name, args, True), env=SAFE_ENV, cwd="/",
-                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                          stderr=subprocess.DEVNULL, start_new_session=True).returncode
-    _require(code == 0, f"{name} não confirmou a operação. Consulte o recibo antes de continuar.")
+class Admin:
+    """One Polkit authentication for the fixed verbs of deck_kernel_root."""
+    def __init__(self):
+        self._proc = None
+        self._pending = b""
+
+    def open(self):
+        if self._proc:
+            return
+        _trusted(Path("/usr/bin/python3").resolve(strict=True))
+        source = bounded_read(root_side.__file__)
+        env = dict(SAFE_ENV)
+        if language := os.environ.get("LANG"):
+            env["LANG"] = language
+        self._proc = subprocess.Popen(
+            [_tool("pkexec"), "--disable-internal-agent", "/usr/bin/python3", "-I", "-S", "-c", source],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, cwd="/",
+            start_new_session=True)
+        try:
+            _require(self._reply(AUTHENTICATION) == {"ready": True}, "")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            self.close()
+            raise Unproven("Autorização do Polkit cancelada, vencida ou indisponível.") from None
+
+    def _reply(self, timeout):
+        """No deadline (None) for a write. End of file never means success."""
+        deadline = None if timeout is None else observation_clock() + timeout
+        with selectors.DefaultSelector() as selector:
+            selector.register(self._proc.stdout, selectors.EVENT_READ)
+            while b"\n" not in self._pending:
+                left = None if deadline is None else deadline - observation_clock()
+                _require(left is None or left > 0, "A conferência administrativa excedeu o prazo.")
+                if not selector.select(left):
+                    continue
+                block = os.read(self._proc.stdout.fileno(), 65536)
+                _require(block and len(self._pending) <= 8 * 1024**2,
+                         "A etapa administrativa terminou sem resposta.")
+                self._pending += block
+        line, _, self._pending = self._pending.partition(b"\n")
+        return json.loads(line)
+
+    def _ask(self, verb, arg, timeout):
+        self.open()
+        try:
+            self._proc.stdin.write(json.dumps({"verb": verb, "arg": arg}).encode() + b"\n")
+            self._proc.stdin.flush()
+            reply = self._reply(timeout)
+        except (OSError, ValueError):
+            self.close()  # A late answer must never be taken for the next one.
+            raise
+        _require(isinstance(reply, dict) and set(reply) == {"code", "out", "err"}
+                 and type(reply["code"]) is int and isinstance(reply["out"], str)
+                 and isinstance(reply["err"], str), "Resposta administrativa incompleta.")
+        return reply
+
+    def read(self, verb, arg=None):
+        reply = self._ask(verb, arg, 90)
+        _require(reply["code"] == 0 and "\ufffd" not in reply["out"],
+                 f"Não foi possível conferir {arg or verb} com o Polkit.")
+        return reply
+
+    def write(self, verb, arg=None):
+        # Neither a time budget nor a GUI close may kill ALPM, its hooks or GRUB.
+        reply = self._ask(verb, arg, None)
+        if reply["code"] != 0:
+            lines = [x.strip() for x in reply["err"].splitlines() if x.strip()]
+            raise Unproven(f"A etapa {verb} não foi confirmada. " + (lines[-1][:300] if lines else ""))
+
+    def close(self):
+        proc, self._proc, self._pending = self._proc, None, b""
+        if not proc:
+            return
+        for stream in (proc.stdin, proc.stdout):
+            try:
+                stream.close()
+            except OSError:
+                pass
+        try:
+            proc.wait(timeout=5)  # End of input asks the helper to finish by itself.
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def _matches_database(package, version):
@@ -112,18 +180,16 @@ def _matches_database(package, version):
 
 def _stable():
     _trusted(Path("/etc/pacman.conf"))
-    _trusted(DB / "sync" / (REPO + ".db"))
     _trusted(CACHE, directory=True)
     paths_expected = {"RootDir = /", "DBPath = /var/lib/pacman/", "CacheDir = /var/cache/pacman/pkg/",
                       "Architecture = x86_64", "HookDir = /etc/pacman.d/hooks/"}
     settings = _query("pacman-conf", "--verbose", "RootDir", "DBPath", "CacheDir", "Architecture",
                       "HookDir", "XferCommand", "NoExtract").stdout.splitlines()
     _require(set(settings) == paths_expected, "Configuração do Pacman diferente da revisada.")
-    sig = _query("pacman-conf", "-r", REPO, "SigLevel").stdout.splitlines()
-    _require({s for s in sig if s.startswith("Package")} == {"PackageRequired", "PackageTrustedOnly"},
-             "O repositório precisa exigir assinatura confiável dos pacotes.")
-    _require(_query("pacman-conf", "-r", REPO, "Server").stdout.strip().rstrip("/") == SERVER,
-             "A origem estável do BigLinux não foi confirmada.")
+    # A detached signature is mandatory here. ALPM refuses an invalid or untrusted one.
+    sig = _query("pacman-conf", "LocalFileSigLevel").stdout.split()
+    _require("PackageTrustedOnly" in sig and {"PackageOptional", "PackageRequired"} & set(sig),
+             "O Pacman precisa verificar a assinatura de pacotes locais.")
     for hook, exe in (("90-mkinitcpio-install", "/usr/share/libalpm/scripts/mkinitcpio install"),
                       ("99-update-grub", "/usr/bin/update-grub")):
         file = Path("/usr/share/libalpm/hooks") / (hook + ".hook")
@@ -137,44 +203,71 @@ def _stable():
     _tool("update-grub")
 
 
-def _transaction():
-    # --print resolves dependencies without synchronising databases or downloading.
-    reply = _query("pacman", "-Sp", "--print-format", "%r|%n|%v|%a|%h|%f|%H|%R", TARGET, codes=(0, 1))
-    _require(reply.returncode == 0 and not reply.stderr and len(reply.stdout.splitlines()) == 1, STALE)
-    fields = reply.stdout.strip().split("|")
-    _require(len(fields) == 8 and fields[:6] == [REPO, PACKAGE, VERSION, "x86_64", SHA256, FILE]
-             and fields[6] in ("", "big-secureboot<1.3.0") and not fields[7],
-             "A transação difere do pacote único revisado. " + STALE)
-    if fields[6]:
-        conflict = _query("pacman", "-T", fields[6], codes=(0, 127))
-        _require(conflict.returncode == 127 and conflict.stdout.strip() == fields[6] and not conflict.stderr,
-                 "Há conflito com o pacote de inicialização segura.")
-    pending = _query("pacman", "-Qu", codes=(0, 1))
-    _require(pending.returncode == 1 and not pending.stdout and not pending.stderr,
-             "Há atualizações ou avisos pendentes. Revise a atualização completa do BigLinux separadamente.")
+def _requirements():
+    """The kernel adds files of its own. Index refresh and other upgrades are not needed."""
+    _query("pacman", "-T", "coreutils", "initramfs", "kmod")
+    conflict = _query("pacman", "-T", "big-secureboot<1.3.0", codes=(0, 127))
+    _require(conflict.returncode == 127 and conflict.stdout.strip() == "big-secureboot<1.3.0"
+             and not conflict.stderr, "Há conflito com o pacote de inicialização segura.")
 
 
-def _cached(*, verify=True):
-    file = CACHE / FILE
-    signature = CACHE / (FILE + ".sig")
-    if not present(file):
-        _require(not present(signature), "Cache incompleto. Confira o pacote e a assinatura.")
-        return False
-    identity = _trusted(file, minimum=SIZE, maximum=SIZE)
-    # Pacman uses either the database signature or the detached one. The
-    # BigLinux stable archive is distributed with a detached signature.
-    if not present(signature):
-        encoded = _query("pacman", "-Sp", "--print-format", "%g", TARGET).stdout.strip()
-        _require(re.fullmatch(r"[a-zA-Z0-9+/=]{120,8192}", encoded),
-                 "Assinatura do pacote ausente. Confira o cache com o Pacman.")
-    else:
-        _trusted(signature, minimum=80, maximum=16384)
-    if not verify:
-        return True
+def _transaction(file):
+    # Reads the signed file and resolves it against the installed packages. Changes nothing.
+    reply = _query("pacman", "-Up", "--print-format", "%n|%v|%a", file, codes=(0, 1),
+                   timeout=180)
+    _require(reply.returncode == 0 and not reply.stderr.strip()
+             and reply.stdout.splitlines() == ["|".join((PACKAGE, VERSION, "x86_64"))],
+             "O Pacman não confirmou o pacote único revisado, com assinatura confiável e sem outras mudanças.")
+
+
+def _staging():
+    return paths.data_dir() / "deck-kernel"
+
+
+def _candidates():
+    return (CACHE / FILE, _staging() / FILE, shortcuts.user_dir("DOWNLOAD", "Downloads") / FILE)
+
+
+def _located():
+    """A complete size only selects the file. verify_cache proves its content."""
+    for file in _candidates():
+        try:
+            info = file.lstat()
+        except OSError:
+            continue
+        if stat.S_ISREG(info.st_mode) and info.st_size == SIZE:
+            return file
+    return None
+
+
+def _verified():
+    file = _located()
+    if not file:
+        return None
     with file.open("rb") as source:
-        digest = hashlib.file_digest(source, "sha256").hexdigest()
-    _require(identity == _trusted(file) and digest == SHA256, "O pacote em cache mudou ou tem SHA-256 divergente.")
-    return True
+        _require(hashlib.file_digest(source, "sha256").hexdigest() == SHA256,
+                 f"O arquivo {file} tem SHA-256 divergente. Baixe-o novamente.")
+    return file
+
+
+def _fetch(url, target, low, high):
+    """HTTPS only, as the user. A partial file never gets the final name."""
+    part = target.with_name(target.name + ".part")
+    part.unlink(missing_ok=True)
+    code = subprocess.run([_tool("curl"), "--silent", "--fail", "--proto", "=https", "--max-redirs", "0",
+                           "--connect-timeout", "30", "--speed-limit", "1024", "--speed-time", "60",
+                           "--max-filesize", str(high), "--output", str(part), url],
+                          env=SAFE_ENV, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL, start_new_session=True).returncode
+    _require(code == 0 and low <= part.stat().st_size <= high,
+             f"Download não concluído. {MANUAL}")
+    os.replace(part, target)
+
+
+def _signature(file):
+    signature = file.with_name(FILE + ".sig")
+    if not present(signature):
+        _fetch(URL + ".sig", signature, *root_side.SIGNATURE)
 
 
 def _network():
@@ -206,7 +299,8 @@ def _boot_chain():
     _trusted(ENV, minimum=1024, maximum=1024)
     _trusted(CFG, maximum=1_048_576)
     _require(BOOT.stat().st_dev == Path("/").stat().st_dev, "Partição de boot separada exige revisão.")
-    for name in ("pkexec", "grub-editenv", "grub-script-check", "lsinitcpio", "grep"):
+    for name in ("pkexec", "grub-editenv", "grub-script-check", "lsinitcpio", "grep",
+                 "unshare", "systemd-inhibit"):
         _tool(name)
 
 
@@ -246,14 +340,27 @@ def _drivers():
                  f"O módulo {name} não foi comprovado para {RELEASE}.")
 
 
-def _initrd(release, menu_entry):
-    path = BOOT / menu_entry.initrd
-    # No extraction. stdout contains only a private list of member names.
-    reply = _query("lsinitcpio", "--list", path, admin=not os.access(path, os.R_OK), limit=4*1024**2)
-    module = r"^(?:\./)?(?:usr/)?lib/modules/([^/]+)/.+\.ko(?:\.[a-z0-9]+)?$"
-    versions = set(re.findall(module, reply.stdout, re.MULTILINE))
-    _require(versions == {release} and re.search(r"(?m)^(?:\./)?init$", reply.stdout),
+def _storage():
+    """The physical driver of the root device. An unrecognised layout is not assumed to boot."""
+    source = _query("findmnt", "-nvo", "SOURCE", "-T", "/").stdout.strip()
+    device = re.fullmatch(r"/dev/(nvme|mmcblk)\d+(?:n\d+)?p\d+", source)
+    _require(device, "O disco raiz não usa um armazenamento do Deck reconhecido.")
+    return STORAGE[device[1]]
+
+
+def _initrd(admin, release, menu_entry):
+    # No extraction. The reply contains only a private list of member names.
+    listing = admin.read("initrd", menu_entry.initrd)["out"]
+    module = r"^(?:\./)?(?:usr/)?lib/modules/([^/]+)/(?:.+/)?([^/]+)\.ko(?:\.[a-z0-9]+)?$"
+    found = re.findall(module, listing, re.MULTILINE)
+    _require({r for r, _ in found} == {release} and re.search(r"(?m)^(?:\./)?init$", listing),
              f"Não foi possível confirmar o conteúdo do initramfs de {release}.")
+    builtin = bounded_read(MODULES / release / "modules.builtin", 1_048_576)
+    ready = ({name.replace("-", "_") for _, name in found}
+             | {Path(line).stem.replace("-", "_") for line in builtin.splitlines()})
+    missing = [name for name in _storage() if name not in ready]
+    _require(not missing, f"O initramfs de {release} não inclui {', '.join(missing)}, "
+             "necessário para acessar o disco na inicialização.")
     for image in menu_entry.microcode:
         _trusted(BOOT / image)
     mount = _query("findmnt", "-nro", "UUID,FSROOT", "-T", "/").stdout.split()
@@ -264,14 +371,10 @@ def _initrd(release, menu_entry):
                      for arg in menu_entry.root), "Subvolume do GRUB divergente.")
 
 
-def _menu():
+def _menu(admin):
     stamp = _trusted(CFG, maximum=1_048_576)
-    admin = not os.access(CFG, os.R_OK)
-    _query("grub-script-check", CFG, admin=admin)
-    # Never persist grub.cfg (credentials, UUIDs, other OSes, boot arguments).
-    pattern = (r"^(### (BEGIN|END) /etc/grub.d/10_linux ###|[[:blank:]]*(menuentry |submenu |"
-               r"menuentry_id_option=|set default=|load_env|linux(efi)?[[:blank:]]|initrd(efi)?[[:blank:]]|[}]))")
-    text = _query("grep", "-E", pattern, CFG, admin=admin, limit=1_048_576).stdout
+    admin.read("check")
+    text = admin.read("menu")["out"]
     _require(stamp == _trusted(CFG), "O menu mudou durante a verificação.")
     return text
 
@@ -286,8 +389,13 @@ def _power():
 
 def _margin():
     root = Path("/sys")
-    clocks = sysfs.cpu_frequencies(root, 8)
-    _require(clocks and not jupiter_floor(clocks), "Aguarde a CPU do Deck sair da limitação.")
+    for wait in (1, 1, 0):  # One sample at the floor does not prove a limitation.
+        clocks = sysfs.cpu_frequencies(root, 8)
+        if clocks and not jupiter_floor(clocks):
+            break
+        time.sleep(wait)
+    else:
+        raise Unproven("Aguarde a CPU do Deck sair da limitação.")
     temperature, sensor = sysfs.read_temperature(root)
     passive, _ = sysfs.read_thermal_trips(root, sensor)
     _require(thermal_guard(temperature, passive, jupiter=True)["band"] == "normal",
@@ -337,6 +445,15 @@ def _platform():
 
 class BigLinux:
     """One implementation for the UI and CLI. No mutator is called by status/plan."""
+    def __init__(self):
+        self.admin = Admin()
+
+    def authorize(self):
+        self.admin.open()
+
+    def close(self):
+        self.admin.close()
+
     def detect(self):
         return deck_driver.detect()
 
@@ -359,14 +476,12 @@ class BigLinux:
             if _matches_database(PACKAGE, VERSION):
                 yield "Pacote já instalado. Confira os módulos e a seleção no GRUB."
                 return
-            listing = _query("pacman", "-Si", REPO + "/" + PACKAGE).stdout
-            version = re.findall(r"(?m)^Version[ \t]*:[ \t]+([0-9.-]{1,32})$", listing)
-            if version != [VERSION]:
-                yield (f"Catálogo local · {version[0]}. " if len(version) == 1 else "") + STALE
-                return
-            yield f"{SIZE} bytes. {SERVER}/{FILE}\nSHA-256 {SHA256}\n" + MANUAL
+            _requirements()
+            file = _located()
+            yield (f"Pacote encontrado em {file}. A revisão confere o SHA-256 {SHA256}." if file
+                   else MANUAL + f"\nSHA-256 {SHA256}")
         except (OSError, ValueError, subprocess.SubprocessError):
-            yield "Pacote instalado ou catálogo local sem confirmação."
+            yield "Pacote instalado ou dependências do kernel sem confirmação."
 
     def eligible(self, fallback):
         _platform()
@@ -377,9 +492,19 @@ class BigLinux:
         _margin()
 
     def verify_cache(self):
-        _require(_cached(), MANUAL)
+        file = _verified()
+        _require(file, MANUAL)
+        return file
 
-    def check(self, request):
+    def package(self, request):
+        """Prove content, signature and resolution while nothing has been written yet."""
+        _stable()
+        file = self.verify_cache()
+        _signature(file)
+        _transaction(file)
+
+    def identity(self, request):
+        """Enough to observe. A confirmation must not depend on the thermal margin."""
         _platform()
         driver = self.detect()
         _require(request.boot and request.boot == read_boot_id() and request.model == driver.model
@@ -392,9 +517,12 @@ class BigLinux:
         else:
             _require(driver.state == "missing" and request.running == request.fallback,
                      "O suporte ausente ao controlador não foi comprovado.")
+        _boot_chain()
+
+    def check(self, request):
+        self.identity(request)
         _power()
         _margin()
-        _boot_chain()
 
     def prepare(self, fallback=None):
         driver = self.detect()
@@ -413,7 +541,7 @@ class BigLinux:
             _drivers()
         if operation == "install":
             self.preinstall(request)
-            if not _cached(verify=False):
+            if not _verified():
                 _network()
                 return Request(request.boot, request.model, request.running, fallback, operation, True)
         return request
@@ -425,48 +553,47 @@ class BigLinux:
         _space()
         _available()
         _stable()
-        _transaction()
-        _tool("unshare")
+        _requirements()
 
     def download(self, request):
         self.preinstall(request)
-        _require(request.download and not _cached(), "O plano de download mudou.")
+        _require(request.download and not _located(), "O plano de download mudou.")
         _network()
-        _write("pacman", "-Sw", "--needed", "--noconfirm", TARGET)
+        folder = _staging()
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        _fetch(URL, folder / FILE, SIZE, SIZE)
 
     def install(self, request, fallback_selector, menu_stamp):
         self.preinstall(request)
-        _require(_cached(), MANUAL)
-        self.check(request)
+        file = self.verify_cache()
         _require(self.saved() == fallback_selector and _trusted(CFG) == menu_stamp,
                  "A entrada de retorno mudou antes da instalação.")
-        _power()
-        _margin()
-        # Offline package installation with the repo's mandatory signature policy.
-        _write("unshare", "--net", "--", _tool("pacman"), "-S", "--needed", "--noconfirm", TARGET)
+        # Root hashes the bytes it stores. Later changes to the user's copy have no effect.
+        self.admin.write("stage", str(file))
+        self.admin.write("install")
 
     def saved(self):
         _trusted(ENV, minimum=1024, maximum=1024)
         # Btrfs can place the real environment in a reserved block on the device.
         # Reading the /boot file alone may report a misleading empty selection.
-        result = _query("grub-editenv", ENV, "list", admin=True, limit=16384)
-        _require(not result.stderr.strip(), "Ambiente ativo do GRUB incompleto ou ilegível.")
-        return deck_grub.environment(result.stdout)
+        result = self.admin.read("environment")
+        _require(not result["err"].strip(), "Ambiente ativo do GRUB incompleto ou ilegível.")
+        return deck_grub.environment(result["out"])
 
     def entries(self, request, *, both):
-        self.check(request)
+        self.identity(request)
         image = _image(request.fallback)
         if both:
             _image(RELEASE)
             _drivers()
         stamp = _trusted(CFG)
-        text = _menu()
+        text = _menu(self.admin)
         old, simple = deck_grub.menu(text, image, request.fallback)
-        _initrd(request.fallback, old)
+        _initrd(self.admin, request.fallback, old)
         target = None
         if both:
             _, candidate = deck_grub.pair(text, image, request.fallback, IMAGE, RELEASE)
-            _initrd(RELEASE, candidate)
+            _initrd(self.admin, RELEASE, candidate)
             target = candidate.selector
         # Revalidate the menu before saving any selector.
         _require(_trusted(CFG) == stamp, "O menu mudou durante a leitura do initramfs.")
@@ -475,12 +602,9 @@ class BigLinux:
     def choose(self, request, expected, selector, menu_stamp):
         self.check(request)
         _require(_trusted(CFG) == menu_stamp and self.saved() == expected
-                 and re.fullmatch(r"gnulinux-advanced-[a-zA-Z0-9._+-]+>gnulinux-[a-zA-Z0-9._+ -]+", selector),
+                 and re.fullmatch(root_side.SELECTOR, selector),
                  "O GRUB mudou antes de definir a entrada. Verifique a seleção.")
-        _require(_trusted(CFG) == menu_stamp, "O menu do GRUB mudou antes da gravação.")
-        _power()
-        _margin()
         # Change just saved_entry, never clear next_entry or edit grub.cfg.
-        _write("grub-editenv", ENV, "set", "saved_entry=" + selector)
+        self.admin.write("select", selector)
         _require(self.saved() == selector and _trusted(CFG) == menu_stamp,
                  "O padrão do GRUB não foi confirmado. Não reinicie até revisar.")

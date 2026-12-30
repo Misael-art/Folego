@@ -11,8 +11,8 @@ import uuid
 
 from .. import audit_profile, paths
 from ..adapters.accessibility import ProbeError
-from ..adapters.deck_kernel import (BigLinux, FILE, CACHE, RELEASE, SERVER, SHA256, SIZE,
-                                    TARGET, Request, Unproven)
+from ..adapters.deck_kernel import (BigLinux, RELEASE, SHA256, SIZE, TARGET, URL, Request,
+                                    Unproven)
 from ..core.sessions import SessionError, read_boot_id
 from ..orchestration import Coordinator, CoordinatorBusy
 from .accessibility import private_path, read_object, save_object
@@ -147,12 +147,15 @@ def status(host):
 def _review(request, key):
     items = [NAMES[request.operation], f"Steam Deck {request.model} · em uso {request.running}",
              f"Retorno preservado · {request.fallback}. Nenhum kernel será removido.",
-             "O Polkit pode solicitar autenticação para conferir e gravar o padrão do GRUB."]
+             "O Polkit pede uma única autenticação para conferir e gravar o padrão do GRUB."]
     if request.operation == "install":
         items.extend(["O Pacman gera initramfs e menu pelos ganchos da distribuição. "
-                      "O kernel atual fica selecionado até conferir as duas entradas e os módulos.",
-                      "Download na rede com exceção." if request.download else "Usar pacote do cache.",
-                      f"{SERVER}/{FILE}\n{SIZE} bytes · {CACHE}\nSHA-256 {SHA256}"])
+                      "O kernel atual fica selecionado até conferir as duas entradas, os módulos da Valve "
+                      "e o driver do disco no initramfs.",
+                      "Só este pacote será adicionado. Os índices e as atualizações pendentes do BigLinux "
+                      "ficam como estão.",
+                      "Download na rede com exceção." if request.download else "Usar o arquivo já baixado e conferido.",
+                      f"{URL}\n{SIZE} bytes\nSHA-256 {SHA256}"])
     items.append("Uma única operação, sem reinício automático. Falhas no boot podem exigir "
                  "seleção manual da entrada de retorno. Salve o trabalho e tenha uma cópia independente.")
     return {"ok": True, "id": key, "operation": request.operation, "expires_s": LIFETIME,
@@ -214,8 +217,12 @@ def _transaction(host, state, request):
     restore = request.operation == "restore"
     _expected(host.prepare(request.fallback if restore else None) == request,
               "O plano mudou desde a revisão. Faça nova consulta.")
+    # Before any step: a cancelled or expired prompt leaves nothing to reconcile.
+    host.authorize()
     if request.download:
         step("download", lambda: host.download(request), host.verify_cache)
+    if request.operation == "install":
+        host.package(request)
     old, simple, target, stamp = host.entries(request, both=request.operation == "select")
     saved = host.saved()
     if restore:
@@ -266,7 +273,7 @@ def _reconcile(host, state, key):
     driver = host.detect()
     _expected(driver.model == request.model, WARNING)
     check = Request(read_boot_id(), driver.model, driver.release, request.fallback, "restore", False)
-    host.check(check)
+    host.identity(check)
     if last == "download":
         host.verify_cache()
         return _finish(state, "stopped", "Pacote em cache verificado. Revise de novo para instalar.")
@@ -376,7 +383,11 @@ if __name__ == "__main__":
     try:
         if len(sys.argv) != 3 or not _id(sys.argv[2]):
             raise SystemExit(2)
-        result = _participant(BigLinux(), *sys.argv[1:])
+        host = BigLinux()
+        try:
+            result = _participant(host, *sys.argv[1:])
+        finally:
+            host.close()
     except ERRORS:
         raise SystemExit(1)
     raise SystemExit(0 if result["ok"] else 1)
