@@ -211,15 +211,36 @@ def _frequency_gate(before, after, count):
     return dict(report, state="clear")
 
 
-def _confirm_frequency(result):
+def _confirm_start(result):
+    if not result.get("frequency_guard"):
+        return
+    root = Path(paths.sys_root())
+    temperature, sensor = sysfs.read_temperature(root)
+    passive, _ = sysfs.read_thermal_trips(root, sensor)
+    if not sysfs.is_jupiter(root) or sensor != result["temperature_sensor"]:
+        raise SessionError("Identidade do Jupiter ou sensor térmico mudou")
+    _confirm_frequency(result, thermal=thermal_guard(temperature, passive, jupiter=True))
+
+
+def _confirm_frequency(result, *, thermal=None):
     """Check again before releasing the command. EOF leaves the child uncommitted."""
     guard = result.get("frequency_guard")
     if not guard:
         return
     count = guard["cpu_count"]
     current = sysfs.cpu_frequencies(Path(paths.sys_root()), count)
-    if not valid_clocks(current, count) or max(current) <= FLOOR_KHZ:
+    khz = max(current) if valid_clocks(current, count) else None
+    if thermal is not None:
+        from ..adapters import jupiter_recovery
+        recovery = jupiter_recovery.observe(result["boot_id"], time.monotonic(),
+                                             result["temperature_sensor"], thermal, khz)
+    if khz is None or khz <= FLOOR_KHZ:
         raise SessionError("Frequência indisponível ou no piso ao iniciar a carga no Jupiter")
+    if thermal is not None:
+        if thermal["band"] not in ("normal", "watch"):
+            raise SessionError(thermal["message"])
+        if recovery["state"] != "clear":
+            raise SessionError(recovery.get("reason") or jupiter_recovery.WAIT)
 
 
 def capacity(ram_mib, disk_mib, dest):
@@ -329,12 +350,26 @@ def _measure(ram_mib, disk_mib, dest, *, previous_counters=None, participant=Non
             wait.append(f"Pico térmico recente de {peak:g} °C (limite {limit:g} °C)")
         elif thermal and thermal["band"] == "hold":
             wait.append(thermal["message"])
+    recovery = None
+    if deck:
+        from ..adapters import jupiter_recovery
+        khz = (min(frequency["initial_max_khz"], frequency["max_khz"])
+               if frequency["state"] != "unknown" else None)
+        recovery = jupiter_recovery.observe(snapshot.boot_id, snapshot.mono,
+                                             snapshot.temperature_sensor, thermal, khz)
+        if recovery["state"] == "unknown":
+            unknown.append(recovery["reason"])
+        elif recovery["state"] == "recovering":
+            remaining = recovery.get("remaining_peak_s")
+            wait.append((f"Pico térmico recente. Aguarde pelo menos mais {remaining} s."
+                         if remaining else jupiter_recovery.WAIT))
     tmp_root, reused = select_job_root(os.environ, mounts)
     storage_blocked = False
     # Reading up to 1024 manifests while clock-limited costs more than the
     # sampling interval. A refusal cannot launch. Always inspect before ready.
     inspect_slots = frequency is None or (frequency["state"] == "clear"
-                                          and thermal["band"] in ("normal", "watch"))
+                                          and thermal["band"] in ("normal", "watch")
+                                          and recovery["state"] == "clear")
     try:
         if inspect_slots:
             check_job_capacity(tmp_root, os.environ, mounts)
@@ -353,7 +388,8 @@ def _measure(ram_mib, disk_mib, dest, *, previous_counters=None, participant=Non
             "ram_available_mib": available, "ram_required_mib": required,
             "temporary_root": str(tmp_root), "temporary_root_reused": reused,
             "thermal_history": thermal_history, "frequency_guard": frequency,
-            "thermal_guard": thermal,
+            "thermal_guard": thermal, "recovery_guard": recovery,
+            "temperature_sensor": snapshot.temperature_sensor,
             "job_slots_checked": inspect_slots,
             "swap_pages": {"in": after[0] - before[0], "out": after[1] - before[1]}
             if all(b >= a for a, b in zip(before, after)) else None,
@@ -474,7 +510,7 @@ def launch(args, argv, store):
             save_object(_state(), {"schema": 1, "boot_id": session.boot_id, "pid": child.pid,
                                    "starttime": session.starttime, "session_id": session.session_id,
                                    "namespace": result["namespace"]})
-            _confirm_frequency(result)
+            _confirm_start(result)
             if time.monotonic() - result["observed_mono"] > HealthThresholds().stale_after_s:
                 raise SessionError("A reserva demorou além da validade da amostra; comando preservado na origem")
             os.write(writer, b"1")

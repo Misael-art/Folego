@@ -198,6 +198,7 @@ def _sample(snapshot: Snapshot) -> dict:
             "battery_power_uw": battery.power_uw if battery else None,
             "external_power_online": (snapshot.external_power_online
                                       if snapshot.source("external_power").status == OK else None),
+            **({"recovery_guard": snapshot.recovery_guard} if snapshot.recovery_guard else {}),
             **({"desktop": snapshot.desktop} if snapshot.desktop is not None else {}),
             "top_cpu": top,
             **({"consumers": consumers} if consumers else {}),
@@ -349,6 +350,9 @@ class HostTimelineRecorder:
 
 def record_snapshot(recorder: HostTimelineRecorder, snapshot: Snapshot) -> Snapshot:
     """Expose recorder failure to the normal resource UI without hiding metrics."""
+    if snapshot.jupiter:
+        from .jupiter_recovery import from_snapshot
+        snapshot = replace(snapshot, recovery_guard=from_snapshot(snapshot, recorder.directory.parent))
     recorder.record(snapshot)
     quality = SourceQuality("host_timeline", ERROR if recorder.last_error else OK,
                             recorder.last_error, snapshot.mono)
@@ -610,7 +614,7 @@ def summarize_boot_timeline(directory: Path, boot_id: str) -> dict:
             gaps.append(round((b - a) / 1_000_000_000, 2))
     fields = ("at", "mono_ns", "collector_read_ms", "process_scan_ms", "cpu_busy_frac",
               "cpu_frequency_khz", "cpu_frequency_state", "source_issues",
-              "fan_status", "fan_rpm", "fan_sensor",
+              "fan_status", "fan_rpm", "fan_sensor", "recovery_guard",
               "mem_available_kb", "swap_used_kb", "psi_mem_avg10", "psi_mem_avg60",
               "psi_io_avg10", "psi_io_avg60", "psi_cpu_avg10", "psi_cpu_avg60",
               "temperature_c", "temperature_sensor", "thermal_passive_c", "thermal_critical_c",

@@ -619,6 +619,8 @@ def record_admission(result):
     fields = ("decision", "swap_pages", "initial_swap_pages", "measurement_s", "retry_after_s",
               "ram_available_mib", "ram_required_mib", "temporary_root_reused", "rechecks_used")
     data = {key: result.get(key) for key in fields}
+    if recovery := result.get("recovery_guard"):
+        data["recovery_guard"] = {key: recovery.get(key) for key in ("state", "stable_s", "remaining_peak_s")}
     if thermal := result.get("thermal_guard"):
         data["thermal_guard"] = {key: thermal.get(key) for key in ("band", "temperature_c", "stop_c")}
     if guard := result.get("frequency_guard"):
@@ -627,7 +629,7 @@ def record_admission(result):
     window = result.get("thermal_history") or {}
     data["thermal_history"] = {key: window.get(key) for key in ("quality", "peak_c", "age_s")}
     classes = {
-        "Frequência": "cpu-frequency",
+        "Frequência": "cpu-frequency", "Recuperação do Jupiter": "recovery",
         "Paginação": "swap", "Contadores de swap": "swap-unknown", "Outra carga": "concurrency",
         "em execução": "concurrency", "membros após": "concurrency", "Espera elevada": "pressure",
         "RAM insuficiente": "memory", "Espaço insuficiente": "disk", "Margem térmica": "temperature",

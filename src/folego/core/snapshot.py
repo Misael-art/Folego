@@ -196,6 +196,7 @@ class Snapshot:
     swap_activity: dict | None = None
     jupiter: bool = False
     fan_status: str | None = None
+    recovery_guard: dict | None = None
 
     @property
     def ts_iso(self) -> str:

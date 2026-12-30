@@ -347,9 +347,14 @@ class HostHealthPanel(QWidget):
                                         "\nQueda sustentada de frequência sob carga. Adie trabalhos pesados.")
             if level == "ok":
                 level = "warning"
-        if thermal.get("frequency_recovering"):
+        recovery = (thermal.get("recovery_guard") or {}).get("state")
+        if recovery == "unknown":
+            self.thermal_detail.setText(self.thermal_detail.text() + "\nRecuperação sem evidência confiável.")
+            if level == "ok":
+                level = "warning"
+        if thermal.get("frequency_recovering") or recovery == "recovering":
             self.thermal_detail.setText(self.thermal_detail.text() +
-                                        "\nFrequência em recuperação. Aguarde a estabilização.")
+                                        "\nAguarde pelo menos 40 s de estabilidade da CPU e da temperatura.")
             if level == "ok":
                 level = "warning"
         self.thermal_card.setProperty("level", level)

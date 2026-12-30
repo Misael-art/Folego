@@ -471,3 +471,86 @@ def test_thermal_advice_does_not_change_relief_or_other_hosts(tmp_path, monkeypa
     seen = ThermalTracker().observe(replace(snap, jupiter=True))
     assert seen["thermal_guard"]["band"] == "hold" and seen["relief"] is None
     assert ThermalTracker().observe(snap)["thermal_guard"] is None
+
+
+def test_cold_capacity_remembers_floor_until_three_stable_samples(
+        tmp_path, monkeypatch, measured_host):
+    snap = _jupiter(tmp_path, monkeypatch, measured_host, 1500000, 400000)
+    assert workload.capacity(1, 0, tmp_path)["decision"] == "wait"
+    for at, speed, temp, decision in (
+            (25, 1400000, 72, "wait"), (45, 1400000, 72, "wait"),
+            (65, 1400000, 80, "wait"), (85, 1400000, 79, "wait"),
+            (125, 1400000, 77, "wait"), (145, 900000, 77, "wait"),
+            (165, 1400000, 79, "wait"), (185, 1400000, 75, "wait"),
+            (205, 1400000, 75, "ready")):
+        measured_host.collect = lambda: replace(snap, mono=at, temperature_c=temp,
+                                               cpu_frequency_khz=(speed,) * 8)
+        report = workload.capacity(1, 0, tmp_path)
+        assert report["decision"] == decision
+        assert report["recovery_guard"]["state"] == ("clear" if decision == "ready" else "recovering")
+
+
+def test_gui_and_cli_share_recovery_without_relying_on_archive(
+        tmp_path, monkeypatch, measured_host):
+    from folego.adapters.host_timeline import HostTimelineRecorder, record_snapshot
+    from folego import paths
+    snap = replace(_jupiter(tmp_path, monkeypatch, measured_host, 1400000, 1400000), jupiter=True)
+    recorder = HostTimelineRecorder(paths.host_timeline_dir())
+    hot = record_snapshot(recorder, replace(snap, temperature_c=86))
+    assert hot.recovery_guard["state"] == "hold"
+    measured_host.collect = lambda: replace(snap, mono=15)
+    assert workload.capacity(1, 0, tmp_path)["decision"] == "wait"
+    assert record_snapshot(recorder, replace(snap, mono=35)).recovery_guard["state"] == "recovering"
+    measured_host.collect = lambda: replace(snap, mono=55)
+    assert workload.capacity(1, 0, tmp_path)["decision"] == "ready"
+
+
+def test_broken_recovery_proof_blocks_and_remains_intact(tmp_path, monkeypatch, measured_host):
+    from folego import paths
+    _jupiter(tmp_path, monkeypatch, measured_host, 1400000, 1400000)
+    path = paths.state_dir() / "jupiter-recovery.json"
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for text in ('{"schema":99}', '{"schema":1}', '{'):
+        path.write_text(text)
+        path.chmod(0o600)
+        report = workload.capacity(1, 0, tmp_path)
+        assert report["decision"] == "unknown"
+        assert not report["job_slots_checked"] and path.read_text() == text
+
+
+def test_last_second_heat_or_frequency_drop_prevents_release_and_latches(
+        tmp_path, monkeypatch, measured_host):
+    snap = _jupiter(tmp_path, monkeypatch, measured_host, 1400000, 1400000)
+    report = workload.capacity(1, 0, tmp_path)
+    monkeypatch.setattr(workload.sysfs, "read_temperature", lambda root: (86, "acpitz"))
+    monkeypatch.setattr(workload.sysfs, "read_thermal_trips", lambda *args: (100, 105))
+    monkeypatch.setattr(workload.time, "monotonic", lambda: 6)
+    with pytest.raises(SessionError, match="Margem térmica"):
+        workload._confirm_start(report)
+    measured_host.collect = lambda: replace(snap, mono=20)
+    assert workload.capacity(1, 0, tmp_path)["decision"] == "wait"
+    monkeypatch.setattr(workload.sysfs, "read_temperature", lambda root: (65, "acpitz"))
+    monkeypatch.setattr(workload.time, "monotonic", lambda: 30)
+    with pytest.raises(SessionError, match="Recuperação"):
+        workload._confirm_start(report)
+    monkeypatch.setattr(workload.sysfs, "cpu_frequencies", lambda *a: (400000,) * 8)
+    with pytest.raises(SessionError, match="Frequência"):
+        workload._confirm_start(report)
+    measured_host.collect = lambda: replace(snap, mono=41)
+    assert workload.capacity(1, 0, tmp_path)["recovery_guard"]["stable_s"] == 0
+
+
+def test_cli_only_stop_holds_four_minutes_and_never_carries_across_boot(tmp_path):
+    from folego.adapters import jupiter_recovery
+    import uuid
+    def seen(at, band, clock=1500000, boot=BOOT):
+        return jupiter_recovery.observe(boot, at, "acpitz", {"band": band}, clock,
+                                        directory=tmp_path)["state"]
+    assert seen(100, "stop") == "hold"
+    for now in range(120, 340, 20):
+        assert seen(now, "normal") == "recovering"
+    assert seen(340, "normal") == "clear"
+    assert seen(350, "normal", 400000) == "hold"
+    assert seen(360, "normal", None) == "unknown"
+    assert seen(359, "normal") == "unknown"
+    assert seen(1, "normal", boot=str(uuid.uuid4())) == "clear"
