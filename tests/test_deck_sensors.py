@@ -275,3 +275,84 @@ def test_fresh_fan_fault_does_not_require_thermal_data_or_survive_staleness(tmp_
     for stale in (measured, reading):
         data = tracker.observe(stale)
         assert data["fan_rpm"] is None and "usb_pd" not in data and "cooling_notice" not in data
+
+
+def _warm_deck(root):
+    board, sample = _deck(root)
+    temp = root / "class/hwmon/hwmon3"
+    _put(temp, name="acpitz", temp1_input=36000)
+    _put(root / "class/thermal/thermal_zone0", type="acpitz",
+         trip_point_0_type="passive", trip_point_0_temp=100000)
+    _put(board, fan1_fault=1, fan1_input=0)
+    return board, sample, lambda celsius: _put(temp, temp1_input=celsius * 1000)
+
+
+def _fan(reading):
+    return reading.fan_status, reading.fan_rpm
+
+
+def test_controller_flag_on_a_resting_or_slow_fan_keeps_the_measured_speed(tmp_path):
+    """The EC flags any fan below its normal speed, also when the Deck is cool."""
+    from folego.adapters.host_timeline import signal_sample, _valid_sample
+    from folego.core.workload_history import fan_text
+    board, sample, heat = _warm_deck(tmp_path)
+    rest = sample(10)
+    assert _fan(rest) == ("measured", 0) and rest.fan_sensor == "steamdeck_hwmon · fan1"
+    row = signal_sample(rest)
+    assert rest.fan_flagged and row["fan_flag"] is True and _valid_sample(row)
+    assert "0 RPM · sinal do controlador ativo" in fan_text(row) and "falha" not in fan_text(row)
+    for change in ({"fan_flag": 1}, {"fan_flag": False}, {"fan_status": "fault", "fan_rpm": None},
+                   {"jupiter": False}, {"fan_rpm": None}):
+        assert not _valid_sample({**row, **change})
+    # A short burst while the fan accelerates, as seen on the physical Deck.
+    for t, celsius, rpm in ((15, 64, 0), (20, 61, 80), (35, 60, 718), (40, 48, 1284)):
+        heat(celsius)
+        _put(board, fan1_input=rpm)
+        assert _fan(sample(t)) == ("measured", rpm)
+    _put(board, fan1_input=2401)  # Also seen at full stride with the CPU at its floor.
+    assert _fan(sample(45)) == ("measured", 2401)
+    _put(board, fan1_fault=0, fan1_input=2198)
+    clear = sample(50)
+    assert _fan(clear) == ("measured", 2198) and not clear.fan_flagged
+    assert "fan_flag" not in signal_sample(clear) and "sinal" not in fan_text(signal_sample(clear))
+
+
+def test_controller_flag_under_sustained_heat_is_a_fault_until_it_cools_or_clears(tmp_path):
+    board, sample, heat = _warm_deck(tmp_path)
+    heat(65)
+    for t in (10, 25, 50, 69):
+        assert _fan(sample(t)) == ("measured", 0)
+    fault = sample(70)
+    assert _fan(fault) == ("fault", None) and not fault.fan_flagged
+    assert _fan(sample(75)) == ("fault", None)
+    heat(59)
+    assert _fan(sample(80)) == ("measured", 0)
+    heat(65)
+    assert _fan(sample(85)) == ("measured", 0)  # A new window starts after cooling.
+    # The window must not survive a long gap, a cleared flag or another boot.
+    assert _fan(sample(150)) == ("measured", 0)
+    assert _fan(sample(205)) == ("measured", 0)
+    _put(board, fan1_fault=0, fan1_input=2100)
+    assert _fan(sample(208)) == ("measured", 2100)
+    _put(board, fan1_fault=1, fan1_input=900)
+    assert _fan(sample(212)) == ("measured", 900)
+    _put(tmp_path / "proc/sys/kernel/random", boot_id="b" + BOOT[1:])
+    assert _fan(sample(272)) == ("measured", 900)
+    assert _fan(sample(332)) == ("fault", None)
+
+
+def test_controller_flag_is_a_fault_at_once_without_margin_or_evidence(tmp_path):
+    from folego.core.host_guard import JUPITER_HOLD_C
+    board, sample, heat = _warm_deck(tmp_path)
+    heat(JUPITER_HOLD_C)
+    assert _fan(sample(10)) == ("fault", None)
+    heat(65)
+    assert _fan(sample(15)) == ("fault", None)  # Still hot: a small drop is no recovery.
+    heat(40)
+    assert _fan(sample(20)) == ("measured", 0)
+    for bad in ("?", "-1", "100001"):
+        _put(board, fan1_input=bad)
+        assert _fan(sample(25)) == ("fault", None)
+    _put(board, fan1_input=0)
+    (tmp_path / "class/hwmon/hwmon3/temp1_input").unlink()
+    assert _fan(sample(30)) == ("fault", None)

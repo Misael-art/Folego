@@ -1,11 +1,18 @@
 # Passagem para o próximo agente — atualizada em 30/12/2026
 
+## Sinal da ventoinha e piso de 400 MHz — 30/12/2026
+
+1. **Aviso corrigido no código, ainda não distribuído.** A b32 trata `fan1_fault=1` como falha e descarta o RPM. Agora o Fôlego mostra a rotação medida e registra `fan_flag` no histórico. O sinal vira falha após 60 s a 60 °C ou mais, de imediato a partir de 85 °C, ou sem temperatura ou RPM legível. Os limites vêm de meia hora de uso leve neste Deck, em que o sinal acima de 50 °C durou até 40 s. O uso sob carga prolongada não foi medido.
+2. **O sinal acompanha o piso da CPU.** No histórico de 12h25 a 12h56, as 30 amostras com a CPU no piso tinham o sinal ativo. Depois de 12h43, nenhuma das 27 amostras fora do piso o tinha. Em 52 leituras seguidas, de segundo em segundo, sinal e piso ocorreram juntos, com cerca de 2.200 RPM e 53 °C. Antes de 12h43, houve 58 amostras com o sinal ativo e a CPU livre, com a ventoinha em repouso ou acelerando. O sinal sozinho não indica o piso.
+3. **O piso ocorre também sem fonte.** Às 12h55 a alimentação externa caiu, sem causa registrada por mim, e o piso continuou com a bateria em 83%. Isso enfraquece a hipótese da fonte de 27 W como causa única. A ligação com o controlador é a pista mais forte. A causa e a ordem dos eventos seguem em aberto.
+4. Próximo passo sugerido: com a correção instalada, comparar `fan_flag`, RPM e clock no histórico durante alguns dias. Um reinício completo do controlador, com o aparelho desligado, é uma verificação que só o usuário pode fazer.
+
 ## Instalação e publicação da b32 — 30/12/2026
 
 1. A [prévia v0.2.0b32](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b32) foi publicada a pedido do usuário. Tag anotada, instalação e `codex/audit-profile` apontam para `a550d6adaf5cf711f9f0a2e2321dc0c841783617`, por fast-forward. O [PR #17](https://github.com/Misael-art/Folego/pull/17) permanece aberto. As notas foram atualizadas depois da tag com a medição da ventoinha, na página da prévia e nesta branch.
 2. A [CI da branch](https://github.com/Misael-art/Folego/actions/runs/52782785354) e a [CI do PR](https://github.com/Misael-art/Folego/actions/runs/52782797927) passaram. A da branch registrou 1.879 testes sem Qt e 2.381 com Qt, dois pulados por perfil. Os 242 arquivos do wheel e do sdist, os 1.142 da fonte e os quatro anexos foram conferidos. Só `core/sysfs.py` mudou no programa em relação à b31.
 3. Com a b32 instalada e o estado real, a janela voltou a registrar `acpitz` com limite de 100 °C, `folego session capacity` chegou a `ready` e `folego deck-kernel plan-restore` gerou a revisão do retorno, sem aplicar. O monitor de entrada em execução ainda é o da b31 e passa à b32 no próximo início. Evidência privada em `.scratch/kernel-b32/`.
-4. **Ventoinha funcionando.** Ela acelerou de 718 para 1.284 RPM entre 12h43 e 12h44, com `fan1_fault=1`, e ficou entre 2.147 e 2.306 RPM às 12h47, com `fan1_fault=0` e a CPU perto de 47 °C. A transição ocorreu entre 1.284 e 1.967 RPM. **Pendente:** com a ventoinha em repouso, o Fôlego descarta o RPM e informa falha do sensor. Falta tratar esse caso sem esconder uma falha real com calor.
+4. **A ventoinha gira.** Ela acelerou de 718 para 1.284 RPM entre 12h43 e 12h44 e passou de 2.300 RPM às 12h47. A leitura inicial, de que o sinal do controlador dependia só de rotação baixa, foi desmentida depois. Ver a seção acima.
 5. **Piso de 400 MHz continua neste kernel.** Houve três episódios em 20 minutos, sempre segundos após um pico curto a 2,8 GHz com 60 °C a 64 °C: 12h26, 12h37 e 12h43. Duraram de cerca de 20 s a 2min40s. Nos três, a fonte negociava 9 V e 3 A (27 W), e a bateria carregava. É uma correlação temporal. A causa segue em aberto. Próximo passo sugerido: repetir a observação com uma fonte de 45 W (15 V e 3 A).
 
 ## Primeiro boot no kernel 7.3.11-10-big — 30/12/2026

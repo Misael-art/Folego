@@ -120,6 +120,8 @@ def describe_summary(summary):
 def fan_text(row):
     from .deck_sensors import pd_text
     text = _fan_text(row)
+    if row.get("fan_flag") is True and row.get("fan_status") == "measured":
+        text += " · sinal do controlador ativo, sem calor persistente"
     if row.get("zero_hot") is True:
         text += " · calor persistente com 0 RPM, verifique a refrigeração"
     if row.get("usb_pd") is not None:

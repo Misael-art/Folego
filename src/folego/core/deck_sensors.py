@@ -1,5 +1,5 @@
 """Read-only Steam Deck EC telemetry. A PD contract is not a power meter."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from pathlib import Path
 import threading
@@ -10,6 +10,12 @@ from .snapshot import OK
 
 
 MAX_GAP_S = 15
+# The EC's fan check has no documented criterion. On the physical LCD Deck it was
+# set with the cool fan at rest, while it accelerated, and near 2400 RPM with the
+# CPU at its 400 MHz floor. Keep the speed and record the flag. Only sustained
+# heat, or no evidence of speed or temperature, makes it a fault.
+FLAG_HOT_C = 60
+FLAG_HOLD_S = 60
 SLOW_S = .060
 _BUDGET_S = .120
 _IN_FLIGHT = threading.Lock()
@@ -33,6 +39,7 @@ class Channels:
     sensor: str = ""
     identity: tuple | None = None
     pair: tuple[int, int] | None = None
+    flagged_rpm: int | None = None  # Speed read while the controller flags the fan.
 
 
 def _valid_pair(mv, ma):
@@ -169,14 +176,19 @@ def read_channels(root: Path, online: bool | None, *, deadline: float) -> Channe
         if time.monotonic() >= deadline:
             return Channels("timeout")
         rpm, sensor, status = sysfs.deck_fan(board, name)
-        pair = None
+        pair = flagged_rpm = None
+        if status == "fault" and time.monotonic() < deadline:
+            try:
+                flagged_rpm = sysfs.deck_rpm(board)
+            except (ValueError, OSError):
+                pass  # Without a speed the flag stays a fault.
         if online is True and time.monotonic() < deadline:
             try:
                 pair = _contract(board)
             except (ValueError, OSError):
                 pass  # A missing PD channel must not erase a valid tachometer.
         if _identity(root, board) == identity:
-            return Channels(status, rpm, sensor, identity, pair)
+            return Channels(status, rpm, sensor, identity, pair, flagged_rpm)
     except (OSError, ValueError, RuntimeError):
         pass
     return Channels("unknown")
@@ -270,6 +282,29 @@ class DeckSensors:
         self._confirmed_at = self._zero_since = 0.0
         self._thermal = None
         self._zeros = 0
+        self._flag = None  # context, first hot sample, last hot sample
+
+    def settle_fan(self, sample, *, boot, now, temperature):
+        """Read the controller's flag together with heat. Missing evidence keeps the fault."""
+        from .host_guard import JUPITER_HOLD_C
+        if sample.fan_status != "fault":
+            if sample.fan_status == "measured":
+                self._flag = None
+            return sample
+        if sample.flagged_rpm is None or temperature is None:
+            return sample
+        measured = replace(sample, fan_status="measured", rpm=sample.flagged_rpm)
+        if temperature < FLAG_HOT_C:
+            self._flag = None
+            return measured
+        context = boot, sample.identity
+        since = now
+        if self._flag and self._flag[0] == context and 0 <= now - self._flag[2] <= FLAG_HOLD_S:
+            since = self._flag[1]
+        if temperature >= JUPITER_HOLD_C:
+            since = min(since, now - FLAG_HOLD_S)
+        self._flag = context, since, now
+        return sample if now - since >= FLAG_HOLD_S else measured
 
     def observe(self, sample, *, boot, now, wall, online, supply, sensor, temperature, passive, critical):
         context = boot, sample.identity

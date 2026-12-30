@@ -158,6 +158,8 @@ def signal_sample(snapshot: Snapshot) -> dict:
             **({"jupiter": snapshot.jupiter, "fan_status": snapshot.fan_status, "fan_rpm": snapshot.fan_rpm,
                 "fan_sensor": snapshot.fan_sensor if snapshot.jupiter else ""}
                if snapshot.jupiter or snapshot.fan_rpm is not None else {}),
+            **({"fan_flag": True} if snapshot.jupiter and snapshot.fan_flagged
+               and snapshot.fan_status == "measured" else {}),
             # Sparse: in schema 2, an unlisted source is OK. Old schema has
             # no quality proof at all. This saves space at the fixed 4 MiB cap.
             "source_issues": issues,
@@ -484,6 +486,9 @@ def _valid_sample(row: object) -> bool:
             or any(value not in (PARTIAL, MISSING, ERROR)
                    for value in statuses.values())):
         return False
+    if "fan_flag" in row and (row["fan_flag"] is not True or row.get("jupiter") is not True
+                              or row.get("fan_status") != "measured" or type(row.get("fan_rpm")) is not int):
+        return False
     if "zero_hot" in row:
         if ("usb_pd" not in row or row["zero_hot"] is not True or "temperature" in statuses
                 or not hot_zero(row.get("fan_status"), row.get("fan_rpm"), row.get("fan_sensor"),
@@ -734,7 +739,7 @@ def summarize_boot_timeline(directory: Path, boot_id: str) -> dict:
             gaps.append(round((b - a) / 1_000_000_000, 2))
     fields = ("at", "mono_ns", "collector_read_ms", "process_scan_ms", "cpu_busy_frac",
               "cpu_frequency_khz", "cpu_frequency_state", "source_issues",
-              "fan_status", "fan_rpm", "fan_sensor", "recovery_guard", "usb_pd", "zero_hot", "apu",
+              "fan_status", "fan_rpm", "fan_sensor", "fan_flag", "recovery_guard", "usb_pd", "zero_hot", "apu",
               "mem_available_kb", "swap_used_kb", "psi_mem_avg10", "psi_mem_avg60",
               "psi_io_avg10", "psi_io_avg60", "psi_cpu_avg10", "psi_cpu_avg60",
               "temperature_c", "temperature_sensor", "thermal_passive_c", "thermal_critical_c",

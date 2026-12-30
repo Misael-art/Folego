@@ -196,6 +196,7 @@ class Snapshot:
     swap_activity: dict | None = None
     jupiter: bool = False
     fan_status: str | None = None
+    fan_flagged: bool = False  # Measured speed that the controller still marks abnormal.
     recovery_guard: dict | None = None
     usb_pd: dict | None = None  # Negotiated supply, independent of battery and APU draw.
     zero_hot: bool = False  # Repeated measured zero near a documented thermal trip.

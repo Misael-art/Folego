@@ -223,6 +223,15 @@ def deck_board(root: Path) -> tuple[Path | None, str, str]:
     return None, "", "unknown"
 
 
+def deck_rpm(board: Path) -> int | None:
+    """The tachometer alone. The caller decides what the controller's flag means."""
+    raw = (board / "fan1_input").read_text().strip()
+    if not raw.isascii() or not raw.isdigit() or len(raw) > 6:
+        return None
+    rpm = int(raw)
+    return rpm if rpm <= 100_000 else None
+
+
 def deck_fan(board: Path, name: str) -> tuple[int | None, str, str]:
     source = f"{name} · fan1"
     try:
@@ -234,11 +243,8 @@ def deck_fan(board: Path, name: str) -> tuple[int | None, str, str]:
             return None, source, "fault"
         if fault not in (None, "0"):
             return None, source, "unknown"
-        raw = (board / "fan1_input").read_text().strip()
-        if not raw.isascii() or not raw.isdigit() or len(raw) > 6:
-            return None, source, "unknown"
-        rpm = int(raw)
-        return (rpm, source, "measured") if rpm <= 100_000 else (None, source, "unknown")
+        rpm = deck_rpm(board)
+        return rpm, source, "unknown" if rpm is None else "measured"
     except (ValueError, OSError):
         return None, source, "unknown"
 

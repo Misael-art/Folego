@@ -165,6 +165,7 @@ class MetricsCollector:
             supply = supply_identity(inputs) if online is True else None
             channels = self._deck.probe.poll(self._sys(), online if supply else None,
                                              boot=boot_id, now=started)
+            channels = self._deck.settle_fan(channels, boot=boot_id, now=started, temperature=temperature)
             if supply and supply_identity(inputs) != supply:
                 supply = None
             fan_rpm, fan_sensor, fan_status = channels.rpm, channels.sensor, channels.fan_status
@@ -177,8 +178,9 @@ class MetricsCollector:
         if self.adaptive and jupiter and jupiter_floor(frequencies):
             self._floor_until = finished + 40
         wall = self.wall_clock()
-        usb_pd, zero_hot = None, False
+        usb_pd, zero_hot, fan_flagged = None, False, False
         if jupiter:
+            fan_flagged = fan_status == "measured" and channels.flagged_rpm is not None
             usb_pd, zero_hot = self._deck.observe(
                 channels, boot=boot_id, now=finished, wall=wall, online=online, supply=supply,
                 sensor=sensor, temperature=temperature, passive=passive, critical=critical)
@@ -206,6 +208,7 @@ class MetricsCollector:
             fan_rpm=fan_rpm,
             fan_sensor=fan_sensor,
             fan_status=fan_status,
+            fan_flagged=fan_flagged,
             usb_pd=usb_pd,
             apu=apu,
             zero_hot=zero_hot,

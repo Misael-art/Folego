@@ -120,7 +120,7 @@ class DiagnosticDialog(QDialog):
         self.hint.setText({
             "overview": ("Em 8 CPUs lógicas, usamos a segunda maior frequência. Pontos grandes indicam "
                          "CPU baixa ou calor. Fundo destacado indica espera liberada. Clique ou use ← →."),
-            "cooling": ("Traços no topo indicam falha do sensor. 0 RPM sob calor persistente pede atenção. "
+            "cooling": ("Traços no topo indicam falha da ventoinha. 0 RPM é normal em repouso e pede atenção sob calor. "
                         "A proximidade dos eventos no tempo não comprova a causa. Clique ou use ← →."),
             "apu": ("Temperatura do núcleo mais quente e potência média da APU. Os avisos da AMD "
                     "valem para a leitura. A série não mede a potência do carregador."),

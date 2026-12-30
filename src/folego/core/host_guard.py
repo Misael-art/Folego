@@ -198,6 +198,8 @@ class ThermalTracker:
             snapshot.temperature_c if result["current_c"] is not None else None,
             snapshot.thermal_passive_c, jupiter=snapshot.jupiter)
         if snapshot.mono > 0 and 0 <= time.monotonic() - snapshot.mono <= 15:
+            if snapshot.jupiter and snapshot.fan_flagged and snapshot.fan_status == "measured":
+                result["fan_flag"] = True
             result.update(fan_status=snapshot.fan_status, fan_sensor=snapshot.fan_sensor,
                           recovery_guard=snapshot.recovery_guard,
                           cpu_frequency_khz=snapshot.cpu_frequency_khz,

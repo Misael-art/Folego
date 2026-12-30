@@ -558,8 +558,12 @@ na faixa da CPU indica quando a proteção de recuperação do Jupiter registrou
 o fim da espera. Outros critérios de admissão de carga continuam valendo.
 
 - **Refrigeração** alinha CPU, temperatura e RPM. No Steam Deck LCD (Jupiter),
-  um traço na parte superior da faixa de RPM indica falha informada pelo
-  controlador. O aviso de calor com 0 RPM exige três ou mais leituras válidas
+  um traço na parte superior da faixa de RPM indica falha da ventoinha. O
+  controlador tem um sinal próprio, sem critério documentado, que também fica
+  ativo com a ventoinha parada em repouso. O Fôlego mostra o RPM e registra
+  esse sinal no histórico. Ele só vira falha após 60 segundos a 60 °C ou mais,
+  de imediato a partir de 85 °C, ou sem temperatura ou RPM legível.
+  O aviso de calor com 0 RPM exige três ou mais leituras válidas
   em pelo menos dez segundos junto à margem térmica do sensor.
 - **USB-C e bateria** alinha CPU, potência negociada e percentual de carga.
   Confira a tensão e a corrente do contrato no ponto selecionado. Os watts
