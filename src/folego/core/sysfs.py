@@ -161,6 +161,10 @@ def read_temperature(root: Path) -> tuple[float | None, str]:
                             (acpi if name == 'acpitz' else values).append((value, name))
                     except (OSError, ValueError): pass
             except OSError: continue
+        # Only acpitz carries the Deck's passive limit. A kernel that also exposes
+        # k10temp must not leave the thermal guard without a limit to compare.
+        if acpi and is_jupiter(root) and read_thermal_trips(root, 'acpitz')[0] is not None:
+            return max(acpi)
         if values: return max(values)
         zones = list(itertools.islice((root / 'class/thermal').glob('thermal_zone*'), 65))
         if len(zones) > 64: return None, ''

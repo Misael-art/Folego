@@ -1,5 +1,5 @@
 from folego.core.collector import MetricsCollector
-from folego.core.sysfs import read_fan_speed, read_temperature
+from folego.core.sysfs import read_fan_speed, read_temperature, read_thermal_trips
 
 
 def sensor(root, name, values):
@@ -29,6 +29,26 @@ def test_temperature_missing_invalid_and_thermal_zone_fallback(tmp_path):
     zone = tmp_path / 'class/thermal/thermal_zone0';zone.mkdir(parents=True)
     (zone/'type').write_text('x86_pkg_temp');(zone/'temp').write_text('43500')
     assert read_temperature(tmp_path) == (43.5, 'x86_pkg_temp')
+
+
+def test_jupiter_keeps_the_sensor_that_owns_the_passive_limit(tmp_path):
+    """The Valve kernel also exposes k10temp, which has no limit of its own."""
+    sensor(tmp_path, 'acpitz', [61000])
+    sensor(tmp_path, 'k10temp', [62000])
+    zone = tmp_path / 'class/thermal/thermal_zone0'
+    zone.mkdir(parents=True)
+    (zone / 'type').write_text('acpitz')
+    (zone / 'trip_point_0_type').write_text('passive')
+    (zone / 'trip_point_0_temp').write_text('100000')
+    assert read_temperature(tmp_path) == (62, 'k10temp')  # Other hosts keep the CPU sensor.
+    product = tmp_path / 'class/dmi/id/product_name'
+    product.parent.mkdir(parents=True)
+    product.write_text('Jupiter')
+    assert read_temperature(tmp_path) == (61, 'acpitz')
+    assert read_thermal_trips(tmp_path, 'acpitz') == (100, None)
+    # Without a proven limit there is no reason to prefer the ACPI reading.
+    (zone / 'trip_point_0_type').write_text('active')
+    assert read_temperature(tmp_path) == (62, 'k10temp')
 
 
 def test_fan_speed_prefers_cpu_label_and_ignores_gpu(tmp_path):
