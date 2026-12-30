@@ -3,6 +3,7 @@
 No user-supplied binary, package, path, boot command line or shell script can
 be elevated. Only the unprivileged decision layer owns the opt-in and ledger.
 """
+from contextlib import suppress
 from dataclasses import dataclass
 import hashlib
 import json
@@ -12,7 +13,6 @@ import re
 import selectors
 import stat
 import subprocess
-import sys
 import time
 
 from .. import paths, shortcuts
@@ -41,9 +41,9 @@ DB = Path("/var/lib/pacman")
 TOOLS = Path("/usr/bin")
 SAFE_ENV = {"PATH": "/usr/bin", "LC_ALL": "C"}
 SECURE_BOOT = Path("/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c")
-MANUAL = (f"Baixe pelo navegador, sem mudar o nome, e revise novamente. {URL} · {SIZE / 1e6:.0f} MB. "
-          "O Fôlego procura o arquivo na pasta de downloads e confere tamanho, SHA-256 e assinatura. "
-          "Como alternativa, marque esta rede como exceção em Opções.")
+MEGABYTES = f"{SIZE / 1e6:.0f} MB"
+MANUAL = (f"Revise novamente para o Fôlego baixar os {MEGABYTES}, ou salve o arquivo na pasta de downloads "
+          f"sem mudar o nome. {URL}")
 # Modules an initramfs needs before it can reach the root device of a Deck.
 STORAGE = {"nvme": ("nvme",), "mmcblk": ("mmc_block", "sdhci_pci")}
 AUTHENTICATION = 300
@@ -270,13 +270,6 @@ def _signature(file):
         _fetch(URL + ".sig", signature, *root_side.SIGNATURE)
 
 
-def _network():
-    reply = bounded_command([sys.executable, "-I", "-m", "folego", "downloads", "check", "--json"],
-                            timeout=20, max_bytes=16384)
-    data = json.loads(reply.stdout) if reply.returncode == 0 else None
-    _require(isinstance(data, dict) and data.get("ok") is True and data.get("exempt") is True, MANUAL)
-
-
 def _boot_chain():
     with SECURE_BOOT.open("rb") as f:
         secure = f.read(6)
@@ -479,7 +472,8 @@ class BigLinux:
             _requirements()
             file = _located()
             yield (f"Pacote encontrado em {file}. A revisão confere o SHA-256 {SHA256}." if file
-                   else MANUAL + f"\nSHA-256 {SHA256}")
+                   else f"Ao confirmar a revisão, o Fôlego baixa {MEGABYTES} e confere a integridade. {URL}\n"
+                   f"SHA-256 {SHA256}")
         except (OSError, ValueError, subprocess.SubprocessError):
             yield "Pacote instalado ou dependências do kernel sem confirmação."
 
@@ -542,7 +536,6 @@ class BigLinux:
         if operation == "install":
             self.preinstall(request)
             if not _verified():
-                _network()
                 return Request(request.boot, request.model, request.running, fallback, operation, True)
         return request
 
@@ -557,8 +550,8 @@ class BigLinux:
 
     def download(self, request):
         self.preinstall(request)
+        # The reviewed consent names this file and its size, on any network.
         _require(request.download and not _located(), "O plano de download mudou.")
-        _network()
         folder = _staging()
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         _fetch(URL, folder / FILE, SIZE, SIZE)
@@ -571,6 +564,10 @@ class BigLinux:
         # Root hashes the bytes it stores. Later changes to the user's copy have no effect.
         self.admin.write("stage", str(file))
         self.admin.write("install")
+        # The package cache keeps the verified copy. Drop only Fôlego's own download.
+        for name in (FILE, FILE + ".sig"):
+            with suppress(OSError):
+                (_staging() / name).unlink()
 
     def saved(self):
         _trusted(ENV, minimum=1024, maximum=1024)

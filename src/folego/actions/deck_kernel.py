@@ -11,7 +11,7 @@ import uuid
 
 from .. import audit_profile, paths
 from ..adapters.accessibility import ProbeError
-from ..adapters.deck_kernel import (BigLinux, RELEASE, SHA256, SIZE, TARGET, URL, Request,
+from ..adapters.deck_kernel import (BigLinux, MEGABYTES, RELEASE, SHA256, SIZE, TARGET, URL, Request,
                                     Unproven)
 from ..core.sessions import SessionError, read_boot_id
 from ..orchestration import Coordinator, CoordinatorBusy
@@ -154,7 +154,9 @@ def _review(request, key):
                       "e o driver do disco no initramfs.",
                       "Só este pacote será adicionado. Os índices e as atualizações pendentes do BigLinux "
                       "ficam como estão.",
-                      "Download na rede com exceção." if request.download else "Usar o arquivo já baixado e conferido.",
+                      f"O Fôlego baixa {MEGABYTES} pela rede em uso. A confirmação autoriza só esta transferência, "
+                      "mesmo sem exceção para a rede." if request.download
+                      else "Usar o arquivo já baixado e conferido.",
                       f"{URL}\n{SIZE} bytes\nSHA-256 {SHA256}"])
     items.append("Uma única operação, sem reinício automático. Falhas no boot podem exigir "
                  "seleção manual da entrada de retorno. Salve o trabalho e tenha uma cópia independente.")

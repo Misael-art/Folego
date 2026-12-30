@@ -99,6 +99,14 @@ resultado por capacidade; desconhecido bloqueia repetição. Não autoriza fecha
 Steam, reset USB, alterar perfis às cegas ou reiniciar a sessão como teste.
 A supervisão automática continua restrita ao contrato anterior de entrada.
 
+### Download do kernel do Deck autorizado em 30/12
+
+Pedido do usuário: o processo do driver da Valve deve ser automatizado, e o
+próprio Fôlego baixa o pacote. A confirmação única da revisão, que mostra
+arquivo, tamanho, origem e SHA-256, dispensa a etapa manual acima de 70 MB
+somente para esse pacote fixado. Outros downloads seguem a regra por rede.
+Instalação e padrão do GRUB continuam sob demanda, sem reinício automático.
+
 ### Modo Desempenho autorizado em 03/11
 
 Pedido do usuário: Modo Desempenho opcional que monitora e **fecha

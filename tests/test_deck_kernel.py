@@ -109,6 +109,7 @@ def test_explicit_one_use_request_installs_in_parallel_and_restores_after_boot(h
     host.download_required = True
     plan = action.propose(host)
     assert plan["download"] and native.SHA256 in plan["message"] and not host.writes
+    assert native.MEGABYTES in plan["message"] and "autoriza só esta transferência" in plan["message"]
     result = apply(host, plan["id"])
     assert result["ok"] and result["state"] == "done"
     assert host.writes == ["download", "fallback", "install", "select"]
@@ -235,22 +236,6 @@ def test_deadline_or_write_failure_never_runs_unjournaled_effects(host, monkeypa
     assert not host.writes and action.status(host)["pending"]
 
 
-@pytest.mark.parametrize("result,ok,exempt,allowed", [
-    (0, True, True, True), (0, True, 1, False), (1, True, True, False), (0, False, True, False),
-    (0, True, False, False),
-])
-def test_manual_download_only_unless_success_and_true_flags(monkeypatch, result, ok, exempt, allowed):
-    def reply(argv, **kw):
-        assert argv[-3:] == ["downloads", "check", "--json"]
-        return subprocess.CompletedProcess(argv, result, json.dumps({"ok": ok, "exempt": exempt}))
-    monkeypatch.setattr(native, "bounded_command", reply)
-    if allowed:
-        native._network()
-    else:
-        with pytest.raises(Unproven):
-            native._network()
-
-
 @pytest.mark.parametrize("flag", ["refused", "unsigned"])
 def test_refusal_before_the_first_write_leaves_nothing_to_reconcile(host, flag):
     setattr(host, flag, True)
@@ -291,8 +276,13 @@ def test_kernel_requirements_and_conflict(monkeypatch, missing, conflict, allowe
             native._requirements()
 
 
-def test_install_hands_the_verified_file_to_root_only_while_the_return_is_selected(monkeypatch):
+def test_install_hands_the_verified_file_to_root_only_while_the_return_is_selected(monkeypatch, tmp_path):
     host = native.BigLinux()
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    staging = tmp_path / "folego/deck-kernel"
+    staging.mkdir(parents=True)
+    (staging / native.FILE).write_bytes(b"own download")
+    (staging / "other").write_bytes(b"kept")
     req = native.Request(BOOT, "Jupiter", OLD, OLD, "install", False)
     calls = []
     host.admin = SimpleNamespace(write=lambda *args: calls.append(args))
@@ -302,6 +292,7 @@ def test_install_hands_the_verified_file_to_root_only_while_the_return_is_select
     monkeypatch.setattr(native, "_verified", lambda: "/home/user/Downloads/" + native.FILE)
     host.install(req, SAVED, "stamp")
     assert calls == [("stage", "/home/user/Downloads/" + native.FILE), ("install",)]
+    assert [p.name for p in staging.iterdir()] == ["other"]
     for selector, stamp in (("other", "stamp"), (SAVED, "changed")):
         with pytest.raises(Unproven):
             host.install(req, selector, stamp)
@@ -413,16 +404,20 @@ def test_unreadable_external_grub_block_is_not_an_empty_default(monkeypatch):
         host.saved()
 
 
-def test_revoke_exemption_before_transfer_and_preserve_caller(monkeypatch):
+def test_consent_covers_only_the_reviewed_transfer(monkeypatch, tmp_path):
     host = native.BigLinux()
-    request = native.Request(BOOT, "Jupiter", OLD, OLD, "install", True)
+    fetched = []
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     monkeypatch.setattr(host, "preinstall", lambda r: None)
     monkeypatch.setattr(native, "_located", lambda: None)
-    monkeypatch.setattr(native, "bounded_command", lambda *a, **kw:
-                        SimpleNamespace(returncode=0, stdout='{"ok":true,"exempt":false}'))
-    monkeypatch.setattr(native, "_fetch", lambda *a: pytest.fail("download"))
+    monkeypatch.setattr(native, "_fetch", lambda *a: fetched.append(a))
     with pytest.raises(Unproven):
-        host.download(request)
+        host.download(native.Request(BOOT, "Jupiter", OLD, OLD, "install", False))
+    assert not fetched
+    host.download(native.Request(BOOT, "Jupiter", OLD, OLD, "install", True))
+    folder = tmp_path / "folego/deck-kernel"
+    assert fetched == [(native.URL, folder / native.FILE, native.SIZE, native.SIZE)]
+    assert folder.stat().st_mode & 0o777 == 0o700
 
 
 def test_power_and_clock_require_evidence(monkeypatch):
