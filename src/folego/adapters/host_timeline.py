@@ -121,7 +121,8 @@ def _entries(directory: Path, limit: int):
     return result
 
 
-def _sample(snapshot: Snapshot) -> dict:
+def signal_sample(snapshot: Snapshot) -> dict:
+    """Fixed-size projection shared with the live graph. Never scan processes."""
     mem = snapshot.mem if snapshot.source("meminfo").status == OK else None
     pressure_mem = (snapshot.pressure_memory
                     if snapshot.source("pressure_memory").status == OK else None)
@@ -129,28 +130,6 @@ def _sample(snapshot: Snapshot) -> dict:
                    if snapshot.source("pressure_io").status == OK else None)
     pressure_cpu = (snapshot.pressure_cpu
                     if snapshot.source("pressure_cpu").status == OK else None)
-    top = None
-    agents = consumers = None
-    if snapshot.source("processes").status == OK:
-        candidates = [p for p in snapshot.procs if p.cpu_frac is not None]
-        if candidates:
-            process = max(candidates, key=lambda p: p.cpu_frac)
-            top = {"pid": process.pid, "starttime": process.starttime,
-                   "name": process.comm[:80], "cpu_core_percent": round(process.cpu_frac, 1)}
-        # Per-agent instances and footprint: correlates agent growth with host degradation.
-        from ..core.agents import footprint
-        identities = set()
-        agents = footprint(snapshot.procs, identities=identities)
-        owners = {(pid, start): name for name, pid, start in identities}
-        leaders = {p.pid: p.starttime for p in snapshot.procs if p.pid == p.session}
-        import heapq
-        consumers = [
-            {"pid": p.pid, "start": p.starttime, "name": p.comm[:32],
-             "sid": p.session, "leader_start": leaders.get(p.session), "group": p.pgrp,
-             "agent": owners.get((p.pid, p.starttime)), "cpu": round(p.cpu_frac, 1)}
-            for p in heapq.nlargest(3, candidates, key=lambda proc: proc.cpu_frac)
-            if p.cpu_frac > 0]
-    monitor = next((p for p in snapshot.procs if p.pid == os.getpid()), None)
     battery = snapshot.battery if snapshot.source("battery").status == OK else None
     issues = {}
     for name in _SOURCES:
@@ -201,7 +180,33 @@ def _sample(snapshot: Snapshot) -> dict:
             "external_power_online": (snapshot.external_power_online
                                       if snapshot.source("external_power").status == OK else None),
             **({"recovery_guard": snapshot.recovery_guard} if snapshot.recovery_guard else {}),
-            **({"desktop": snapshot.desktop} if snapshot.desktop is not None else {}),
+            **({"desktop": snapshot.desktop} if snapshot.desktop is not None else {})}
+
+
+def _sample(snapshot: Snapshot) -> dict:
+    top = None
+    agents = consumers = None
+    if snapshot.source("processes").status == OK:
+        candidates = [p for p in snapshot.procs if p.cpu_frac is not None]
+        if candidates:
+            process = max(candidates, key=lambda p: p.cpu_frac)
+            top = {"pid": process.pid, "starttime": process.starttime,
+                   "name": process.comm[:80], "cpu_core_percent": round(process.cpu_frac, 1)}
+        # Per-agent instances and footprint: correlates agent growth with host degradation.
+        from ..core.agents import footprint
+        identities = set()
+        agents = footprint(snapshot.procs, identities=identities)
+        owners = {(pid, start): name for name, pid, start in identities}
+        leaders = {p.pid: p.starttime for p in snapshot.procs if p.pid == p.session}
+        import heapq
+        consumers = [
+            {"pid": p.pid, "start": p.starttime, "name": p.comm[:32],
+             "sid": p.session, "leader_start": leaders.get(p.session), "group": p.pgrp,
+             "agent": owners.get((p.pid, p.starttime)), "cpu": round(p.cpu_frac, 1)}
+            for p in heapq.nlargest(3, candidates, key=lambda proc: proc.cpu_frac)
+            if p.cpu_frac > 0]
+    monitor = next((p for p in snapshot.procs if p.pid == os.getpid()), None)
+    return {**signal_sample(snapshot),
             "top_cpu": top,
             **({"consumers": consumers} if consumers else {}),
             **({"swap_activity": snapshot.swap_activity} if snapshot.swap_activity else {}),

@@ -687,7 +687,8 @@ def _find_event(event_id, *, incident_only=False, segments=None):
     return None
 
 
-def history(*, source=None, boot=None, since=None, until=None, before_id=None, changes_only=False, limit=100):
+def history(*, source=None, boot=None, since=None, until=None, before_id=None, changes_only=False,
+            diagnostics_only=False, limit=100):
     if boot is not None and not _BOOT_ID.fullmatch(boot):
         raise ValueError("boot ID inválido")
     if not 1 <= limit <= 2000:
@@ -695,6 +696,8 @@ def history(*, source=None, boot=None, since=None, until=None, before_id=None, c
     filters, values = [], []
     if changes_only:
         filters.append("kind != 'sample'")
+    if diagnostics_only:
+        filters.append("(kind = 'incident' OR (source = 'metrics' AND kind = 'sample'))")
     for sql, value in (("source = ?", source), ("boot = ?", boot), ("at >= ?", since), ("at < ?", until)):
         if value is not None:
             filters.append(sql)
