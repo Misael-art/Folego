@@ -907,8 +907,8 @@ class MainWindow(QMainWindow):
             self._audit_poller.request()
         self._show_power_status()
         thermal = self._thermal_tracker.observe(snapshot)
-        thermal["frequency_low"] = snapshot.cpu_frequency_state == "low"
-        thermal["frequency_recovering"] = snapshot.cpu_frequency_state == "recovering"
+        thermal["frequency_low"] = thermal.get("cpu_frequency_state") == "low"
+        thermal["frequency_recovering"] = thermal.get("cpu_frequency_state") == "recovering"
         self.disk.show_thermal(thermal)
         self.tray.show_thermal(thermal)
         pressure_alert = self._pressure_alert_tracker.observe(snapshot)

@@ -174,3 +174,30 @@ def test_crash_evidence_option_requests_effect_and_shows_confirmed_state(qapp):
     assert win.options.evidence_choice.isChecked()
     assert win.options.evidence_status.text() == "estado enable"
     win.close()
+
+
+def test_deck_health_panel_explains_clocks_rpm_and_prevention(qapp):
+    win = MainWindow()
+    try:
+        win.resize(800, 600)
+        win.dashboard.host_button.click()
+        win.show()
+        sample = dict(state="observed", sensor="acpitz", current_c=82, peak_c=85,
+                      thermal_guard={"band": "watch", "message": "Reduza o próximo lote."},
+                      fan_status="unbound", cpu_frequency_khz=[400000] * 8,
+                      desktop={"cards": {"card0": {"apu": {"state": "ok", "gpu_mhz": 200,
+                                                             "socket_mw": 3200}}}},
+                      frequency_low=True)
+        win.disk.show_thermal(sample)
+        qapp.processEvents()
+        panel = win.disk.host_health
+        assert panel.thermal_card.property("level") == "warning"
+        assert "CPU" in panel.thermal_title.text()
+        detail = panel.thermal_detail.text()
+        for label in ("400 MHz", "200 MHz", "3,20 W", "sem driver", "próximo lote"):
+            assert label in detail
+        assert win.disk.sections.currentWidget().horizontalScrollBar().maximum() == 0
+        win.disk.show_thermal(dict(sample, state="critical", current_c=105, peak_c=105))
+        assert panel.thermal_card.property("level") == "danger" and "crítico" in panel.thermal_title.text()
+    finally:
+        win.quit()

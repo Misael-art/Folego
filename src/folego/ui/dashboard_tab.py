@@ -756,6 +756,8 @@ class DashboardTab(QWidget):
                          (f" · ~{estimate} restantes" if estimate else ''))
         if readings.cpu is not None:
             parts.append(f"cpu {readings.cpu:.0%} de {snapshot.cpu_count} cpu(s)")
+        if snapshot.jupiter and snapshot.cpu_frequency_state == "low":
+            parts.append("queda sustentada da frequência da CPU")
         if readings.temperature is not None:
             source = "ACPI" if snapshot.temperature_sensor == "acpitz" else snapshot.temperature_sensor
             parts.append(f"{source or 'sensor térmico'} {readings.temperature:g} °C")

@@ -82,6 +82,8 @@ class Tray:
         self._input_note = ""
         self._input_alert = ("", 0)
         self._thermal_alert = (0, 0.0)
+        self._floor_notified = False
+        self._floor_last = -float("inf")
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -278,6 +280,8 @@ class Tray:
                          if reason.severity in ("alto", "critico") and reason.message not in signal.text)
         if signal.summary:
             lines.append(signal.summary)
+        if snapshot.jupiter and snapshot.cpu_frequency_state == "low":
+            lines.append("Queda sustentada da frequência da CPU. Adie cargas pesadas.")
         battery = title_signal.readings(snapshot).battery
         if battery and battery.voltage_uv is not None:
             lines.append(f"Bateria · {voltage_text(battery)}")
@@ -346,11 +350,32 @@ class Tray:
             if self._notice('input', 'Entrada · precisa de atenção', note):
                 self._input_alert = (note, now)
 
+    def _show_floor(self, thermal):
+        from ..core.cpu_frequency import FLOOR_KHZ, valid_clocks
+        if (thermal.get("recovery_guard") or {}).get("state") == "clear":
+            self._floor_notified = False
+        clocks = thermal.get("cpu_frequency_khz")
+        if (self._floor_notified or thermal.get("cpu_frequency_state") != "low"
+                or not thermal.get("thermal_guard") or not valid_clocks(clocks)
+                or max(clocks) > FLOOR_KHZ):
+            return
+        now = time.monotonic()
+        if now - self._floor_last < 300:
+            return
+        self._floor_last = now
+        self._floor_notified = self._notice(
+            "resources", "Recursos · frequência da CPU limitada",
+            f"Até {max(clocks)/1000:.0f} MHz sob carga. Adie tarefas pesadas. "
+            "Consulte Saúde do host na aba Disco.")
+
     def show_thermal(self, thermal: dict):
         """Notify on fresh measured heat, with escalation and bounded repetition."""
         rank = {"high": 1, "danger": 2, "critical": 3}.get(thermal.get("state"), 0)
         value = thermal.get("current_c")
-        if not rank or value is None:
+        if not rank:
+            self._show_floor(thermal)
+            return
+        if value is None:
             return
         previous, when = self._thermal_alert
         now = time.monotonic()

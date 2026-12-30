@@ -357,3 +357,28 @@ def test_power_profile_notice_names_the_change_and_its_reversal():
     tray.show_power_profile({'from': 'power-saver', 'to': 'performance', 'restore': True})
     title, body = tray.tray.messages[-1]
     assert "restaurado" in title and "desempenho" in body
+
+
+def test_floor_notice_needs_confirmed_load_and_resets_after_recovery(monkeypatch):
+    clock = [1000.]
+    monkeypatch.setattr("folego.ui.tray.time.monotonic", lambda: clock[0])
+    tray, _ = build()
+    tray.install()
+    sample = dict(state="observed", current_c=71, sensor="acpitz",
+                  thermal_guard={"band": "normal"}, recovery_guard={"state": "hold"},
+                  cpu_frequency_khz=[400000]*8)
+    for state in ("floor", "observing", None):
+        tray.show_thermal(dict(sample, cpu_frequency_state=state))
+    assert not tray.tray.messages
+    tray.show_thermal(dict(sample, cpu_frequency_state="low"))
+    clock[0] += 600
+    for state in ("low", None, "recovering", "low"):
+        tray.show_thermal(dict(sample, cpu_frequency_state=state))
+    assert len(tray.tray.messages) == 1
+    assert "400 MHz" in tray.tray.messages[0][1]
+    tray.show_thermal(dict(sample, cpu_frequency_state="normal", cpu_frequency_khz=[1800000]*8,
+                           recovery_guard={"state": "clear"}))
+    tray.show_thermal(dict(sample, cpu_frequency_state="low"))
+    assert len(tray.tray.messages) == 2
+    tray.show_thermal(dict(sample, state="critical", current_c=105))
+    assert "crítico" in tray.tray.messages[-1][0]

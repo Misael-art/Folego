@@ -343,6 +343,8 @@ class HostHealthPanel(QWidget):
             if level == "ok":
                 level = "warning"
         if thermal.get("frequency_low"):
+            if state == "observed":
+                self.thermal_title.setText("Frequência da CPU limitada sob carga")
             self.thermal_detail.setText(self.thermal_detail.text() +
                                         "\nQueda sustentada de frequência sob carga. Adie trabalhos pesados.")
             if level == "ok":
