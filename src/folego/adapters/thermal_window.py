@@ -4,6 +4,7 @@ from collections import deque
 
 from .. import paths
 from ..actions.accessibility import read_object, save_object
+from ..core.host_guard import JUPITER_HOLD_C
 from ..core.snapshot import OK
 
 WINDOW_S = 240
@@ -47,7 +48,8 @@ class ThermalWindow:
         if self.points and snapshot.mono <= self.points[-1][0]:
             return
         now = snapshot.mono
-        hot = temperature >= min(90, (snapshot.thermal_passive_c or 100) - 10)
+        hot = temperature >= min(JUPITER_HOLD_C if snapshot.jupiter else 90,
+                                 (snapshot.thermal_passive_c or 100) - 10)
         if self.attempted is not None and now - self.attempted < INTERVAL_S:
             if not hot or self.error or now - self.attempted < 4 or temperature <= self.points[-1][1]:
                 return

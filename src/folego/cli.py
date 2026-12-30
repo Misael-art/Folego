@@ -1091,6 +1091,8 @@ def _cmd_host_health(args) -> int:
         thermal = report["thermal"]
         print("Saúde do host — somente leitura")
         print(fan_text(thermal))
+        if (advice := thermal.get("thermal_guard")) and advice["message"]:
+            print(advice["message"])
         if detail := processor_text(thermal):
             print(detail)
         print(f"Temperatura: {thermal['sensor'] or 'fonte desconhecida'} "
@@ -1717,6 +1719,9 @@ def _cmd_session(args) -> int:
                         result = report
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 result = {"decision": "unknown", "reasons": [str(exc)], "retry_after_s": 20}
+            if (not args.json and (advice := result.get("thermal_guard"))
+                    and advice["band"] == "watch"):
+                print(advice["message"], file=sys.stderr)
             print(json.dumps(result, ensure_ascii=False) if args.json else
                   " · ".join([result["decision"], *workload.admission_details(result)]))
             return EXIT_OK if result["decision"] == "ready" else EXIT_REFUSED

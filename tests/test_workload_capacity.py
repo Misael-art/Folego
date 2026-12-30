@@ -440,3 +440,34 @@ def test_jupiter_last_moment_clock_check_and_expensive_work_deferred(
         workload._confirm_frequency(report)
     monkeypatch.setattr(workload, "check_job_capacity", lambda *a: pytest.fail("manifest scan"))
     assert workload.capacity(100, 0, tmp_path)["decision"] == "wait"
+
+
+@pytest.mark.parametrize("temp,passive,band,decision", [
+    (79.9, 100, "normal", "ready"), (80, 100, "watch", "ready"),
+    (84.9, 100, "watch", "ready"), (85, 100, "hold", "wait"),
+    (90, 110, "stop", "wait"), (82, 92, "stop", "wait"),
+    (75, None, "unknown", "unknown"),
+])
+def test_jupiter_thermal_bands_keep_lower_sensor_limits(
+        tmp_path, monkeypatch, measured_host, temp, passive, band, decision):
+    snap = _jupiter(tmp_path, monkeypatch, measured_host, 1500000, 1500000)
+    measured_host.collect = lambda: replace(snap, temperature_c=temp, thermal_passive_c=passive)
+    report = workload.capacity(30, 10, tmp_path)
+    assert report["decision"] == decision
+    assert report["thermal_guard"]["band"] == band
+    if band == "watch":
+        assert "lote" in report["thermal_guard"]["message"]
+        assert workload.admission_details(report) == []
+    if band == "hold":
+        assert not report["job_slots_checked"]
+
+
+def test_thermal_advice_does_not_change_relief_or_other_hosts(tmp_path, monkeypatch, measured_host):
+    from folego.core.host_guard import ThermalTracker
+    snap = replace(measured_host.collect(), temperature_c=86, mono=time.monotonic())
+    measured_host.collect = lambda: snap
+    report = workload.capacity(30, 10, tmp_path)
+    assert report["decision"] == "ready" and report["thermal_guard"] is None
+    seen = ThermalTracker().observe(replace(snap, jupiter=True))
+    assert seen["thermal_guard"]["band"] == "hold" and seen["relief"] is None
+    assert ThermalTracker().observe(snap)["thermal_guard"] is None

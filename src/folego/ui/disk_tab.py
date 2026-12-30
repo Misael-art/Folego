@@ -338,6 +338,10 @@ class HostHealthPanel(QWidget):
         from ..core.workload_history import processor_text
         if clocks := processor_text(thermal):
             self.thermal_detail.setText(self.thermal_detail.text() + "\n" + clocks)
+        if (advice := thermal.get("thermal_guard")) and advice.get("message"):
+            self.thermal_detail.setText(self.thermal_detail.text() + "\n" + advice["message"])
+            if level == "ok":
+                level = "warning"
         if thermal.get("frequency_low"):
             self.thermal_detail.setText(self.thermal_detail.text() +
                                         "\nQueda sustentada de frequência sob carga. Adie trabalhos pesados.")

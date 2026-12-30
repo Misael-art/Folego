@@ -141,6 +141,29 @@ class PressureAlertTracker:
         return alerts[0]
 
 
+JUPITER_WATCH_C = 80
+JUPITER_HOLD_C = 85
+
+
+def thermal_guard(celsius, passive, *, jupiter):
+    """Admission advice only. Never change a fan, power profile or relief grant."""
+    if not jupiter:
+        return None
+    if (type(celsius) not in (int, float) or not -20 <= celsius <= 150
+            or type(passive) not in (int, float) or not 10 < passive <= 150):
+        return {"band": "unknown", "message": "Margem térmica sem leitura ou limite confiável"}
+    stop = min(90, passive - 10)
+    if celsius >= stop:
+        band, message = "stop", "Margem térmica insuficiente"
+    elif celsius >= JUPITER_HOLD_C:
+        band, message = "hold", "Margem térmica reduzida. Adie o próximo lote pesado."
+    elif celsius >= JUPITER_WATCH_C:
+        band, message = "watch", "Reduza o próximo lote, use um único job e acompanhe a temperatura."
+    else:
+        band, message = "normal", ""
+    return {"band": band, "temperature_c": celsius, "stop_c": stop, "message": message}
+
+
 @dataclass
 class ThermalTracker:
     """Keep four minutes of fresh samples; never call ACPI a CPU thermometer."""
@@ -158,6 +181,9 @@ class ThermalTracker:
 
     def observe(self, snapshot: Snapshot) -> dict:
         result = self._temperature(snapshot)
+        result["thermal_guard"] = thermal_guard(
+            snapshot.temperature_c if result["current_c"] is not None else None,
+            snapshot.thermal_passive_c, jupiter=snapshot.jupiter)
         if snapshot.mono > 0 and not snapshot.is_stale(15):
             result.update(fan_status=snapshot.fan_status, fan_sensor=snapshot.fan_sensor,
                           cpu_frequency_khz=snapshot.cpu_frequency_khz,

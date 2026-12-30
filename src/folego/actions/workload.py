@@ -15,6 +15,7 @@ from .. import paths
 from ..core import sysfs
 from ..core.collector import MetricsCollector
 from ..core.cpu_frequency import FLOOR_KHZ, valid_clocks
+from ..core.host_guard import thermal_guard
 from ..core.policy import HealthThresholds
 from ..core.sessions import SessionError
 from ..core.tmpfs import read_mounts_checked
@@ -312,7 +313,9 @@ def _measure(ram_mib, disk_mib, dest, *, previous_counters=None, participant=Non
             unknown.append(f"Pressão de {name} indisponível")
         elif max(monitor.some_avg10, monitor.some_avg60) >= threshold:
             wait.append(f"Espera elevada por {name}")
-    if snapshot.temperature_c is None or snapshot.thermal_passive_c is None:
+    thermal = thermal_guard(snapshot.temperature_c, snapshot.thermal_passive_c, jupiter=deck)
+    if (snapshot.temperature_c is None or snapshot.thermal_passive_c is None
+            or (thermal and thermal["band"] == "unknown")):
         unknown.append("Temperatura ou limite passivo do sensor indisponível")
     else:
         limit = snapshot.thermal_passive_c - 10
@@ -324,11 +327,14 @@ def _measure(ram_mib, disk_mib, dest, *, previous_counters=None, participant=Non
             wait.append("Margem térmica insuficiente")
         elif peak is not None and peak >= limit:
             wait.append(f"Pico térmico recente de {peak:g} °C (limite {limit:g} °C)")
+        elif thermal and thermal["band"] == "hold":
+            wait.append(thermal["message"])
     tmp_root, reused = select_job_root(os.environ, mounts)
     storage_blocked = False
     # Reading up to 1024 manifests while clock-limited costs more than the
     # sampling interval. A refusal cannot launch. Always inspect before ready.
-    inspect_slots = frequency is None or frequency["state"] == "clear"
+    inspect_slots = frequency is None or (frequency["state"] == "clear"
+                                          and thermal["band"] in ("normal", "watch"))
     try:
         if inspect_slots:
             check_job_capacity(tmp_root, os.environ, mounts)
@@ -347,6 +353,7 @@ def _measure(ram_mib, disk_mib, dest, *, previous_counters=None, participant=Non
             "ram_available_mib": available, "ram_required_mib": required,
             "temporary_root": str(tmp_root), "temporary_root_reused": reused,
             "thermal_history": thermal_history, "frequency_guard": frequency,
+            "thermal_guard": thermal,
             "job_slots_checked": inspect_slots,
             "swap_pages": {"in": after[0] - before[0], "out": after[1] - before[1]}
             if all(b >= a for a, b in zip(before, after)) else None,
@@ -453,6 +460,8 @@ def launch(args, argv, store):
         if result["decision"] != "ready":
             record_admission(result)
             raise SessionError(" · ".join(admission_details(result)))
+        if (advice := result.get("thermal_guard")) and advice["band"] == "watch":
+            print(advice["message"], file=sys.stderr)
         env = prepare_job_environment(expected_root=result.get("temporary_root"))
         # EOF cancels an uncommitted start. Once released, the command survives its launcher.
         env["FOLEGO_RESERVED_JOB"] = "1"

@@ -619,6 +619,8 @@ def record_admission(result):
     fields = ("decision", "swap_pages", "initial_swap_pages", "measurement_s", "retry_after_s",
               "ram_available_mib", "ram_required_mib", "temporary_root_reused", "rechecks_used")
     data = {key: result.get(key) for key in fields}
+    if thermal := result.get("thermal_guard"):
+        data["thermal_guard"] = {key: thermal.get(key) for key in ("band", "temperature_c", "stop_c")}
     if guard := result.get("frequency_guard"):
         data["frequency_guard"] = {key: guard.get(key) for key in
                                    ("state", "initial_max_khz", "max_khz", "cpu_count")}
