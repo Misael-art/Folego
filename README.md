@@ -431,14 +431,14 @@ contas usam um fundo contínuo, com os elementos internos transparentes.
 O alvo é **Linux**, com KDE Plasma para a integração completa com o desktop.
 O wrapper gerencia Python **3.14.7**, uv e dependências fixadas em `uv.lock`.
 Não é necessário ativar um ambiente virtual ou instalar pacotes Python globalmente.
-A [prévia 0.2.0b29](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b29)
-traz [diagnóstico de refrigeração e alimentação USB-C](docs/RELEASE-0.2.0b29.md).
+A [prévia 0.2.0b30](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b30)
+traz [gráficos da APU, resposta do KDE e revisão do driver da Valve](docs/RELEASE-0.2.0b30.md).
 Os anexos incluem fonte completa, wheel, sdist e SHA256SUMS. A fonte completa
 inclui o wrapper e o lockfile. Os pacotes Python exigem Python 3.14 e a
 dependência GUI opcional.
 
 ```bash
-git clone --branch v0.2.0b29 https://github.com/Misael-art/Folego.git
+git clone --branch v0.2.0b30 https://github.com/Misael-art/Folego.git
 cd Folego
 ./dev setup
 ./dev gui
@@ -564,6 +564,12 @@ o fim da espera. Outros critérios de admissão de carga continuam valendo.
   indicam o acordo com a fonte. Bateria e APU têm medições independentes.
   A ausência do driver do Deck deixa lacunas em RPM e USB-C. A troca de visão
   preserva a leitura selecionada e o gráfico fixado.
+- **APU e núcleos** alinha CPU, temperatura do núcleo mais quente e potência
+  da APU do Jupiter. A inspeção mostra os quatro clocks e as restrições
+  informadas pela AMD quando disponíveis.
+- **Resposta do KDE** compara CPU, entrega estimada pelo CPPC em relação
+  ao nominal e resposta do KWin. Os pontos dependem dos contadores do kernel
+  e da observação do desktop. Atrasos da interface aparecem no detalhe.
 - **Ao vivo** usa as leituras da Central, normalmente a cada cinco segundos.
   A janela não abre outra coleta nem envia dados pela rede. **Fixar gráfico**
   congela somente a visualização. Clique em um ponto ou use as setas para
@@ -586,6 +592,14 @@ observados nos 30 segundos anteriores ou posteriores à queda. A confirmação
 de um contrato USB-C exige duas leituras consecutivas do mesmo controlador
 e uma única entrada de alimentação do sistema. Veja os
 [critérios de validação e os limites](docs/RELEASE-0.2.0b29.md).
+
+**Driver da Valve.** Abra **Opções → Diagnóstico → Steam Deck · driver da
+Valve e kernel** ou consulte `folego deck-kernel status`. A consulta
+é de leitura. A [manutenção opcional no BigLinux](docs/RELEASE-0.2.0b30.md)
+exige revisão, confirmação única e autorização do Polkit. O assistente pode
+instalar um kernel compatível em paralelo e selecionar a entrada verificada
+no GRUB. Preserva a entrada anterior e deixa o reinício a cargo do usuário.
+Instalar ou abrir o Fôlego nunca dispara essa operação.
 
 Ao observar a entrada na margem térmica, o gravador pode antecipar uma
 amostra, no máximo uma vez por minuto, sem ampliar as cotas. O gráfico
