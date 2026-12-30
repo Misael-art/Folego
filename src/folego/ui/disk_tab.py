@@ -310,13 +310,17 @@ class HostHealthPanel(QWidget):
         self.rows["reboot"].setText(boot_text)
 
     def show_thermal(self, thermal: dict):
+        from ..core.workload_history import fan_text, processor_text
         self._thermal = thermal
         state = thermal.get("state")
         value = thermal.get("current_c")
         if value is None:
             self.thermal_title.setText("Temperatura desconhecida")
             self.thermal_value.setText("— °C · fonte indisponível")
-            self.thermal_detail.setText(thermal.get("reason", "Sem leitura recente"))
+            detail = thermal.get("reason", "Sem leitura recente")
+            if thermal.get("fan_status") or thermal.get("usb_pd"):
+                detail += " · " + fan_text(thermal)
+            self.thermal_detail.setText(detail)
             level = "ok"
         else:
             titles = {"critical": "Limite térmico crítico alcançado",
@@ -329,7 +333,6 @@ class HostHealthPanel(QWidget):
                                        f"{value:g} °C agora · pico {peak:g} °C em 4 min")
             limit = thermal.get("passive_c")
             critical = thermal.get("critical_c")
-            from ..core.workload_history import fan_text
             top = thermal.get("top_process")
             details = [f"Limite passivo: {limit:g} °C" if limit is not None else
                        "Limite passivo não informado",
@@ -340,7 +343,6 @@ class HostHealthPanel(QWidget):
                 details.append(f"Maior CPU no pico: {top['name']} ({top['cpu_percent_of_core']:g}% de um núcleo); relação não comprovada")
             self.thermal_detail.setText(" · ".join(details))
             level = "danger" if state in ("danger", "critical") else "warning" if state in ("high", "recent_high") else "ok"
-        from ..core.workload_history import processor_text
         if clocks := processor_text(thermal):
             self.thermal_detail.setText(self.thermal_detail.text() + "\n" + clocks)
         if (advice := thermal.get("thermal_guard")) and advice.get("message"):
@@ -364,6 +366,9 @@ class HostHealthPanel(QWidget):
                                         "\nAguarde pelo menos 40 s de estabilidade da CPU e da temperatura.")
             if level == "ok":
                 level = "warning"
+        if thermal.get("cooling_notice") and level != "danger":
+            self.thermal_title.setText("Verifique a refrigeração")
+            level = "warning"
         self.thermal_card.setProperty("level", level)
         self.thermal_card.style().unpolish(self.thermal_card)
         self.thermal_card.style().polish(self.thermal_card)

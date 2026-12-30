@@ -258,3 +258,20 @@ def test_deck_forgets_the_contract_on_supply_replacement_or_ambiguity(tmp_path):
     (supplies / "charger").rename(tmp_path / "old")
     _put(supplies / "charger", type="Mains", online=1)
     assert sample(50).usb_pd == {"state": "pending"}
+
+
+def test_fresh_fan_fault_does_not_require_thermal_data_or_survive_staleness(tmp_path, monkeypatch):
+    from folego.core.host_guard import ThermalTracker
+    board, sample = _deck(tmp_path)
+    _put(board, fan1_fault=1)
+    reading = sample(10)
+    tracker = ThermalTracker()
+    monkeypatch.setattr("folego.core.host_guard.time.monotonic", lambda: 11)
+    fresh = tracker.observe(reading)
+    assert fresh["current_c"] is None and "falha" in fresh["cooling_notice"]
+    _put(board, fan1_fault=0)
+    measured = sample(15)
+    monkeypatch.setattr("folego.core.host_guard.time.monotonic", lambda: 31)
+    for stale in (measured, reading):
+        data = tracker.observe(stale)
+        assert data["fan_rpm"] is None and "usb_pd" not in data and "cooling_notice" not in data

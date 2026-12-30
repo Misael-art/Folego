@@ -201,3 +201,20 @@ def test_deck_health_panel_explains_clocks_rpm_and_prevention(qapp):
         assert panel.thermal_card.property("level") == "danger" and "crítico" in panel.thermal_title.text()
     finally:
         win.quit()
+
+
+def test_health_shows_verified_fan_fault_even_when_temperature_is_unknown(qapp):
+    from folego.ui.disk_tab import HostHealthPanel
+    panel = HostHealthPanel()
+    try:
+        reading = dict(state="unknown", current_c=None, fan_status="fault", external_power_online=True,
+                       usb_pd={"state": "pending"}, cooling_notice="O sensor da ventoinha indicou falha.")
+        panel.show_thermal(reading)
+        assert "falha" in panel.thermal_detail.text()
+        assert "confirmação" in panel.thermal_detail.text()
+        assert "refrigeração" in panel.thermal_title.text() and panel.thermal_card.property("level") == "warning"
+        panel.show_thermal(dict(reading, state="critical", current_c=105, peak_c=105))
+        assert panel.thermal_card.property("level") == "danger"
+        assert "crítico" in panel.thermal_title.text() and "falha" in panel.thermal_detail.text()
+    finally:
+        panel.close()

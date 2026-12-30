@@ -196,12 +196,19 @@ class ThermalTracker:
         result["thermal_guard"] = thermal_guard(
             snapshot.temperature_c if result["current_c"] is not None else None,
             snapshot.thermal_passive_c, jupiter=snapshot.jupiter)
-        if snapshot.mono > 0 and not snapshot.is_stale(15):
+        if snapshot.mono > 0 and 0 <= time.monotonic() - snapshot.mono <= 15:
             result.update(fan_status=snapshot.fan_status, fan_sensor=snapshot.fan_sensor,
                           recovery_guard=snapshot.recovery_guard,
                           cpu_frequency_khz=snapshot.cpu_frequency_khz,
                           cpu_frequency_state=snapshot.cpu_frequency_state,
                           desktop=snapshot.desktop, **pd_fields(snapshot))
+            if (snapshot.jupiter and snapshot.fan_status == "fault"
+                    and snapshot.fan_sensor and snapshot.fan_rpm is None):
+                result["cooling_notice"] = "O sensor da ventoinha indicou falha."
+            elif result.get("zero_hot"):
+                result["cooling_notice"] = "O sensor registrou 0 RPM com calor persistente."
+        else:
+            result["fan_rpm"] = None
         return result
 
     def _temperature(self, snapshot: Snapshot) -> dict:

@@ -82,6 +82,7 @@ class Tray:
         self._input_note = ""
         self._input_alert = ("", 0)
         self._thermal_alert = (0, 0.0)
+        self._cooling_last = -float("inf")
         self._floor_notified = False
         self._floor_last = -float("inf")
 
@@ -375,15 +376,17 @@ class Tray:
         """Notify on fresh measured heat, with escalation and bounded repetition."""
         rank = {"high": 1, "danger": 2, "critical": 3}.get(thermal.get("state"), 0)
         value = thermal.get("current_c")
-        if not rank:
-            self._show_floor(thermal)
-            return
-        if value is None:
-            return
         previous, when = self._thermal_alert
         now = time.monotonic()
         interval = 300 if rank == 1 else 60
-        if rank <= previous and now - when < interval:
+        cooling = thermal.get("cooling_notice") if now - self._cooling_last >= 300 else None
+        if not rank or value is None or (rank <= previous and now - when < interval):
+            if cooling:
+                self._cooling_last = now
+                self._notice("resources", "Recursos · verifique a refrigeração",
+                             cooling + " Adie tarefas pesadas e consulte Saúde do host na aba Disco.")
+            elif not rank:
+                self._show_floor(thermal)
             return
         title = {1: "Recursos · temperatura elevada",
                  2: "Recursos · reduza a carga agora",
@@ -391,6 +394,9 @@ class Tray:
         sensor = "ACPI" if thermal.get("sensor") == "acpitz" else thermal.get("sensor") or "Sensor"
         action = ("Salve o trabalho e peça aos agentes que reduzam a carga."
                   if rank >= 2 else "Revise as tarefas pesadas antes que o calor aumente.")
+        if cooling:
+            self._cooling_last = now
+            action = cooling + " " + action
         if self._notice('resources', title, f"{sensor}: {value:g} °C. {action}",
                         'critical' if rank == 3 else 'normal'):
             self._thermal_alert = (rank, now)

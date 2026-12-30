@@ -382,3 +382,23 @@ def test_floor_notice_needs_confirmed_load_and_resets_after_recovery(monkeypatch
     assert len(tray.tray.messages) == 2
     tray.show_thermal(dict(sample, state="critical", current_c=105))
     assert "crítico" in tray.tray.messages[-1][0]
+
+
+def test_cooling_notice_is_rate_limited_and_never_masks_critical_heat(monkeypatch):
+    now = [1000.]
+    monkeypatch.setattr("folego.ui.tray.time.monotonic", lambda: now[0])
+    tray, _ = build()
+    tray.install()
+    tray.show_thermal(dict(state="unknown", fan_status="unbound"))
+    assert not tray.tray.messages
+    fault = dict(state="unknown", cooling_notice="O sensor da ventoinha indicou falha.")
+    tray.show_thermal(fault)
+    tray.show_thermal(fault)
+    assert len(tray.tray.messages) == 1 and "falha" in tray.tray.messages[0][1]
+    critical = dict(fault, state="critical", current_c=105)
+    tray.show_thermal(critical)
+    assert "crítico" in tray.tray.messages[-1][0]
+    now[0] += 300
+    tray.show_thermal(critical)
+    assert len(tray.tray.messages) == 3
+    assert "crítico" in tray.tray.messages[-1][0] and "falha" in tray.tray.messages[-1][1]
