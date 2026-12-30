@@ -12,7 +12,9 @@ import time
 import uuid
 
 from .. import paths
+from ..core import sysfs
 from ..core.collector import MetricsCollector
+from ..core.cpu_frequency import FLOOR_KHZ, valid_clocks
 from ..core.policy import HealthThresholds
 from ..core.sessions import SessionError
 from ..core.tmpfs import read_mounts_checked
@@ -194,6 +196,31 @@ def _free_mib(path, mounts):
     return fs.f_bavail * fs.f_frsize // MIB
 
 
+def _frequency_gate(before, after, count):
+    """A cold CLI has no utilisation delta. Do not learn a baseline by launching a job."""
+    initial = max(before) if valid_clocks(before, count) else None
+    current = max(after) if valid_clocks(after, count) else None
+    report = {"initial_max_khz": initial, "max_khz": current, "cpu_count": count}
+    if initial is None or current is None:
+        return dict(report, state="unknown", reason="Frequência incompleta no Jupiter")
+    if min(initial, current) <= FLOOR_KHZ:
+        return dict(report, state="floor", reason=(
+            f"Frequência no piso do Jupiter ({min(initial, current) / 1000:.0f} MHz). "
+            "Adie a carga até a recuperação da CPU"))
+    return dict(report, state="clear")
+
+
+def _confirm_frequency(result):
+    """Check again before releasing the command. EOF leaves the child uncommitted."""
+    guard = result.get("frequency_guard")
+    if not guard:
+        return
+    count = guard["cpu_count"]
+    current = sysfs.cpu_frequencies(Path(paths.sys_root()), count)
+    if not valid_clocks(current, count) or max(current) <= FLOOR_KHZ:
+        raise SessionError("Frequência indisponível ou no piso ao iniciar a carga no Jupiter")
+
+
 def capacity(ram_mib, disk_mib, dest):
     """Measures on demand; a recommendation expires when a participant starts."""
     started = time.monotonic()
@@ -224,10 +251,10 @@ def _measure(ram_mib, disk_mib, dest, *, previous_counters=None, participant=Non
     if not Path(dest).is_dir():
         raise ValueError("Destino da carga deve ser um diretório existente")
     namespace = (root / "self/ns/pid").stat().st_ino
-    try:
-        deck = (Path(paths.sys_root()) / "class/dmi/id/product_name").read_text().strip() == "Jupiter"
-    except OSError:
-        deck = False
+    sys_root = Path(paths.sys_root())
+    deck = sysfs.is_jupiter(sys_root)
+    cpu_count = os.cpu_count() or 0
+    clocks = sysfs.cpu_frequencies(sys_root, cpu_count) if deck else None
     before = _swap(root) if previous_counters is None else previous_counters
     baseline, started = _cpu_start(root)
     time.sleep(1 if previous_counters is None else 2)
@@ -236,6 +263,13 @@ def _measure(ram_mib, disk_mib, dest, *, previous_counters=None, participant=Non
     after = _swap(root)
     unknown, wait = [], []
     thermal_history = None
+    frequency = None
+    if deck:
+        frequency = _frequency_gate(clocks, snapshot.cpu_frequency_khz, cpu_count)
+        if frequency["state"] == "unknown":
+            unknown.append(frequency["reason"])
+        elif frequency["state"] == "floor":
+            wait.append(frequency["reason"])
     previous = _previous(snapshot, namespace)
     occupied = previous is not None and previous["state"] in ("em execução", "membros após saída do líder")
     own_sid = None
@@ -292,8 +326,12 @@ def _measure(ram_mib, disk_mib, dest, *, previous_counters=None, participant=Non
             wait.append(f"Pico térmico recente de {peak:g} °C (limite {limit:g} °C)")
     tmp_root, reused = select_job_root(os.environ, mounts)
     storage_blocked = False
+    # Reading up to 1024 manifests while clock-limited costs more than the
+    # sampling interval. A refusal cannot launch. Always inspect before ready.
+    inspect_slots = frequency is None or frequency["state"] == "clear"
     try:
-        check_job_capacity(tmp_root, os.environ, mounts)
+        if inspect_slots:
+            check_job_capacity(tmp_root, os.environ, mounts)
     except JobTempCapacityError as exc:
         storage_blocked = True
         wait.insert(0, str(exc))
@@ -308,7 +346,8 @@ def _measure(ram_mib, disk_mib, dest, *, previous_counters=None, participant=Non
             "observed_mono": snapshot.mono, "ram_reserve_mib": reserve, "disk_available_mib": free,
             "ram_available_mib": available, "ram_required_mib": required,
             "temporary_root": str(tmp_root), "temporary_root_reused": reused,
-            "thermal_history": thermal_history,
+            "thermal_history": thermal_history, "frequency_guard": frequency,
+            "job_slots_checked": inspect_slots,
             "swap_pages": {"in": after[0] - before[0], "out": after[1] - before[1]}
             if all(b >= a for a, b in zip(before, after)) else None,
             "retry_after_s": RECHECK_S if (unknown or wait) and not storage_blocked else None}, after
@@ -426,6 +465,7 @@ def launch(args, argv, store):
             save_object(_state(), {"schema": 1, "boot_id": session.boot_id, "pid": child.pid,
                                    "starttime": session.starttime, "session_id": session.session_id,
                                    "namespace": result["namespace"]})
+            _confirm_frequency(result)
             if time.monotonic() - result["observed_mono"] > HealthThresholds().stale_after_s:
                 raise SessionError("A reserva demorou além da validade da amostra; comando preservado na origem")
             os.write(writer, b"1")

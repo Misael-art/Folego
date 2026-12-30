@@ -380,3 +380,63 @@ def test_checkpoint_rechecks_leader_pressure_and_two_windows(measured_host, tmp_
     monkeypatch.setattr(os, "getsid", lambda _: 999)
     with pytest.raises(ValueError, match="participante"):
         workload.checkpoint(SimpleNamespace())
+
+
+def _jupiter(tmp_path, monkeypatch, measured_host, start=400000, end=400000):
+    model = tmp_path / "sys/class/dmi/id/product_name"
+    model.parent.mkdir(parents=True)
+    model.write_text("Jupiter")
+    monkeypatch.setattr(workload.os, "cpu_count", lambda: 8)
+    for cpu in range(8):
+        path = tmp_path / f"sys/devices/system/cpu/cpu{cpu}/cpufreq/scaling_cur_freq"
+        path.parent.mkdir(parents=True)
+        if start:
+            path.write_text(str(start))
+    snap = replace(measured_host.collect(), cpu_count=8, temperature_c=66,
+                   cpu_frequency_khz=(end,) * 8 if end else None, cpu_busy_frac=None)
+    measured_host.collect = lambda: snap
+    return snap
+
+
+@pytest.mark.parametrize("initial,last,decision", [
+    (399990, 400000, "wait"), (1399900, 400000, "wait"), (400000, 1400000, "wait"),
+    (None, 1400000, "unknown"), (1400000, None, "unknown"), (1400000, 2800000, "ready")
+])
+def test_jupiter_capacity_checks_actual_clocks_without_gui_or_usage(
+        tmp_path, monkeypatch, measured_host, initial, last, decision):
+    _jupiter(tmp_path, monkeypatch, measured_host, initial, last)
+    result = workload.capacity(100, 10, tmp_path)
+    assert result["decision"] == decision
+    assert result["job_slots_checked"] is (decision == "ready")
+    assert result["frequency_guard"]["max_khz"] == last
+    assert result["frequency_guard"]["initial_max_khz"] == initial
+    if decision != "ready":
+        assert any("Frequência" in reason for reason in result["reasons"])
+
+
+def test_jupiter_floor_never_starts_or_prepares_a_reserved_job(tmp_path, monkeypatch, measured_host):
+    _jupiter(tmp_path, monkeypatch, measured_host)
+    monkeypatch.setattr(workload, "prepare_job_environment", lambda **kw: pytest.fail("job prepared"))
+    monkeypatch.setattr(workload.subprocess, "Popen", lambda *a, **kw: pytest.fail("child created"))
+    args = SimpleNamespace(ram_mib=1, disk_mib=0, destination=tmp_path, rechecks=0)
+    with pytest.raises(SessionError, match="Frequência"):
+        workload.launch(args, ["unused"], SessionRegistry())
+
+
+def test_incomplete_coverage_is_unknown_even_with_one_fast_cpu(tmp_path, monkeypatch, measured_host):
+    snap = _jupiter(tmp_path, monkeypatch, measured_host, 1400000, 1400000)
+    measured_host.collect = lambda: replace(snap, cpu_frequency_khz=(1400000,) * 7)
+    assert workload.capacity(100, 0, tmp_path)["decision"] == "unknown"
+
+
+def test_jupiter_last_moment_clock_check_and_expensive_work_deferred(
+        tmp_path, monkeypatch, measured_host):
+    _jupiter(tmp_path, monkeypatch, measured_host, 1400000, 1400000)
+    report = workload.capacity(100, 0, tmp_path)
+    assert report["decision"] == "ready"
+    workload._confirm_frequency(report)
+    monkeypatch.setattr(workload.sysfs, "cpu_frequencies", lambda *a: (400000,) * 8)
+    with pytest.raises(SessionError, match="Frequência"):
+        workload._confirm_frequency(report)
+    monkeypatch.setattr(workload, "check_job_capacity", lambda *a: pytest.fail("manifest scan"))
+    assert workload.capacity(100, 0, tmp_path)["decision"] == "wait"
