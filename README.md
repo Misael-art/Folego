@@ -613,6 +613,10 @@ padrão no GRUB depois de conferidos os módulos da Valve, a entrada do menu e
 o driver do disco no initramfs. A entrada anterior é preservada e o reinício
 fica a cargo do usuário.
 Instalar ou abrir o Fôlego nunca dispara essa operação.
+Depois de iniciar, consulte novamente o diagnóstico. A orientação considera
+o kernel em uso e a associação do driver. No JSON, `message` descreve a
+situação atual e `receipt.message` preserva o texto da operação original.
+A seleção registrada é histórica. A consulta simples não relê o GRUB.
 
 Ao observar a entrada na margem térmica, o gravador pode antecipar uma
 amostra, no máximo uma vez por minuto, sem ampliar as cotas. O gráfico

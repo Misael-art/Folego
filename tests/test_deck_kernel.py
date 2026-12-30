@@ -126,6 +126,68 @@ def test_explicit_one_use_request_installs_in_parallel_and_restores_after_boot(h
     assert action._read()["previous"][0]["id"] == plan["id"]
 
 
+@pytest.mark.parametrize("already_installed", [False, True])
+def test_status_after_boot_does_not_repeat_an_old_reboot_instruction(
+        host, monkeypatch, capsys, already_installed):
+    host.installed = already_installed
+    assert apply(host, action.propose(host)["id"])["ok"]
+    original = action._state().read_bytes()
+    assert "reinicie manualmente" in action.status(host)["message"]
+    host.release = NEW
+    monkeypatch.setattr(action, "read_boot_id", lambda: "04920212-57ad-4bd0-afa2-bd3ff077d8c6")
+    monkeypatch.setattr(action, "BigLinux", lambda: host)
+    assert cli.main(["deck-kernel", "status", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["driver"]["state"] == "active"
+    assert "já está em uso" in data["message"]
+    assert "reinicie" not in data["message"] and "não mudou" not in data["message"]
+    assert data["receipt"]["message"] == action.DONE
+    assert not data["pending"] and not data["can_plan"] and data["can_restore"]
+    assert action._state().read_bytes() == original and host.prompts == 1
+
+
+@pytest.mark.parametrize("running,driver_state", [(OLD, "missing"), (NEW, "unbound")])
+def test_boot_after_selection_keeps_kernel_and_driver_evidence_separate(
+        host, monkeypatch, running, driver_state):
+    assert apply(host, action.propose(host)["id"])["ok"]
+    monkeypatch.setattr(action, "read_boot_id", lambda: "04920212-57ad-4bd0-afa2-bd3ff077d8c6")
+    host.detect = lambda: Driver("Jupiter", running, driver_state, "Verifique o controlador.")
+    data = action.status(host)
+    assert data["driver"]["state"] == driver_state
+    assert "Verifique o controlador." in data["message"]
+    assert "reinicie" not in data["message"] and "não mudou" not in data["message"]
+    assert ("já está em uso" in data["message"]) == (running == NEW)
+    assert "GRUB" in data["message"]
+    assert not data["can_plan"] and host.prompts == 1
+
+
+def test_unknown_boot_does_not_repeat_advice_or_hide_pending_operation(host, monkeypatch):
+    assert apply(host, action.propose(host)["id"])["ok"]
+    monkeypatch.setattr(action, "read_boot_id", lambda: "")
+    assert "reinicie" not in action.status(host)["message"]
+    state = action._read()
+    state["receipt"]["state"] = "unknown"
+    action._save(state)
+    host.release = NEW
+    data = action.status(host)
+    assert action.WARNING in data["message"] and data["pending"]
+    assert not data["can_restore"] and not data["can_plan"]
+
+
+def test_status_tracks_a_confirmed_return_after_another_boot(host, monkeypatch):
+    assert apply(host, action.propose(host)["id"])["ok"]
+    host.release = NEW
+    assert apply(host, action.propose(host, restore=True)["id"])["ok"]
+    assert action.RETURNED in action.status(host)["message"]
+    monkeypatch.setattr(action, "read_boot_id", lambda: "04920212-57ad-4bd0-afa2-bd3ff077d8c6")
+    assert "outro kernel" in action.status(host)["message"]
+    host.release = OLD
+    data = action.status(host)
+    assert f"O kernel {OLD} já está em uso" in data["message"]
+    assert "driver está ativo" not in data["message"]
+    assert data["receipt"]["message"] == action.RETURNED and not data["can_restore"]
+
+
 def test_already_installed_without_reinstallation_and_manual_change_preserved(host):
     host.installed = True
     host.selected = SAVED

@@ -121,6 +121,28 @@ def _capacity(participant=False):
               "Aguarde margem comprovada de memória e temperatura no Deck.")
 
 
+def _status_notice(rec, driver):
+    """The receipt describes the transaction, not necessarily the current boot."""
+    if rec["state"] in PENDING:
+        return WARNING
+    if rec["state"] != "done":
+        return rec["message"]
+    request = _request(rec)
+    boot = read_boot_id()
+    if not boot or request.model != driver.model:
+        return "Operação concluída anteriormente. Confira a inicialização atual e o GRUB."
+    if boot == request.boot and driver.release == request.running:
+        return rec["message"]
+    expected = request.fallback if request.operation == "restore" else RELEASE
+    if driver.release != expected:
+        return (f"O sistema iniciou com outro kernel. A operação selecionou {expected}. "
+                "Confira qual entrada do GRUB foi usada.")
+    if request.operation != "restore" and driver.state == "active":
+        return (f"O kernel {expected} já está em uso e o driver está ativo. "
+                "Não é preciso reiniciar para ativá-lo.")
+    return f"O kernel {expected} já está em uso. Esta consulta não relê o padrão do GRUB."
+
+
 def status(host):
     driver = host.detect()
     state = _read()
@@ -131,7 +153,7 @@ def status(host):
     if selected:
         lines.append(f"Última seleção confirmada pelo Fôlego · {RELEASE}. Retorno · {selected['fallback']}.")
     if rec:
-        lines.append(f"Operação {rec['id']} · " + (WARNING if pending else rec["message"]))
+        lines.append(f"Operação {rec['id']} · " + _status_notice(rec, driver))
     if not enabled:
         lines.append(audit_profile.SUSPENDED)
     if driver.state == "missing" and not selected:
