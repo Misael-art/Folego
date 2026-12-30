@@ -2,18 +2,26 @@
 from dataclasses import dataclass
 import math
 from pathlib import Path
+import threading
+import time
 
 from . import sysfs
 from .snapshot import OK
 
 
 MAX_GAP_S = 15
+SLOW_S = .060
+_BUDGET_S = .120
+_IN_FLIGHT = threading.Lock()
 UNAVAILABLE = {
     "unbound": "controlador sem driver",
     "missing": "sensor ausente",
     "unknown": "leitura inconclusiva",
     "offline": "sem alimentação externa",
     "pending": "aguardando confirmação",
+    "unstable": "leituras divergentes",
+    "timeout": "controlador demorou a responder",
+    "deferred": "consulta adiada para proteger o host",
 }
 
 
@@ -39,7 +47,7 @@ def valid_pd(pd, online):
     if state != "confirmed":
         return (state in UNAVAILABLE and len(pd) == 1
                 and (state != "offline" or online is False)
-                and (state != "pending" or online is True))
+                and (state not in ("pending", "unstable") or online is True))
     mv, ma = pd.get("voltage_mv"), pd.get("current_ma")
     if (online is not True or not _valid_pair(mv, ma)
             or type(pd.get("power_w")) not in (int, float)
@@ -138,16 +146,18 @@ def _contract(board):
     return tuple(readings) if _valid_pair(*readings) else None
 
 
-def read_channels(root: Path, online: bool | None) -> Channels:
+def read_channels(root: Path, online: bool | None, *, deadline: float) -> Channels:
     """One bounded discovery for both channels. Check origin across hotplug."""
     board, name, status = sysfs.deck_board(root)
     if board is None:
         return Channels(status)
     try:
         identity = _identity(root, board)
+        if time.monotonic() >= deadline:
+            return Channels("timeout")
         rpm, sensor, status = sysfs.deck_fan(board, name)
         pair = None
-        if online is True:
+        if online is True and time.monotonic() < deadline:
             try:
                 pair = _contract(board)
             except (ValueError, OSError):
@@ -159,9 +169,89 @@ def read_channels(root: Path, online: bool | None) -> Channels:
     return Channels("unknown")
 
 
+class ControllerProbe:
+    """No autonomous polling. At most one optional EC read in this process.
+
+    A timed-out sysfs read may still be in the kernel. Only its own thread can
+    release the slot. No cancellation, queued work or replay on the next poll.
+    """
+    def __init__(self):
+        self._boot = None
+        self._failed = 0
+        self._delay = self._retry = 0
+
+    def _backoff(self, now):
+        self._delay = min(60, self._delay * 2 or 10)
+        self._retry = now + self._delay
+
+    def poll(self, root, online, *, boot, now):
+        if boot != self._boot:
+            self._boot = boot
+            self._failed = 0
+            self._delay = self._retry = 0
+        ec = root / "bus/platform/devices/VLV0100:00"
+        try:
+            ec.stat()
+        except FileNotFoundError:
+            return Channels("missing")
+        except OSError:
+            return Channels("unknown")
+        try:
+            (ec / "driver").lstat()
+        except FileNotFoundError:
+            return Channels("unbound")
+        except OSError:
+            return Channels("unknown")
+        if now < self._retry:
+            return Channels("deferred")
+        if not _IN_FLIGHT.acquire(blocking=False):
+            self._backoff(now)
+            return Channels("deferred")
+
+        result = []
+        deadline = time.monotonic() + _BUDGET_S
+
+        def read():
+            try:
+                started = time.monotonic()
+                if started < deadline:
+                    item = read_channels(root, online, deadline=deadline)
+                    finished = time.monotonic()
+                    if finished <= deadline:
+                        result.append((item, finished - started))
+            except (OSError, ValueError, RuntimeError):
+                pass
+            finally:
+                _IN_FLIGHT.release()
+
+        try:
+            worker = threading.Thread(target=read, name="folego-ec", daemon=True)
+            worker.start()
+        except (RuntimeError, OSError):
+            _IN_FLIGHT.release()
+            self._backoff(now)
+            return Channels("unknown")
+        worker.join(max(0, deadline - time.monotonic()))
+        if worker.is_alive() or not result:
+            self._backoff(now)
+            return Channels("timeout")
+        sample, duration = result[0]
+        # A good fan or contract still deserves normal service when only the
+        # other channel is unavailable. A driver-reported fault is evidence.
+        useful = sample.fan_status in ("measured", "fault") or sample.pair is not None
+        self._failed = 0 if useful else min(3, self._failed + 1)
+        if duration >= SLOW_S or self._failed >= 3:
+            self._backoff(now)
+        else:
+            self._delay = self._retry = 0
+        return sample
+
+
 class DeckSensors:
     """Observe, never control. A break invalidates both windows independently."""
     def __init__(self):
+        self.probe = ControllerProbe()
+        self._changes = 0
         self._context = self._candidate = self._confirmed = self._last = None
         self._confirmed_at = self._zero_since = 0.0
         self._thermal = None
@@ -173,6 +263,7 @@ class DeckSensors:
                  and sample.identity is not None)
         if not known or context != self._context or not consecutive(self._last, now, wall):
             self._confirmed = self._candidate = self._thermal = None
+            self._changes = 0
         self._context, self._last = context, (now, wall)
         thermal = sample.sensor, sensor, passive, critical
         if (known and hot_zero(sample.fan_status, sample.rpm, sample.sensor, sensor,
@@ -190,11 +281,15 @@ class DeckSensors:
     def _power(self, sample, known, now, online):
         if not known or online is not True or sample.pair is None:
             self._confirmed = self._candidate = None
-            state = sample.fan_status if sample.fan_status in ("unbound", "missing") else "unknown"
+            self._changes = 0
+            shared = ("unbound", "missing", "timeout", "deferred")
+            state = sample.fan_status if sample.fan_status in shared else "unknown"
             return {"state": "offline" if online is False else state}
         if sample.pair != self._candidate:
+            self._changes = min(self._changes + 1, 3)
             self._candidate = sample.pair
-            return {"state": "pending"}
+            return {"state": "unstable" if self._changes >= 3 else "pending"}
+        self._changes = 0
         mv, ma = sample.pair
         result = {"state": "confirmed", "voltage_mv": mv, "current_ma": ma,
                   "power_w": mv * ma / 1_000_000}

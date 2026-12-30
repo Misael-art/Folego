@@ -13,7 +13,7 @@ from typing import Callable
 from .. import paths
 from . import procfs, sysfs, tmpfs as tmpfs_read
 from .cpu_frequency import FrequencyTracker
-from .deck_sensors import DeckSensors, read_channels
+from .deck_sensors import DeckSensors
 from .snapshot import (AppRSS, CpuTimes, ERROR, MISSING, OK, PARTIAL,
                        ProcInfo, Snapshot, SourceQuality)
 
@@ -154,7 +154,7 @@ class MetricsCollector:
         if jupiter:
             if self._deck is None:
                 self._deck = DeckSensors()
-            channels = read_channels(self._sys(), online)
+            channels = self._deck.probe.poll(self._sys(), online, boot=boot_id, now=started)
             fan_rpm, fan_sensor, fan_status = channels.rpm, channels.sensor, channels.fan_status
         else:
             self._deck = None

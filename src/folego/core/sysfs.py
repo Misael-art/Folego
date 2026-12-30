@@ -228,8 +228,11 @@ def deck_fan(board: Path, name: str) -> tuple[int | None, str, str]:
             return None, source, "fault"
         if fault not in (None, "0"):
             return None, source, "unknown"
-        rpm = _battery_int(board / "fan1_input", maximum=100_000)
-        return rpm, source, "measured" if rpm is not None else "unknown"
+        raw = (board / "fan1_input").read_text().strip()
+        if not raw.isascii() or not raw.isdigit() or len(raw) > 6:
+            return None, source, "unknown"
+        rpm = int(raw)
+        return (rpm, source, "measured") if rpm <= 100_000 else (None, source, "unknown")
     except (ValueError, OSError):
         return None, source, "unknown"
 

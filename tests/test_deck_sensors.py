@@ -148,3 +148,89 @@ def test_deck_hot_zero_requires_repeated_tachometer_and_an_identified_limit(tmp_
     _put(board, fan1_input=900)
     for t in (95, 100, 105):
         assert not sample(t).zero_hot
+
+
+def test_slow_controller_never_stalls_a_poll_or_replays_its_answer(tmp_path, monkeypatch):
+    from threading import Event
+    from folego.core import deck_sensors as ec
+    board, sample = _deck(tmp_path)
+    original = ec.read_channels
+    started, release = Event(), Event()
+    calls = []
+
+    def blocked(*args, **kwargs):
+        calls.append(1)
+        started.set()
+        release.wait(3)
+        return ec.Channels("measured", 9876, "late", ("old",), (15000, 3000))
+
+    monkeypatch.setattr(ec, "read_channels", blocked)
+    try:
+        first = sample(10)
+        assert first.fan_status == "timeout" and first.usb_pd == {"state": "timeout"}
+        assert started.is_set() and first.fan_rpm is None
+        for t in (15, 20, 25):
+            reading = sample(t)
+            assert reading.fan_status == "deferred" and reading.usb_pd == {"state": "deferred"}
+            assert reading.external_power_online is True and reading.fan_rpm is None
+        assert ec.ControllerProbe().poll(tmp_path, True, boot=BOOT, now=50).fan_status == "deferred"
+        assert calls == [1]
+    finally:
+        release.set()
+        assert ec._IN_FLIGHT.acquire(timeout=2)
+        ec._IN_FLIGHT.release()
+    monkeypatch.setattr(ec, "read_channels", original)
+    assert sample(30).fan_rpm is None  # the controller has replied but backoff is active
+    assert sample(100).usb_pd == {"state": "pending"}
+    fresh = sample(105)
+    assert fresh.fan_rpm == 2345 and fresh.usb_pd["power_w"] == 27
+
+
+def test_backoff_is_capped_and_never_queries_an_unbound_ec(tmp_path, monkeypatch):
+    from folego.core import deck_sensors as ec
+    board, sample = _deck(tmp_path)
+    calls = []
+
+    def read(*args, **kwargs):
+        calls.append(1)
+        return ec.Channels("measured", 3100, "fan", ("ok",), (9000, 3000))
+
+    monkeypatch.setattr(ec, "read_channels", read)
+    monkeypatch.setattr(ec, "SLOW_S", 0)
+    for t in (10, 20, 40, 80, 140, 200):
+        assert sample(t).fan_rpm == 3100
+        reading = sample(t + 5)
+        assert reading.usb_pd == {"state": "deferred"} and reading.fan_rpm is None
+    assert len(calls) == 6
+    (board.joinpath("device").resolve().parent / "driver").rmdir()
+    assert sample(270).fan_status == "unbound" and len(calls) == 6
+
+
+def test_unstable_contract_malformed_rpm_and_wall_jump_break_evidence(tmp_path):
+    from folego.core.deck_sensors import DeckSensors, Channels
+    board, sample = _deck(tmp_path)
+    _put(board, fan1_input="3_100")
+    assert sample(10).fan_status == "unknown"
+    assert sample(15).usb_pd["power_w"] == 27
+    for t, v in ((20, 15000), (25, 9000), (30, 15000)):
+        _put(board, in0_input=v)
+        s = sample(t)
+    assert s.usb_pd == {"state": "unstable"}
+    assert sample(35).usb_pd["power_w"] == 45
+    tracker = DeckSensors()
+    ch = Channels("measured", 0, "fan1", ("ec",), (9000, 3000))
+    for mono, wall in ((10, 1000), (15, 1005), (20, 1050)):
+        pd, hot = tracker.observe(ch, now=mono, wall=wall, online=True, boot=BOOT, sensor="acpitz",
+                                  temperature=94, passive=100, critical=105)
+    assert not hot and pd == {"state": "pending"}
+
+
+def test_repeated_controller_failures_back_off_independently_of_fan_fault(tmp_path):
+    board, sample = _deck(tmp_path)
+    _put(board, fan1_input="?", curr1_input="?")
+    for t in (10, 15, 20):
+        assert sample(t).usb_pd == {"state": "unknown"}
+    assert sample(25).fan_status == "deferred"
+    _put(board, fan1_fault=1)
+    for t in (30, 35, 40, 45, 50):
+        assert sample(t).fan_status == "fault"

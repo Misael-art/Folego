@@ -138,8 +138,9 @@ def _fan_text(row):
         return "RPM indisponível · controlador do Deck sem driver associado"
     if status == "missing":
         return "RPM indisponível · sensor do Deck ausente no sistema"
-    if status == "unknown":
-        return "RPM indisponível · leitura inconclusiva"
+    if status in ("unknown", "timeout", "deferred"):
+        from .deck_sensors import UNAVAILABLE
+        return "RPM indisponível · " + UNAVAILABLE[status]
     return "RPM indisponível"
 
 
