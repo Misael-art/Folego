@@ -113,6 +113,7 @@ def test_deck_markers_link_nearby_events_in_both_directions():
     assert low.pd_watts is None and "sem driver" in low.pd_label
     notes = list(correlations(points))
     assert len(notes) == 3
+    assert not list(correlations([low, lost, fault]))  # onset already outside the window
     assert all("400 MHz" in m.label and m.at == low.at for m in notes)
     assert "USB-C" in notes[0].label and "5 s antes" in notes[0].label
     assert "Fonte desconectada" in notes[1].label and "5 s depois" in notes[1].label
@@ -137,3 +138,20 @@ def test_deck_marks_fault_and_repeated_heat_once_and_ignores_bad_contract():
     equal = live_point(_deck_sample(40, pd={**_CHANGED, "voltage_mv": 18000,
                                            "current_ma": 2500, "power_w": 45}))
     assert "15 V" in equal.flags[0] and "18 V" in equal.flags[0]
+
+
+def test_graph_keeps_battery_magnitudes_separate_from_the_supply():
+    from folego.core.snapshot import BatteryInfo
+    from test_host_timeline import _CHANGED, _deck_sample
+    sample = _deck_sample(100, pd=_CHANGED)
+    battery = BatteryInfo(88, "Discharging", voltage_uv=8_100_000, current_ua=1_000_000)
+    measured = replace(sample, battery=battery, sources=sample.sources + (SourceQuality("battery", OK),))
+    p = live_point(measured)
+    assert p.battery_status == "Discharging" and p.online and p.battery == 88
+    assert p.battery_amps == 1 and p.battery_volts == 8.1
+    assert p.battery_watts is None and p.pd_watts == 27
+    p = live_point(replace(measured, battery=replace(battery, power_uw=8_200_000)))
+    assert p.battery_watts == 8.2 and p.pd_watts == 27
+    p = live_point(replace(sample, battery=battery))
+    assert p.battery is p.battery_amps is p.battery_volts is p.battery_watts is None
+    assert not p.battery_status and p.pd_watts == 27

@@ -62,6 +62,11 @@ class DiagnosticDialog(QDialog):
         for text, seconds in (("15 minutos", 900), ("1 hora", 3600), ("2 horas", 7200),
                               ("Tudo disponível", 0)):
             self.period.addItem(text, seconds)
+        self.view = _combo("Escolher sinais do gráfico")
+        self.view.addItem("Visão geral", "overview")
+        self.view.addItem("Refrigeração", "cooling")
+        self.view.addItem("USB-C e bateria", "power")
+        self.view.setMinimumContentsLength(14)
         self.events = _combo("Registros críticos e marcadores")
         self.events.setToolTip("Escolha um registro para ver cinco minutos antes e depois, na mesma inicialização.")
         self.reload = QPushButton("Atualizar")
@@ -75,15 +80,14 @@ class DiagnosticDialog(QDialog):
         self.details = _line("Valores da leitura em foco")
         self.hint = _line("Como interpretar o gráfico")
         self.hint.setObjectName("quality")
-        self.hint.setText("Com 8 CPUs lógicas, usamos a segunda maior frequência. Pontos grandes indicam "
-                          "frequência baixa ou calor. Fundo destacado na CPU indica espera liberada. "
-                          "Clique ou use ← → para consultar.")
+        self._view()
         layout = QVBoxLayout(self)
         first, second = QHBoxLayout(), QHBoxLayout()
         first.addWidget(self.boots, 2)
         first.addWidget(self.period, 1)
         first.addWidget(self.reload)
         first.addWidget(self.back)
+        second.addWidget(self.view)
         second.addWidget(self.events, 1)
         second.addWidget(close)
         layout.addLayout(first)
@@ -96,9 +100,23 @@ class DiagnosticDialog(QDialog):
         self.boots.currentIndexChanged.connect(self._switch)
         self.period.currentIndexChanged.connect(self._period)
         self.events.currentIndexChanged.connect(self._select)
+        self.view.currentIndexChanged.connect(self._view)
         self.reload.clicked.connect(self._load)
         self.back.clicked.connect(self._toggle)
         close.clicked.connect(self.reject)
+
+    def _view(self):
+        # A view switch must also respect a frozen plot and the keyboard cursor.
+        mode = self.view.currentData()
+        self.plot.set_mode(mode)
+        self.hint.setText({
+            "overview": ("Em 8 CPUs lógicas, usamos a segunda maior frequência. Pontos grandes indicam "
+                         "CPU baixa ou calor. Fundo destacado indica espera liberada. Clique ou use ← →."),
+            "cooling": ("Traços no topo indicam falha do sensor. 0 RPM sob calor persistente pede atenção. "
+                        "A proximidade dos eventos no tempo não comprova a causa. Clique ou use ← →."),
+            "power": ("USB-C mostra a potência negociada. O consumo pode variar. A carga e os valores "
+                      "da bateria vêm de outro sensor. Clique ou use ← → para consultar."),
+        }[mode])
 
     def display(self, snapshot, boots, *, event=None, issue=""):
         active = _boot(snapshot.boot_id) if snapshot else None
@@ -264,6 +282,8 @@ class DiagnosticDialog(QDialog):
                     self.events.addItem(f"{clock(m.at, '%d/%m %H:%M:%S')}  ·  {m.label}", m)
         with QSignalBlocker(self.events):
             self.events.setCurrentIndex(choices.index(self._marker)+1 if self._marker else 0)
+        self.events.setToolTip(self.events.currentText() if self._marker else
+                               "Escolha um registro para ver cinco minutos antes e depois.")
         self.events.setEnabled(bool(choices) and not self._loading)
         self.back.setText("Fixar gráfico" if live else "Voltar ao vivo")
         self.back.setEnabled(not self._loading and (not live or bool(points)))

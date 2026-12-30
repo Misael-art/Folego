@@ -32,6 +32,10 @@ class Point:
     renegotiated: bool = False
     fan_status: str = ""
     zero_hot: bool = False
+    battery_status: str = ""
+    battery_volts: float | None = None
+    battery_amps: float | None = None
+    battery_watts: float | None = None
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -89,6 +93,18 @@ def point(row, boot):
     if "external_power" in issues or type(online) is not bool:
         online = None
     battery = None if "battery" in issues else _number(row.get("battery_percent"), 0, 100)
+    # Keep the direction reported by the battery, and measured magnitudes only.
+    # Many packs have current_now but no power_now. Neither is the USB contract.
+    battery_status = row.get("battery_status")
+    if battery is None or battery_status not in ("Charging", "Discharging", "Full", "Not charging"):
+        battery_status = ""
+
+    def measured(key, low, high):
+        value = row.get(key)
+        if battery_status and type(value) is int and low <= value <= high:
+            return value / 1_000_000
+        return None
+
     rpm = row.get("fan_rpm")
     if row.get("fan_status") != "measured" or type(rpm) is not int or not 0 <= rpm <= 100_000:
         rpm = None
@@ -134,7 +150,10 @@ def point(row, boot):
                  tuple(flags), boot=boot, floor=floor, pd_watts=pd_watts,
                  pd_label=pd_label, renegotiated=changed,
                  fan_status=row.get("fan_status") if isinstance(row.get("fan_status"), str) else "",
-                 zero_hot=zero_hot)
+                 zero_hot=zero_hot, battery_status=battery_status,
+                 battery_volts=measured("battery_voltage_uv", 100_000, 100_000_000),
+                 battery_amps=measured("battery_current_ua", 0, 100_000_000),
+                 battery_watts=measured("battery_power_uw", 0, 1_000_000_000))
 
 
 def markers(points):
@@ -197,7 +216,8 @@ def correlations(points):
             continue
         if drop and p.mono_ns - drop.mono_ns > 30_000_000_000:
             drop = None
-        if p.floor and (not previous or not previous.floor):
+        # A window which starts at the floor cannot date the beginning of a drop.
+        if p.floor and previous and not previous.floor and previous.mhz > FLOOR_KHZ / 1000:
             drop = p
         for label in _edges(previous, p):
             recent[label] = p

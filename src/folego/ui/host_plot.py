@@ -7,6 +7,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
+from ..core.deck_sensors import UNAVAILABLE
 from ..core.diagnostic_graph import adjacent
 from .theme import TOKENS, on_theme_change
 
@@ -22,21 +23,64 @@ def number(value, unit, digits=0):
     return f"{value:.{digits}f}{gap}{unit}".replace(".", ",")
 
 
-def detail(p):
-    """A cached APU frame must not be displayed as a current observation."""
+def detail(p, mode="overview"):
+    """Label magnitudes by source. Neither a battery nor an APU measures USB input."""
     source = "ACPI" if p.sensor == "acpitz" else p.sensor or "Sensor"
-    power = {True: "Fonte", False: "Bateria", None: "Alimentação desconhecida"}[p.online]
-    if p.battery is not None:
-        power += f" {p.battery:g}%"
+    online = {True: "Fonte conectada", False: "Sem fonte", None: "Fonte desconhecida"}[p.online]
+    parts = [clock(p.at, "%d/%m %H:%M:%S"), online, f"CPU {number(p.mhz, 'MHz')} ({number(p.busy, '%')})"]
+    if mode == "power":
+        parts.append(p.pd_label or "USB-C sem registro")
+        status = {"Charging": "carregando", "Discharging": "descarregando",
+                  "Full": "cheia", "Not charging": "sem carregar"}.get(p.battery_status, "")
+        pack = ["Bateria", number(p.battery, "%"), status]
+        for value, unit in ((p.battery_volts, "V"), (p.battery_amps, "A"), (p.battery_watts, "W")):
+            if value is not None:
+                pack.append(number(value, unit, 2))
+        parts.append(" ".join(filter(None, pack)))
+    else:
+        parts.append(f"{source} {number(p.temperature, '°C', 1)}")
+        if p.rpm is not None:
+            parts.append(f"Ventoinha {number(p.rpm, 'RPM')}")
+        elif p.fan_status != "fault":
+            reason = UNAVAILABLE.get(p.fan_status) if mode == "cooling" else None
+            parts.append(f"RPM · {reason}" if reason else "RPM indisponível")
+        if mode == "overview":
+            parts.extend((f"GPU {number(p.gpu_mhz, 'MHz')}", f"APU {number(p.watts, 'W', 2)}"))
+            if p.apu_age:
+                parts.append(f"Leitura da APU há {number(p.apu_age, 's', 1)}")
+        if p.battery is not None:
+            parts.append(f"Bateria {p.battery:g}%")
     guard = {"hold": "Proteção em espera", "recovering": "Recuperação em observação",
              "clear": "Espera liberada"}.get(p.guard)
-    return "  ·  ".join((clock(p.at, "%d/%m %H:%M:%S"), power,
-                         f"{source} {number(p.temperature, '°C', 1)}",
-                         f"CPU {number(p.mhz, 'MHz')} ({number(p.busy, '%')})",
-                         f"GPU {number(p.gpu_mhz, 'MHz')}", f"APU {number(p.watts, 'W', 2)}",
-                         f"Ventoinha {number(p.rpm, 'RPM')}" if p.rpm is not None else "RPM indisponível",
-                         *([f"Leitura da APU há {number(p.apu_age, 's', 1)}"] if p.apu_age else ()),
-                         *((guard,) if guard else ()), *p.flags))
+    if guard:
+        parts.append(guard)
+    parts.extend(flag for flag in p.flags if mode != "power" or not flag.startswith("USB-C renegociada"))
+    return "  ·  ".join(parts)
+
+
+def _tracks(samples, mode):
+    def ceiling(field, step, minimum):
+        peak = max((getattr(p, field) or 0 for p in samples), default=0)
+        return max(minimum, math.ceil(peak / step) * step)
+
+    yield "CPU", "mhz", "MHz", 0, ceiling("mhz", 500, 1000), TOKENS.accent
+    if mode == "power":
+        yield "USB-C (PD)", "pd_watts", "W", 0, ceiling("pd_watts", 5, 10), TOKENS.ok
+        yield "Carga", "battery", "%", 0, 100, TOKENS.muted
+        return
+    temperatures = [p.temperature for p in samples if p.temperature is not None]
+    floor = math.floor(min(temperatures, default=40) / 10)*10 - 10
+    ceil = max(floor+30, math.ceil(max(temperatures, default=60)/10)*10+5)
+    yield "Temperatura", "temperature", "°C", floor, ceil, TOKENS.ok
+    if mode == "cooling":
+        yield "Ventoinha", "rpm", "RPM", 0, ceiling("rpm", 500, 1000), TOKENS.muted
+    else:
+        yield "Uso da CPU", "busy", "%", 0, 100, TOKENS.muted
+
+
+def _warning(field, sample):
+    return ((field == "mhz" and sample.low) or (field == "temperature" and sample.hot)
+            or (field == "rpm" and (sample.zero_hot or sample.fan_status == "fault")))
 
 
 class HostPlot(QWidget):
@@ -48,12 +92,17 @@ class HostPlot(QWidget):
         super().__init__(parent)
         self.setMinimumSize(340, 252)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setAccessibleName("Frequência, temperatura, uso da CPU e alimentação ao longo do tempo")
+        self.mode = "overview"
+        self.setAccessibleName("CPU, temperatura, ventoinha, USB-C e bateria ao longo do tempo")
         self.setToolTip("Clique para consultar uma leitura. Use ← e → para navegar e End para voltar à última.")
         self.samples = ()
         self.cursor = self.marker = None
         self.start, self.end = 0, 1
         on_theme_change(self, self.update)
+
+    def set_mode(self, mode):
+        self.mode = mode
+        self._describe()
 
     def set_data(self, samples, start, end, marker=None):
         self.samples = samples
@@ -77,7 +126,7 @@ class HostPlot(QWidget):
         if sample is None:
             text = "Não há leituras comprovadas neste intervalo."
         else:
-            text = detail(sample)
+            text = detail(sample, self.mode)
             if self.marker and not self.cursor:
                 text = "Leitura mais próxima  ·  " + text
         self.setAccessibleDescription(text)
@@ -138,15 +187,7 @@ class HostPlot(QWidget):
         nums = qp.font()
         nums.setBold(True)
         nums.setPointSizeF(max(12, base_font.pointSizeF() + 3))
-        freq = max((p.mhz or 0 for p in self.samples), default=0)
-        temperatures = [p.temperature for p in self.samples if p.temperature is not None]
-        floor = math.floor(min(temperatures, default=40) / 10)*10 - 10
-        ceil = max(floor+30, math.ceil(max(temperatures, default=60)/10)*10+5)
-        for i, (name, field, unit, low, high, ink) in enumerate((
-            ("CPU", "mhz", "MHz", 0, max(1000, math.ceil(freq/500)*500), TOKENS.accent),
-            ("Temperatura", "temperature", "°C", floor, ceil, TOKENS.ok),
-            ("Uso da CPU", "busy", "%", 0, 100, TOKENS.muted),
-        )):
+        for i, (name, field, unit, low, high, ink) in enumerate(_tracks(self.samples, self.mode)):
             top, bottom = 10 + step*i, step*(i+1)-7
             if field == "mhz":
                 # The guard is an observation, never a statement about free
@@ -160,9 +201,12 @@ class HostPlot(QWidget):
             qp.setPen(QColor(TOKENS.muted))
             qp.drawText(QPointF(12, top+line_height), name)
             qp.setFont(nums)
-            warning = (field == "mhz" and sample.low) or (field == "temperature" and sample.hot)
-            qp.setPen(QColor(TOKENS.danger if warning else TOKENS.text))
-            qp.drawText(QPointF(12, top+line_height*2+3), number(getattr(sample, field), unit))
+            qp.setPen(QColor(TOKENS.danger if _warning(field, sample) else TOKENS.text))
+            value = getattr(sample, field)
+            label = number(value, unit, 1 if unit == "W" else 0)
+            if qp.fontMetrics().horizontalAdvance(label) > left - 52:
+                qp.setFont(base_font)
+            qp.drawText(QPointF(12, top+line_height*2+3), label)
             qp.setFont(base_font)
             for y, value in ((top, high), (bottom, low)):
                 qp.setPen(QColor(TOKENS.border))
@@ -174,9 +218,18 @@ class HostPlot(QWidget):
             for x, p in zip(xs, self.samples):
                 value = getattr(p, field)
                 if value is not None:
-                    alert = (field == "mhz" and p.low) or (field == "temperature" and p.hot)
-                    dots = alerts if alert else points
+                    dots = alerts if _warning(field, p) else points
                     dots.append(QPointF(x, bottom - (bottom-top)*(value-low)/(high-low)))
+                elif field == "rpm" and p.fan_status == "fault":
+                    # An explicit EC fault is a tick, never a fictitious zero.
+                    qp.setPen(QPen(QColor(TOKENS.danger), 2))
+                    qp.drawLine(QPointF(x, top), QPointF(x, top+8))
+            if not points and not alerts:
+                qp.setPen(QColor(TOKENS.muted))
+                message = {"rpm": "Sem leitura de RPM", "pd_watts": "Sem contrato USB-C confirmado"}.get(
+                    field, "Sem leitura")
+                qp.drawText(QRectF(left, top, right-left, bottom-top), Qt.AlignmentFlag.AlignCenter,
+                            qp.fontMetrics().elidedText(message, Qt.TextElideMode.ElideRight, int(right-left)))
             for dots, color, width in ((points, ink, 4), (alerts, TOKENS.danger, 6)):
                 if dots:
                     qp.setPen(QPen(QColor(color), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))

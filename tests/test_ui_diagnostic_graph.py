@@ -167,3 +167,49 @@ def test_diagnostic_routes_and_freshness(qapp, fake_home, monkeypatch):
     finally:
         win.quit()
         qapp.processEvents()
+
+
+def test_deck_views_keep_cursor_frozen_data_and_one_history_request(qapp):
+    from folego.core.snapshot import BatteryInfo, OK, SourceQuality
+    from folego.ui.host_plot import _tracks
+    from test_host_timeline import _CHANGED, _deck_sample
+
+    calls = []
+    def read(boot, **kwargs):
+        calls.append(boot)
+        return History(boot, (), (), ())
+
+    dialog = DiagnosticDialog(reader=read)
+    try:
+        one = _deck_sample(10, pd=_CHANGED)
+        one = replace(one, battery=BatteryInfo(87, "Charging", voltage_uv=8_120_000),
+                      sources=one.sources + (SourceQuality("battery", OK),))
+        dialog.resize(720, 510)
+        dialog.display(one, [])
+        _wait(lambda: not dialog._loading)
+        dialog.observe(_deck_sample(15, khz=400000))
+        assert any("5 s antes" in dialog.events.itemText(i) for i in range(dialog.events.count()))
+        dialog.back.click()
+        QTest.keyClick(dialog.plot, Qt.Key.Key_Home)
+        cursor = dialog.plot.cursor
+        for mode, expected in (("cooling", ["mhz", "temperature", "rpm"]),
+                               ("power", ["mhz", "pd_watts", "battery"])):
+            dialog.view.setCurrentIndex(dialog.view.findData(mode))
+            dialog.observe(_deck_sample(20))
+            qapp.processEvents()
+            assert dialog._held and dialog.plot.cursor is cursor and len(dialog.plot.samples) == 2
+            assert [item[1] for item in _tracks(dialog.plot.samples, dialog.plot.mode)] == expected
+            assert not dialog.plot.grab().isNull()
+            assert dialog.height() <= 560 and dialog.width() <= 720
+            assert dialog.details.text() == dialog.plot.accessibleDescription()
+            if mode == "cooling":
+                assert "2800 RPM" in dialog.details.text()
+            else:
+                assert "45 → 27 W negociados" in dialog.details.text()
+                assert "87% carregando 8,12 V" in dialog.details.text()
+        QTest.keyClick(dialog.plot, Qt.Key.Key_End)
+        assert "sem driver" in dialog.details.text() and "27 W" not in dialog.details.text()
+        dialog.back.click()
+        assert len(dialog.plot.samples) == 3 and calls == [BOOT]
+    finally:
+        dialog.stop()
