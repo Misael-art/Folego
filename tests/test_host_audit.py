@@ -256,6 +256,39 @@ def test_continuous_history_records_outside_the_auditor_without_allowing_auditor
     assert audit_profile.history_status()["ok"] is False and not audit_profile.records()
 
 
+def test_deck_defers_costly_inventories_but_keeps_samples_incidents_and_baselines(monkeypatch):
+    assert audit_profile.configure_history(True)["ok"]
+    calls, journal = [], []
+    def inventory(*args, **kwargs):
+        calls.append(1)
+        return {"state": str(len(calls))}
+    for name in ("_mounts", "_disks", "_disk_capacity", "_packages", "_flatpak", "_services", "_system"):
+        monkeypatch.setattr(audit, name, inventory)
+    def observe(*a, **kw):
+        journal.append(kw["crash"])
+        return [], ""
+    monkeypatch.setattr(audit, "_journal", observe)
+    monkeypatch.setattr(audit, "_record_boot", lambda *_: None)
+    recorder = audit.HostAuditRecorder()
+    recorder.record(_snapshot(100))
+    count = len(calls)
+    assert count > 5
+    for i, state in enumerate(("hold", "recovering", "hold")):
+        recorder.record(replace(_snapshot(160+i*60), jupiter=True, recovery_guard={"state": state}))
+    assert len(calls) == count and journal == [True, False] * 4
+    report = audit.history(source="metrics")
+    assert len(report["events"]) == 4
+    assert report["quality"] == "partial" and report["sources"]["packages"]["confirmed"]
+    assert report["events"][-1]["data"]["agent_scopes_partial"]
+    assert "enabled-system" in report["events"][-1]["data"]["deferred_inventories"]
+    recorder.record(replace(_snapshot(340), jupiter=True, recovery_guard={"state": "clear"}))
+    assert not recorder.error and len(calls) == count * 2
+    events = audit.history(source="packages")["events"]
+    assert [e["kind"] for e in events] == ["baseline", "source", "changed", "source"]
+    assert events[1]["data"]["quality"] == "partial" and events[3]["data"]["quality"] == "ok"
+    assert events[2]["data"]["before"] != events[2]["data"]["after"]
+
+
 def test_marker_episode_and_hourly_keep_boot_and_window(monkeypatch):
     assert audit_profile.configure_history(True)["ok"]
     monkeypatch.setattr(audit, "read_boot_id", lambda: BOOT)

@@ -13,7 +13,7 @@ from typing import Callable
 from .. import paths
 from . import procfs, sysfs, tmpfs as tmpfs_read
 from .apu import ApuProbe
-from .cpu_frequency import FrequencyTracker
+from .cpu_frequency import FrequencyTracker, jupiter_floor
 from .deck_sensors import DeckSensors, supply_identity
 from .snapshot import (AppRSS, CpuTimes, ERROR, MISSING, OK, PARTIAL,
                        ProcInfo, Snapshot, SourceQuality)
@@ -51,6 +51,7 @@ class MetricsCollector:
     adaptive: bool = False
     _last_inventory: float = field(default=-float("inf"), init=False, repr=False)
     _slow_inventories: int = field(default=0, init=False, repr=False)
+    _floor_until: float = field(default=-float("inf"), init=False, repr=False)
     _frequency: FrequencyTracker = field(default_factory=FrequencyTracker, init=False, repr=False)
     _deck: DeckSensors | None = field(default=None, init=False, repr=False)
     _apu: ApuProbe | None = field(default=None, init=False, repr=False)
@@ -173,6 +174,8 @@ class MetricsCollector:
         cpu_count = self.cpu_count or os.cpu_count() or 1
         frequencies = sysfs.cpu_frequencies(self._sys(), cpu_count)
         finished = self.clock()
+        if self.adaptive and jupiter and jupiter_floor(frequencies):
+            self._floor_until = finished + 40
         wall = self.wall_clock()
         usb_pd, zero_hot = None, False
         if jupiter:
@@ -244,7 +247,8 @@ class MetricsCollector:
         )
 
     def _inventory(self, root, now, add, errors):
-        if self.adaptive and self._slow_inventories >= 2 and 0 <= now - self._last_inventory < 25:
+        interval = 45 if now < self._floor_until else (25 if self._slow_inventories >= 2 else 0)
+        if self.adaptive and 0 <= now - self._last_inventory < interval:
             for name in ("processes", "tmpfs"):
                 add(name, MISSING, "nova leitura adiada pelo custo do inventário")
             return None, None, (), None

@@ -84,6 +84,8 @@ def describe(row):
     if row.get("process_scan_ms") is not None or row.get("tmpfs_scan_ms") is not None:
         lines.append(f"  Processos {number(row.get('process_scan_ms'))} ms · "
                      f"temporários {number(row.get('tmpfs_scan_ms'))} ms")
+    if row.get("deferred_inventories"):
+        lines.append("CPU limitada · inventários adiados. Métricas e diário continuam ativos.")
     if row.get("agent_scopes_partial"):
         lines.append("Cobertura parcial dos grupos dos agentes.")
     for scope in row.get("scopes") or []:

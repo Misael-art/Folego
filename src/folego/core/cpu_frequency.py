@@ -20,6 +20,10 @@ def jupiter_khz(clocks):
     return sorted(clocks, reverse=True)[1] if len(clocks) == 8 else max(clocks)
 
 
+def jupiter_floor(clocks):
+    return valid_clocks(clocks, 8) and jupiter_khz(clocks) <= FLOOR_KHZ
+
+
 class FrequencyTracker:
     def __init__(self):
         self.context = None

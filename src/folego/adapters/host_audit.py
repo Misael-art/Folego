@@ -18,6 +18,7 @@ from urllib.parse import quote
 from .. import audit_profile, paths
 from ..actions.accessibility import private_path
 from ..core.collector import MetricsCollector
+from ..core.cpu_frequency import jupiter_floor
 from ..core.instance import InstanceLock
 from ..core.sessions import read_boot_id
 from ..safely.atomicfile import fsync_dir
@@ -504,6 +505,19 @@ def _kwin_response():
     return "ok", round((time.monotonic() - start) * 1000, 1)
 
 
+def _defer_inventories(db, boot, at, names):
+    """Keep the confirmed baseline for the next diff. No fake empty inventory."""
+    reason = "Inventário adiado durante a limitação da CPU do Deck"
+    for name in names:
+        row = db.execute("SELECT quality,reason FROM sources WHERE name=?", (name,)).fetchone()
+        if row and (row == ("partial", reason) or row[0] in ("unsupported", "unknown")):
+            continue
+        db.execute("INSERT INTO sources VALUES(?,?, 'partial',?,NULL,NULL,NULL) "
+                   "ON CONFLICT(name) DO UPDATE SET quality='partial',reason=excluded.reason",
+                   (name, at, reason))
+        _event(db, at, boot, name, "source", "", {"quality": "partial", "reason": reason})
+
+
 class HostAuditRecorder:
     def __init__(self, *, observe_desktop=False):
         self.observe_desktop = observe_desktop
@@ -553,25 +567,31 @@ class HostAuditRecorder:
             "enabled-user": lambda: _services("user", installed=True),
             "disks": _disks, "mounts": _mounts,
         }
-        if mono - self._last_package >= PACKAGE_INTERVAL:
+        reduced = snapshot.jupiter and (jupiter_floor(snapshot.cpu_frequency_khz)
+                                        or snapshot.cpu_frequency_state in ("low", "recovering")
+                                        or (snapshot.recovery_guard or {}).get("state") in ("hold", "recovering"))
+        if reduced or mono - self._last_package >= PACKAGE_INTERVAL:
             probes.update({"packages": _packages, "flatpak-system": lambda: _flatpak("system"),
                            "flatpak-user": lambda: _flatpak("user")})
-            self._last_package = mono
+            self._last_package = -float("inf") if reduced else mono
         metrics = _sample(snapshot)
-        metrics.update(scopes=self._scopes.sample(snapshot), timeline_capacity=self._timeline_capacity(snapshot),
+        if reduced:
+            metrics["deferred_inventories"] = sorted(probes)
+        metrics.update(scopes=None if reduced else self._scopes.sample(snapshot),
+                       timeline_capacity=self._timeline_capacity(snapshot),
                        gui_tick_delay_ms=snapshot.gui_tick_delay_ms,
                        gui_delay_peak_ms=snapshot.gui_delay_peak_ms,
                        cpu_busy_frac=snapshot.cpu_busy_frac,
                        process_scan_ms=snapshot.process_scan_ms, tmpfs_scan_ms=snapshot.tmpfs_scan_ms,
                        thermal_passive_c=snapshot.thermal_passive_c,
                        thermal_critical_c=snapshot.thermal_critical_c,
-                       disk_capacity=_disk_capacity())
+                       disk_capacity=None if reduced else _disk_capacity())
         if self.observe_desktop and os.environ.get("WAYLAND_DISPLAY") and "KDE" in os.environ.get(
                 "XDG_CURRENT_DESKTOP", "").upper().split(":"):
             status, delay = _kwin_response()
             self.kwin = (boot, time.monotonic(), status, delay)
             metrics.update(kwin_reply_ms=delay, kwin_status=status)
-        metrics["agent_scopes_partial"] = self._scopes.partial or metrics["agents"] is None
+        metrics["agent_scopes_partial"] = reduced or self._scopes.partial or metrics["agents"] is None
         try:
             # Record metrics before probing slower sources. Each source commits
             # independently, so an interruption retains the completed evidence.
@@ -580,6 +600,10 @@ class HostAuditRecorder:
                 db.commit()
                 _record_boot(db, boot)
                 db.commit()
+                if reduced:
+                    _defer_inventories(db, boot, time.time(), probes)
+                    db.commit()
+                    probes.clear()
                 for name, probe in probes.items():
                     started = time.time()
                     _record_source(db, boot, started, name, lambda _: probe())
