@@ -13,6 +13,13 @@ def _battery_int(path: Path, *, minimum=0, maximum=10**12) -> int | None:
     return value if minimum <= value <= maximum else None
 
 
+def is_jupiter(root: Path) -> bool:
+    try:
+        return (root / "class/dmi/id/product_name").read_text().strip() == "Jupiter"
+    except (OSError, UnicodeError):
+        return False
+
+
 def cpu_frequencies(root: Path, count: int) -> tuple[int, ...] | None:
     """Bound the number of lookups and omit incomplete frequency observations."""
     if not 0 < count <= 32:

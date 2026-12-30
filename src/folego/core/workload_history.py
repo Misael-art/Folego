@@ -58,7 +58,11 @@ def describe(row):
         lines.append(f"Frequência informada pela CPU · {min(frequencies)/1000:.0f} a "
                      f"{max(frequencies)/1000:.0f} MHz em {len(frequencies)} CPUs lógicas")
     if row.get("cpu_frequency_state") == "low":
-        lines.append("Queda sustentada de frequência sob alta ocupação.")
+        lines.append("Queda sustentada de frequência sob carga.")
+    elif row.get("cpu_frequency_state") == "floor":
+        lines.append("CPU na faixa mínima. Ainda não há demanda medida suficiente para confirmar a queda.")
+    elif row.get("cpu_frequency_state") == "recovering":
+        lines.append("CPU em recuperação. Aguarde a estabilização antes de novas cargas.")
     for name, agent in (row.get("agents") or {}).items():
         count = agent["procs"]
         lines.append(f"{name} · {agent['top']} raiz(es), {count} processos · "

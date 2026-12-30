@@ -337,7 +337,12 @@ class HostHealthPanel(QWidget):
             level = "danger" if state in ("danger", "critical") else "warning" if state in ("high", "recent_high") else "ok"
         if thermal.get("frequency_low"):
             self.thermal_detail.setText(self.thermal_detail.text() +
-                                        "\nQueda sustentada de frequência sob alta ocupação.")
+                                        "\nQueda sustentada de frequência sob carga. Adie trabalhos pesados.")
+            if level == "ok":
+                level = "warning"
+        if thermal.get("frequency_recovering"):
+            self.thermal_detail.setText(self.thermal_detail.text() +
+                                        "\nFrequência em recuperação. Aguarde a estabilização.")
             if level == "ok":
                 level = "warning"
         self.thermal_card.setProperty("level", level)

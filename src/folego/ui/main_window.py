@@ -908,6 +908,7 @@ class MainWindow(QMainWindow):
         self._show_power_status()
         thermal = self._thermal_tracker.observe(snapshot)
         thermal["frequency_low"] = snapshot.cpu_frequency_state == "low"
+        thermal["frequency_recovering"] = snapshot.cpu_frequency_state == "recovering"
         self.disk.show_thermal(thermal)
         self.tray.show_thermal(thermal)
         pressure_alert = self._pressure_alert_tracker.observe(snapshot)
@@ -919,7 +920,8 @@ class MainWindow(QMainWindow):
         if not self._audit_restricted:
             # The request anticipates the cut from the held recent peak.
             relief = {'danger': 1, 'critical': 2}.get(thermal.get('relief'), 0)
-            self._observe_cooperative_pressure(max(relief, int(thermal["frequency_low"])))
+            self._observe_cooperative_pressure(max(
+                relief, int(thermal["frequency_low"] or thermal["frequency_recovering"])))
         if level > self._screen_thermal_level:
             self._wake_screen()
         self._screen_thermal_level = level
