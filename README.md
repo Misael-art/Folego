@@ -431,14 +431,14 @@ contas usam um fundo contínuo, com os elementos internos transparentes.
 O alvo é **Linux**, com KDE Plasma para a integração completa com o desktop.
 O wrapper gerencia Python **3.14.7**, uv e dependências fixadas em `uv.lock`.
 Não é necessário ativar um ambiente virtual ou instalar pacotes Python globalmente.
-A [prévia 0.2.0b28](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b28)
-traz [gráficos ao vivo e registros críticos](docs/RELEASE-0.2.0b28.md).
+A [prévia 0.2.0b29](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b29)
+traz [diagnóstico de refrigeração e alimentação USB-C](docs/RELEASE-0.2.0b29.md).
 Os anexos incluem fonte completa, wheel, sdist e SHA256SUMS. A fonte completa
 inclui o wrapper e o lockfile. Os pacotes Python exigem Python 3.14 e a
 dependência GUI opcional.
 
 ```bash
-git clone --branch v0.2.0b28 https://github.com/Misael-art/Folego.git
+git clone --branch v0.2.0b29 https://github.com/Misael-art/Folego.git
 cd Folego
 ./dev setup
 ./dev gui
@@ -555,6 +555,15 @@ para que um pico isolado não esconda uma queda nas demais. O fundo destacado
 na faixa da CPU indica quando a proteção de recuperação do Jupiter registrou
 o fim da espera. Outros critérios de admissão de carga continuam valendo.
 
+- **Refrigeração** alinha CPU, temperatura e RPM. No Steam Deck LCD (Jupiter),
+  um traço na parte superior da faixa de RPM indica falha informada pelo
+  controlador. O aviso de calor com 0 RPM exige três ou mais leituras válidas
+  em pelo menos dez segundos junto à margem térmica do sensor.
+- **USB-C e bateria** alinha CPU, potência negociada e percentual de carga.
+  Confira a tensão e a corrente do contrato no ponto selecionado. Os watts
+  indicam o acordo com a fonte. Bateria e APU têm medições independentes.
+  A ausência do driver do Deck deixa lacunas em RPM e USB-C. A troca de visão
+  preserva a leitura selecionada e o gráfico fixado.
 - **Ao vivo** usa as leituras da Central, normalmente a cada cinco segundos.
   A janela não abre outra coleta nem envia dados pela rede. **Fixar gráfico**
   congela somente a visualização. Clique em um ponto ou use as setas para
@@ -569,6 +578,14 @@ o fim da espera. Outros critérios de admissão de carga continuam valendo.
   Guarda até 1.440 leituras ao vivo em memória. As opções de intervalo mostram
   somente os dados disponíveis. Lacunas, sensores ausentes e leituras antigas
   da APU ficam sem valor. A tela informa se a cobertura é parcial.
+
+No Jupiter, o histórico tenta preservar as amostras vizinhas de uma queda
+para a faixa de 400 MHz, de uma falha de refrigeração ou de uma mudança
+de alimentação. Os marcadores mostram a distância no tempo até os eventos
+observados nos 30 segundos anteriores ou posteriores à queda. A confirmação
+de um contrato USB-C exige duas leituras consecutivas do mesmo controlador
+e uma única entrada de alimentação do sistema. Veja os
+[critérios de validação e os limites](docs/RELEASE-0.2.0b29.md).
 
 Ao observar a entrada na margem térmica, o gravador pode antecipar uma
 amostra, no máximo uma vez por minuto, sem ampliar as cotas. O gráfico
