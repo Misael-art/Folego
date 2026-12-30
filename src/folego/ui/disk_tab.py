@@ -84,7 +84,12 @@ class HostHealthPanel(QWidget):
         thermal_button = QPushButton("Ver orientação")
         thermal_button.clicked.connect(lambda: self._guide("thermal"))
         thermal_button.setAccessibleName("Ver orientação para calor e carga")
-        thermal_layout.addWidget(thermal_button)
+        self.graph_button = QPushButton("Ver gráficos")
+        self.graph_button.setAccessibleName("Gráficos ao vivo e registros críticos do host")
+        thermal_actions = QVBoxLayout()
+        thermal_actions.addWidget(self.graph_button)
+        thermal_actions.addWidget(thermal_button)
+        thermal_layout.addLayout(thermal_actions)
         layout.addWidget(self.thermal_card)
 
         group = QFrame()

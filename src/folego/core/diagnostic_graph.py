@@ -87,6 +87,10 @@ def point(row, boot):
     gpu, watts, age = _apu(row.get("desktop"))
     guard = row.get("recovery_guard")
     state = guard.get("state") if isinstance(guard, dict) else None
+    low = bool(khz and (row.get("cpu_frequency_state") == "low"
+                        or len(clocks) == 8 and khz <= FLOOR_KHZ))
+    if state == "clear" and (not khz or low or hot is not False or temp is None):
+        state = None
     flags = []
     if row.get("fan_status") == "fault":
         flags.append("Falha indicada pelo sensor de rotação")
@@ -102,9 +106,7 @@ def point(row, boot):
             flags.append("Fonte desconectada")
     return Point(at, mono, khz / 1000 if khz else None, load * 100 if load is not None else None,
                  temp, sensor[:40], online, battery, rpm, gpu, watts, age,
-                 bool(khz and (row.get("cpu_frequency_state") == "low"
-                               or len(clocks) == 8 and khz <= FLOOR_KHZ)),
-                 hot is True, state if state in ("clear", "hold", "recovering") else "",
+                 low, hot is True, state if state in ("clear", "hold", "recovering") else "",
                  tuple(flags))
 
 

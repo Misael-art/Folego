@@ -51,6 +51,9 @@ class AuditTab(QWidget):
             jobs.run("audit-mark", "", done=self._marked)
         self.mark.clicked.connect(mark_now)
         filters.addWidget(self.mark)
+        self.graph_button = QPushButton("Gráficos")
+        self.graph_button.setToolTip("Ver o intervalo do registro selecionado ou abrir o gráfico ao vivo.")
+        filters.addWidget(self.graph_button)
         self.older = QPushButton("Anteriores")
         self.older.setEnabled(False)
         self.older.clicked.connect(self.previous)
@@ -113,6 +116,10 @@ class AuditTab(QWidget):
             self.refresh()
         else:
             self.show_record_error((result or {}).get("reason") or "Registro do marcador não confirmado")
+
+    def selected_record(self):
+        row = self.table.currentRow()
+        return self._events[row] if 0 <= row < len(self._events) else None
 
     def open_episode(self, row, *_):
         if 0 <= row < len(self._events):

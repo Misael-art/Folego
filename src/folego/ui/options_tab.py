@@ -171,6 +171,7 @@ class OptionsTab(QWidget):
         self.audit_status.setWordWrap(True)
         self.audit_history = QPushButton("Abrir linha do tempo")
         self.audit_history.clicked.connect(self.audit_history_requested.emit)
+        self.host_graphs = QPushButton("Gráficos do host · ao vivo e registros críticos")
         # Recording only observes: it can continue in the normal profile, where the tabs act.
         self.history_choice = QCheckBox("Manter o histórico do host também fora do Modo Auditor")
         self.history_choice.setToolTip("Grava a cada minuto RAM, swap, pressão, temperatura, disco, "
@@ -181,7 +182,7 @@ class OptionsTab(QWidget):
         self.history_status.setTextFormat(Qt.TextFormat.PlainText)
         self.history_status.setWordWrap(True)
         for control in (self.audit_choice, self.audit_status, self.history_choice, self.history_status,
-                        self.audit_history):
+                        self.audit_history, self.host_graphs):
             audit_layout.addWidget(control)
         self.show_history()
         self._section_layouts["Diagnóstico"].addWidget(audit_group)

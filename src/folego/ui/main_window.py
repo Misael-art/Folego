@@ -244,6 +244,11 @@ class MainWindow(QMainWindow):
         self.accessibility.keyboard_requested.connect(self._open_fallback_keyboard)
         self.options = OptionsTab()
         self.audit = AuditTab(jobs=self.options.jobs)
+        self._diagnostics = None
+        self.disk.host_health.graph_button.clicked.connect(self._open_diagnostics)
+        self.options.host_graphs.clicked.connect(self._open_diagnostics)
+        self.audit.graph_button.clicked.connect(
+            lambda: self._open_diagnostics(event=self.audit.selected_record()))
         self.options.audit_changed.connect(self._refresh_profile)
         self.options.audit_history_requested.connect(lambda: self.tabs.setCurrentWidget(self.audit))
         self.options.sound_preview.connect(self.ai_monitor.alerts.preview)
@@ -717,6 +722,18 @@ class MainWindow(QMainWindow):
         self._pressure_seen = True
         self._relief_level = level
 
+    def _open_diagnostics(self, *, event=None):
+        if self._quitting:
+            return
+        if self._diagnostics is None:
+            from .diagnostic_dialog import DiagnosticDialog
+            self._diagnostics = DiagnosticDialog(self)
+        report = self.disk.host_health._report or {}
+        boots = report.get("boots", {}).get("items", ())
+        issue = self._last_signal.unavailable_label if self._last_signal and not self._last_signal.readable else ""
+        if not self._diagnostics.display(self._last_snapshot, boots, event=event, issue=issue):
+            self._show_notice("Não foi possível localizar o horário ou a inicialização deste registro.")
+
     def _start_host_guard(self):
         if self._host_guard_factory is None or self._host_guard_poller is not None:
             return
@@ -855,6 +872,11 @@ class MainWindow(QMainWindow):
         self.orphans.invalidate_reading()
 
     def _present_signal(self, signal):
+        if self._diagnostics is not None and self._diagnostics.isVisible():
+            if signal.readable:
+                self._diagnostics.observe(self._last_snapshot)
+            else:
+                self._diagnostics.unavailable(signal.unavailable_label)
         if not signal.readable:
             self._invalidate_processes()
             self.tmpfs.invalidate_volumes(signal.unavailable_label)
@@ -984,6 +1006,8 @@ class MainWindow(QMainWindow):
 
     def hideEvent(self, event):
         super().hideEvent(event)
+        if self._diagnostics is not None:
+            self._diagnostics.hide()
         if self.isHidden() and self._wayland_taskbar:
             self._wayland_taskbar = False
             self._update_title()
@@ -1420,6 +1444,8 @@ class MainWindow(QMainWindow):
             if self._audit_poller is not None:
                 self._audit_poller.stop()
             self.audit.stop()
+            if self._diagnostics is not None:
+                self._diagnostics.stop()
             if self._host_guard_poller is not None:
                 self._host_guard_poller.stop()
             self.performance.shutdown()

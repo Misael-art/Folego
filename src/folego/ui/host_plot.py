@@ -1,0 +1,211 @@
+"""Time-aligned, keyboard-readable host signals. No timers or data collection."""
+from bisect import bisect_left
+from datetime import datetime
+import math
+
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
+from PySide6.QtWidgets import QWidget
+
+from ..core.diagnostic_graph import adjacent
+from .theme import TOKENS, on_theme_change
+
+
+def clock(at, fmt="%H:%M:%S"):
+    return datetime.fromtimestamp(at).strftime(fmt)
+
+
+def number(value, unit, digits=0):
+    if value is None:
+        return "—"
+    gap = "" if unit == "%" else " "
+    return f"{value:.{digits}f}{gap}{unit}".replace(".", ",")
+
+
+def detail(p):
+    """A cached APU frame must not be displayed as a current observation."""
+    source = "ACPI" if p.sensor == "acpitz" else p.sensor or "Sensor"
+    power = {True: "Fonte", False: "Bateria", None: "Alimentação desconhecida"}[p.online]
+    if p.battery is not None:
+        power += f" {p.battery:g}%"
+    guard = {"hold": "Proteção em espera", "recovering": "Recuperação em observação",
+             "clear": "Espera liberada"}.get(p.guard)
+    return "  ·  ".join((clock(p.at, "%d/%m %H:%M:%S"), power,
+                         f"{source} {number(p.temperature, '°C', 1)}",
+                         f"CPU {number(p.mhz, 'MHz')} ({number(p.busy, '%')})",
+                         f"GPU {number(p.gpu_mhz, 'MHz')}", f"APU {number(p.watts, 'W', 2)}",
+                         f"Ventoinha {number(p.rpm, 'RPM')}" if p.rpm is not None else "RPM indisponível",
+                         *([f"Leitura da APU há {number(p.apu_age, 's', 1)}"] if p.apu_age else ()),
+                         *((guard,) if guard else ()), *p.flags))
+
+
+class HostPlot(QWidget):
+    """Every dot is an observation. Empty time and missing values stay blank."""
+
+    inspected = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(340, 252)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName("Frequência, temperatura, uso da CPU e alimentação ao longo do tempo")
+        self.setToolTip("Clique para consultar uma leitura. Use ← e → para navegar e End para voltar à última.")
+        self.samples = ()
+        self.cursor = self.marker = None
+        self.start, self.end = 0, 1
+        on_theme_change(self, self.update)
+
+    def set_data(self, samples, start, end, marker=None):
+        self.samples = samples
+        self.start, self.end = start, max(start + 1, end)
+        if marker != self.marker:
+            self.cursor = None
+        self.marker = marker
+        if self.cursor is not None and self.cursor not in samples:
+            self.cursor = None
+        self._describe()
+
+    def _focus_point(self):
+        if self.cursor or not self.samples:
+            return self.cursor
+        if self.marker is None:
+            return self.samples[-1]
+        return min(self.samples, key=lambda p: abs(p.at - self.marker.at))
+
+    def _describe(self):
+        sample = self._focus_point()
+        if sample is None:
+            text = "Não há leituras comprovadas neste intervalo."
+        else:
+            text = detail(sample)
+            if self.marker and not self.cursor:
+                text = "Leitura mais próxima  ·  " + text
+        self.setAccessibleDescription(text)
+        self.inspected.emit(text)
+        self.update()
+
+    @property
+    def _left(self):
+        return min(max(148, self.fontMetrics().horizontalAdvance("Temperatura") + 68), self.width() * .42)
+
+    def _x(self, at):
+        return self._left + (self.width() - 40 - self._left) * (at - self.start) / (self.end - self.start)
+
+    def mousePressEvent(self, event):
+        if self.samples and event.button() == Qt.MouseButton.LeftButton:
+            self.cursor = min(self.samples, key=lambda p: abs(self._x(p.at) - event.position().x()))
+            self._describe()
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        if self.samples and key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Home, Qt.Key.Key_End):
+            i = bisect_left(self.samples, self._focus_point().at, key=lambda p: p.at)
+            if key == Qt.Key.Key_End:
+                self.cursor = None if not self.marker else self.samples[-1]
+            elif key == Qt.Key.Key_Home:
+                self.cursor = self.samples[0]
+            else:
+                i += 1 if key == Qt.Key.Key_Right else -1
+                self.cursor = self.samples[max(0, min(i, len(self.samples)-1))]
+            self._describe()
+            return
+        super().keyPressEvent(event)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        try:
+            self._draw(painter)
+        finally:
+            painter.end()
+
+    def _draw(self, qp):
+        qp.setRenderHint(QPainter.RenderHint.Antialiasing)
+        qp.fillRect(self.rect(), QColor(TOKENS.surface))
+        qp.setPen(QPen(QColor(TOKENS.focus if self.hasFocus() else TOKENS.border), 2 if self.hasFocus() else 1))
+        qp.drawRect(self.rect().adjusted(1, 1, -1, -1))
+        qp.setPen(QColor(TOKENS.text))
+        if not self.samples:
+            qp.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Sem amostras neste intervalo")
+            return
+        sample = self._focus_point()
+        left, right = self._left, self.width()-40
+        scale = (right - left) / (self.end - self.start)
+        xs = [left + (p.at - self.start) * scale for p in self.samples]
+        line_height = self.fontMetrics().height()
+        step = (self.height() - 2*line_height - 26) / 3
+        base_font = qp.font()
+        nums = qp.font()
+        nums.setBold(True)
+        nums.setPointSizeF(max(12, base_font.pointSizeF() + 3))
+        freq = max((p.mhz or 0 for p in self.samples), default=0)
+        temperatures = [p.temperature for p in self.samples if p.temperature is not None]
+        floor = math.floor(min(temperatures, default=40) / 10)*10 - 10
+        ceil = max(floor+30, math.ceil(max(temperatures, default=60)/10)*10+5)
+        for i, (name, field, unit, low, high, ink) in enumerate((
+            ("CPU", "mhz", "MHz", 0, max(1000, math.ceil(freq/500)*500), TOKENS.accent),
+            ("Temperatura", "temperature", "°C", floor, ceil, TOKENS.ok),
+            ("Uso da CPU", "busy", "%", 0, 100, TOKENS.muted),
+        )):
+            top, bottom = 10 + step*i, step*(i+1)-7
+            if field == "mhz":
+                # The guard is an observation, never a statement about free
+                # capacity. Leave discontinuities and unverified spans blank.
+                shade = QColor(TOKENS.ok)
+                shade.setAlpha(42)
+                for index in range(1, len(self.samples)):
+                    a, b = self.samples[index-1], self.samples[index]
+                    if a.guard == b.guard == "clear" and a.sensor == b.sensor and adjacent(a, b):
+                        qp.fillRect(QRectF(xs[index-1], top, xs[index]-xs[index-1], bottom-top), shade)
+            qp.setPen(QColor(TOKENS.muted))
+            qp.drawText(QPointF(12, top+line_height), name)
+            qp.setFont(nums)
+            warning = (field == "mhz" and sample.low) or (field == "temperature" and sample.hot)
+            qp.setPen(QColor(TOKENS.danger if warning else TOKENS.text))
+            qp.drawText(QPointF(12, top+line_height*2+3), number(getattr(sample, field), unit))
+            qp.setFont(base_font)
+            for y, value in ((top, high), (bottom, low)):
+                qp.setPen(QColor(TOKENS.border))
+                qp.drawLine(QPointF(left, y), QPointF(right, y))
+                qp.setPen(QColor(TOKENS.muted))
+                qp.drawText(QRectF(left-54, y-line_height/2, 47, line_height),
+                            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, str(value))
+            points, alerts = QPolygonF(), QPolygonF()
+            for x, p in zip(xs, self.samples):
+                value = getattr(p, field)
+                if value is not None:
+                    alert = (field == "mhz" and p.low) or (field == "temperature" and p.hot)
+                    dots = alerts if alert else points
+                    dots.append(QPointF(x, bottom - (bottom-top)*(value-low)/(high-low)))
+            for dots, color, width in ((points, ink, 4), (alerts, TOKENS.danger, 6)):
+                if dots:
+                    qp.setPen(QPen(QColor(color), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                    qp.drawPoints(dots)
+
+        band = 3 * step + 13
+        for i, (label, color) in enumerate((("Fonte", TOKENS.accent), ("Bateria", TOKENS.warning))):
+            y = band + i*line_height
+            qp.fillRect(QRectF(12, y-4, 12, 8), QColor(color))
+            qp.setPen(QColor(TOKENS.text))
+            qp.drawText(QPointF(30, y+4), label)
+        for i, p in enumerate(self.samples):
+            if p.online is None:
+                continue
+            x, finish = xs[i], xs[i]+2
+            if i+1 < len(self.samples):
+                other = self.samples[i+1]
+                if p.online == other.online and adjacent(p, other):
+                    finish = xs[i+1]
+            qp.fillRect(QRectF(x-1, band-4, max(finish-x+1, 2), 8),
+                        QColor(TOKENS.accent if p.online else TOKENS.warning))
+        if self.marker is not None or self.cursor is not None:
+            at = self.cursor.at if self.cursor else self.marker.at
+            x = self._x(at)
+            qp.setPen(QPen(QColor(TOKENS.text), 1.5, Qt.PenStyle.DashLine))
+            qp.drawLine(QPointF(x, 8), QPointF(x, band+5))
+        qp.setPen(QColor(TOKENS.muted))
+        divisions = max(1, int((right-left) // (self.fontMetrics().horizontalAdvance("00:00:00")+36)))
+        for index in range(divisions+1):
+            at = self.start + index*(self.end-self.start)/divisions
+            qp.drawText(QRectF(self._x(at)-42, band+9, 84, line_height),
+                        Qt.AlignmentFlag.AlignCenter, clock(at))

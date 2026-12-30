@@ -545,6 +545,34 @@ leitura da APU é mostrada separadamente. O RPM depende do sensor interno
 exposto pelo sistema. Um sensor ausente aparece como indisponível.
 Consulte os [critérios e limites da b27](docs/RELEASE-0.2.0b27.md).
 
+**Gráficos do diagnóstico.** Em **Opções → Diagnóstico**, abra **Gráficos do
+host**. Também há um atalho em **Disco → Saúde do host → Ver gráficos**.
+Frequência, temperatura, uso da CPU e alimentação compartilham o mesmo eixo
+de tempo. Em máquinas com oito CPUs lógicas, usamos a segunda maior frequência
+para que um pico isolado não esconda uma queda nas demais. O fundo destacado
+na faixa da CPU indica quando a proteção de recuperação do Jupiter registrou
+o fim da espera. Outros critérios de admissão de carga continuam valendo.
+
+- **Ao vivo** usa as leituras da Central, normalmente a cada cinco segundos.
+  A janela não abre outra coleta nem envia dados pela rede. **Fixar gráfico**
+  congela somente a visualização. Clique em um ponto ou use as setas para
+  percorrer as leituras. A tecla End volta à última amostra.
+- **Registros críticos e marcadores** abre os cinco minutos anteriores e
+  posteriores ao evento, na mesma inicialização. A lista inclui frequência
+  baixa, margem térmica, mudanças de alimentação e incidentes disponíveis na
+  auditoria. Para investigar uma hora mais antiga, selecione uma linha em
+  **Auditoria** e clique em **Gráficos**. **Voltar ao vivo** retoma a janela atual.
+- **Atualizar** relê o histórico local em segundo plano. A janela consulta até
+  576 leituras da linha do tempo e 360 registros da auditoria por consulta.
+  Guarda até 1.440 leituras ao vivo em memória. As opções de intervalo mostram
+  somente os dados disponíveis. Lacunas, sensores ausentes e leituras antigas
+  da APU ficam sem valor. A tela informa se a cobertura é parcial.
+
+Ao observar a entrada na margem térmica, o gravador pode antecipar uma
+amostra, no máximo uma vez por minuto, sem ampliar as cotas. O gráfico
+mostra o que foi medido. Um evento entre coletas pode passar despercebido,
+e a coincidência de dois sinais não determina a causa do incidente.
+
 O aviso de saturação aparece na Central, e a
 capacidade a partir de 85% do limite aparece na aba Disco e na CLI. A leitura
 principal da GUI ocorre a cada 5 segundos; o alerta de pressão usa o PSI já

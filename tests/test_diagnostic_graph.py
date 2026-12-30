@@ -49,6 +49,20 @@ def test_unknown_sources_and_cached_apu_are_not_new_measurements():
     assert bad.busy is bad.temperature is bad.online is bad.mhz is None
 
 
+def test_release_highlight_needs_guard_and_compatible_evidence():
+    def observed(t, guard, **kw):
+        return live_point(replace(_reading(t, **kw), recovery_guard={"state": guard}))
+
+    one = observed(10, "hold")
+    two = observed(25, "clear", mhz=1400)
+    assert two.guard == "clear"
+    assert Marker(two.at, "Fim da espera por estabilidade") in markers([one, two])
+    assert not observed(30, "clear").guard
+    assert not observed(40, "clear", mhz=1400, temp=93).guard
+    assert not live_point(replace(_reading(50, mhz=1400), sources=(),
+                                  recovery_guard={"state": "clear"})).guard
+
+
 def test_graph_merges_same_boot_only_and_retains_trigger(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     rec = host_timeline.HostTimelineRecorder()
