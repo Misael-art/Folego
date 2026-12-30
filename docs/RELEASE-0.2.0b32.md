@@ -30,11 +30,12 @@ O kernel `7.3.11-10-big` iniciou em um Steam Deck LCD com BigLinux, com
 foram reconhecidos, sem serviços em falha. Os sensores ACPI e `k10temp`
 diferiram em menos de 1 °C em repouso. A comparação sob carga não foi feita.
 
-**Neste aparelho, o controlador indica ventoinha anormal.** A leitura agora
-aparece por causa do driver. A causa não foi determinada, e a falha pode ser
-da ventoinha ou do sensor de rotação. Se o Fôlego avisar que o sensor da
-ventoinha indicou falha, confira se sai ar pela grade superior. Se ela não
-girar, desligue o aparelho.
+**Neste aparelho, o controlador sinaliza ventoinha anormal, mas ela girou.**
+O driver mostrou até 893 RPM após um aquecimento breve e 0 RPM com o aparelho
+frio, sempre com o aviso de falha ativo. O motivo do aviso não foi
+determinado. Enquanto ele estiver ativo, o Fôlego não mostra a rotação e
+informa que o sensor indicou falha. Se esse aviso aparecer, confira se sai ar
+pela grade superior com o aparelho morno. Se a ventoinha não girar, desligue-o.
 
 Som audível, controles físicos, dock e suspensão não foram testados no
 kernel novo. O modelo OLED não foi testado. A troca de kernel não garante o
