@@ -13,7 +13,7 @@ from typing import Callable
 from .. import paths
 from . import procfs, sysfs, tmpfs as tmpfs_read
 from .cpu_frequency import FrequencyTracker
-from .deck_sensors import DeckSensors
+from .deck_sensors import DeckSensors, supply_identity
 from .snapshot import (AppRSS, CpuTimes, ERROR, MISSING, OK, PARTIAL,
                        ProcInfo, Snapshot, SourceQuality)
 
@@ -144,7 +144,8 @@ class MetricsCollector:
             "sensor térmico indisponível" if temperature is None else sensor)
         battery, battery_quality = sysfs.read_battery(self._sys())
         add("battery", battery_quality.status, battery_quality.detail)
-        external_power, power_quality = sysfs.read_external_power(self._sys())
+        inputs = [] if jupiter else None
+        external_power, power_quality = sysfs.read_external_power(self._sys(), inputs=inputs)
         add("external_power", power_quality.status, power_quality.detail)
         try:
             boot_id = (root / "sys/kernel/random/boot_id").read_text().strip()
@@ -154,7 +155,11 @@ class MetricsCollector:
         if jupiter:
             if self._deck is None:
                 self._deck = DeckSensors()
-            channels = self._deck.probe.poll(self._sys(), online, boot=boot_id, now=started)
+            supply = supply_identity(inputs) if online is True else None
+            channels = self._deck.probe.poll(self._sys(), online if supply else None,
+                                             boot=boot_id, now=started)
+            if supply and supply_identity(inputs) != supply:
+                supply = None
             fan_rpm, fan_sensor, fan_status = channels.rpm, channels.sensor, channels.fan_status
         else:
             self._deck = None
@@ -166,7 +171,7 @@ class MetricsCollector:
         usb_pd, zero_hot = None, False
         if jupiter:
             usb_pd, zero_hot = self._deck.observe(
-                channels, boot=boot_id, now=finished, wall=wall, online=online,
+                channels, boot=boot_id, now=finished, wall=wall, online=online, supply=supply,
                 sensor=sensor, temperature=temperature, passive=passive, critical=critical)
         elapsed = (None if self._prev_mono is None
                    else max(0.0, finished - self._prev_mono))

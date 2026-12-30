@@ -221,6 +221,7 @@ def test_unstable_contract_malformed_rpm_and_wall_jump_break_evidence(tmp_path):
     ch = Channels("measured", 0, "fan1", ("ec",), (9000, 3000))
     for mono, wall in ((10, 1000), (15, 1005), (20, 1050)):
         pd, hot = tracker.observe(ch, now=mono, wall=wall, online=True, boot=BOOT, sensor="acpitz",
+                                  supply=("ac",),
                                   temperature=94, passive=100, critical=105)
     assert not hot and pd == {"state": "pending"}
 
@@ -234,3 +235,26 @@ def test_repeated_controller_failures_back_off_independently_of_fan_fault(tmp_pa
     _put(board, fan1_fault=1)
     for t in (30, 35, 40, 45, 50):
         assert sample(t).fan_status == "fault"
+
+
+def test_deck_forgets_the_contract_on_supply_replacement_or_ambiguity(tmp_path):
+    board, sample = _deck(tmp_path)
+    supplies = tmp_path / "class/power_supply"
+    sample(10)
+    assert sample(15).usb_pd["power_w"] == 27
+    (supplies / "ACAD").rename(supplies / "charger")
+    _put(board, in0_input=15000)
+    assert sample(20).usb_pd == {"state": "pending"}
+    assert "previous" not in sample(25).usb_pd
+    _put(supplies / "usb", type="USB_PD", online=0)
+    ambiguous = sample(30)
+    assert ambiguous.usb_pd == {"state": "ambiguous"}
+    assert ambiguous.external_power_online is True and ambiguous.fan_rpm == 2345
+    _put(supplies / "usb", online=1)
+    assert sample(35).usb_pd == {"state": "ambiguous"}
+    _put(supplies / "usb", scope="Device")
+    assert sample(40).usb_pd == {"state": "pending"}
+    assert sample(45).usb_pd["power_w"] == 45
+    (supplies / "charger").rename(tmp_path / "old")
+    _put(supplies / "charger", type="Mains", online=1)
+    assert sample(50).usb_pd == {"state": "pending"}

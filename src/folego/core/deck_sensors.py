@@ -20,6 +20,7 @@ UNAVAILABLE = {
     "offline": "sem alimentação externa",
     "pending": "aguardando confirmação",
     "unstable": "leituras divergentes",
+    "ambiguous": "fonte sem identificação única",
     "timeout": "controlador demorou a responder",
     "deferred": "consulta adiada para proteger o host",
 }
@@ -47,7 +48,7 @@ def valid_pd(pd, online):
     if state != "confirmed":
         return (state in UNAVAILABLE and len(pd) == 1
                 and (state != "offline" or online is False)
-                and (state not in ("pending", "unstable") or online is True))
+                and (state not in ("pending", "unstable", "ambiguous") or online is True))
     mv, ma = pd.get("voltage_mv"), pd.get("current_ma")
     if (online is not True or not _valid_pair(mv, ma)
             or type(pd.get("power_w")) not in (int, float)
@@ -121,6 +122,18 @@ def pd_text(pd, online):
         else:
             pair = change
     return f"USB-C · {pair} · {power} negociados"
+
+
+def supply_identity(inputs):
+    """In-memory continuity only. No system device path is logged."""
+    if len(inputs) != 1:
+        return None
+    path, kind = inputs[0]
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return path.name, kind, info.st_dev, info.st_ino
 
 
 def _identity(root, board):
@@ -251,13 +264,14 @@ class DeckSensors:
     """Observe, never control. A break invalidates both windows independently."""
     def __init__(self):
         self.probe = ControllerProbe()
+        self._supply = None
         self._changes = 0
         self._context = self._candidate = self._confirmed = self._last = None
         self._confirmed_at = self._zero_since = 0.0
         self._thermal = None
         self._zeros = 0
 
-    def observe(self, sample, *, boot, now, wall, online, sensor, temperature, passive, critical):
+    def observe(self, sample, *, boot, now, wall, online, supply, sensor, temperature, passive, critical):
         context = boot, sample.identity
         known = (bool(boot) and math.isfinite(now) and now > 0 and math.isfinite(wall)
                  and sample.identity is not None)
@@ -276,6 +290,12 @@ class DeckSensors:
             self._thermal = None
             self._zeros = 0
         zero_hot = self._zeros >= 3 and now - self._zero_since >= 10
+        if self._supply != supply:
+            self._confirmed = self._candidate = None
+            self._changes = 0
+        self._supply = supply
+        if online is True and supply is None:
+            return {"state": "ambiguous"}, zero_hot
         return self._power(sample, known, now, online), zero_hot
 
     def _power(self, sample, known, now, online):

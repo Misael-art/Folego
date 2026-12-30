@@ -99,8 +99,8 @@ def read_battery(root: Path) -> tuple[BatteryInfo | None, SourceQuality]:
                        minimum_design), SourceQuality('battery', OK)
 
 
-def read_external_power(root: Path) -> tuple[bool | None, SourceQuality]:
-    """Observe system power inputs; unknown or conflicting sources stay unknown."""
+def read_external_power(root: Path, *, inputs=None) -> tuple[bool | None, SourceQuality]:
+    """Report system power as before. Optionally identify inputs for the EC only."""
     supply = root / 'class/power_supply'
     try:
         entries = list(supply.iterdir())
@@ -132,6 +132,8 @@ def read_external_power(root: Path) -> tuple[bool | None, SourceQuality]:
         online = _battery_int(entry / 'online', maximum=1)
         if online is None:
             return None, SourceQuality('external_power', ERROR, 'estado da fonte ilegível')
+        if inputs is not None:
+            inputs.append((entry, kind))
         observed.append(bool(online))
     if not observed:
         return None, SourceQuality('external_power', MISSING, 'fonte externa não observada')
