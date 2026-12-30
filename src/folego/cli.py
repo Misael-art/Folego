@@ -287,6 +287,12 @@ def build_parser() -> argparse.ArgumentParser:
     history.add_argument("--changes", action="store_true", help="focar mudanças e incidentes")
     history.add_argument("--json", action="store_true")
 
+    kernel = commands.add_parser("deck-kernel", help="driver da Valve e manutenção manual no BigLinux")
+    kernel.add_argument("sub", nargs="?", default="status",
+                        choices=("status", "plan", "plan-restore", "apply", "reconcile"))
+    kernel.add_argument("--confirmar", metavar="ID", help="código da operação revisada")
+    kernel.add_argument("--json", action="store_true")
+
     downloads = commands.add_parser("downloads", help="exceções de download dos agentes por perfil de rede")
     downloads.add_argument("sub", choices=("status", "check", "exempt", "restrict"))
     downloads.add_argument("profile", nargs="?", help="UUID do perfil do NetworkManager")
@@ -3166,6 +3172,9 @@ def _cmd_audit(args):
 
 def _dispatch(ns, argv) -> int:
     """Dispatch without importing Qt in CLI invocations."""
+    if ns.command == "deck-kernel":
+        from .actions import deck_kernel
+        return deck_kernel.main(ns)
     if ns.command == "downloads":
         from .actions import download_networks
         from .orchestration import CoordinatorBusy
