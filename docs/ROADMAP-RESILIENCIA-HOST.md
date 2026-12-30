@@ -1,10 +1,30 @@
 # Roadmap de resiliência do host
 
-Atualizado em 28/12/2026. O Fôlego observa, explica e protege sua coleta e as
+Atualizado em 30/12/2026. O Fôlego observa, explica e protege sua coleta e as
 capacidades com recuperação autorizada. PhaseZero, SteamZero, RetroFE,
 KDE/BigLinux e serviços do sistema mantêm seus responsáveis. As intervenções
 seguem contratos específicos de identidade, coordenação e confirmação.
 O diagnóstico de reinício abrupto permanece **indeterminado**.
+
+## Limitação persistente no Jupiter em 30/12
+
+Após o registro de 400 MHz às 03h33, a limitação voltou a aparecer desde as
+primeiras leituras do boot seguinte. Houve amostras com as oito CPUs perto de
+400 MHz, GPU a 200 MHz e ACPI entre 66 e 74 °C. O indicador de limitação
+zerado no quadro da APU não permite apontar nem excluir uma causa física.
+Às 05h30min36s, uma única CPU chegou a 1,70 GHz e as outras sete continuaram
+perto de 400 MHz. Às 05h30min51s as oito voltaram a esse piso. O teste de
+regressão preserva essa distribuição para evitar uma falsa recuperação.
+O kernel observado não expôs RPM do Deck. O ruído relatado pelo usuário
+não fornece uma medição de rotação.
+
+A [b27](RELEASE-0.2.0b27.md) detecta o piso sem referência anterior, adia novas
+cargas participantes, observa a APU e identifica a disponibilidade do tacômetro.
+Adiciona margens progressivas, uma janela compartilhada de recuperação e
+histórico rotativo sob saturação. Em uso normal, verificar a primeira recuperação
+espontânea com registros de frequência, temperatura, alimentação e potência
+antes e depois. Preservar o teste de estabilidade para uma janela com margem
+comprovada. Não induzir aquecimento nem descarregar a bateria para reproduzir.
 
 ## Diagnóstico após o travamento de 28/12
 

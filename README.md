@@ -161,6 +161,28 @@ suspende a admissão. A orientação opcional para agentes inclui a mesma CLI
 para o Codex e o Claude Code. Em ambientes remotos ou isolados, a decisão
 pertence ao host que realmente executa o comando.
 
+No **Steam Deck Jupiter**, o painel avisa quando ao menos sete das oito CPUs lógicas ficam
+em até 450 MHz sob carga por pelo menos 15 s em três ou mais leituras.
+Ele reconhece o quadro mesmo se a primeira coleta do boot já vier limitada.
+Uma leitura isolada em repouso indica apenas a faixa mínima. Por precaução,
+o launcher adia uma carga estimada se encontrar essa faixa antes ou depois
+da medição. Ele confere frequência e temperatura novamente ao liberar o comando.
+
+| Leitura do Jupiter | Orientação para o próximo lote |
+| --- | --- |
+| A partir de 80 °C | Reduza o lote e use um único job. |
+| A partir de 85 °C | Aguarde a recuperação antes de iniciar trabalho pesado. |
+| A partir de 90 °C ou a 10 °C do limite passivo, o que vier primeiro | Respeite também a janela de quatro minutos após o pico. |
+
+Após um bloqueio por temperatura ou frequência, a retomada exige pelo menos
+três medições em 40 s ou mais, com temperatura abaixo de 80 °C e ao menos
+duas CPUs a 1 GHz ou mais em cada medição completa. Intervalos acima de 35 s
+reiniciam a contagem. As demais verificações continuam obrigatórias.
+A GUI e as consultas participantes compartilham a sequência em um registro
+privado por boot. Sem GUI, use `--rechecks 2` para obter mais duas medições
+com intervalo de 20 s. O JSON detalha `frequency_guard`, `thermal_guard`
+e `recovery_guard`. O Fôlego não altera TDP, frequência ou rotação da ventoinha.
+
 Se o único impedimento for uma leitura de até 1 MiB de swap, a CLI mede
 tudo novamente uma vez, por mais dois segundos. A segunda janela começa
 nos contadores finais da primeira e precisa estar sem paginação. Gravação,
@@ -409,12 +431,12 @@ contas usam um fundo contínuo, com os elementos internos transparentes.
 O alvo é **Linux**, com KDE Plasma para a integração completa com o desktop.
 O wrapper gerencia Python **3.14.7**, uv e dependências fixadas em `uv.lock`.
 Não é necessário ativar um ambiente virtual ou instalar pacotes Python globalmente.
-A [prévia 0.2.0b24](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b24)
+A [prévia 0.2.0b27](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b27)
 oferece fonte completa, wheel, sdist e SHA256SUMS. A fonte completa inclui o wrapper
 e o lockfile; os pacotes Python exigem Python 3.14 e a dependência GUI opcional.
 
 ```bash
-git clone --branch v0.2.0b24 https://github.com/Misael-art/Folego.git
+git clone --branch v0.2.0b27 https://github.com/Misael-art/Folego.git
 cd Folego
 ./dev setup
 ./dev gui
@@ -487,6 +509,7 @@ Estas consultas não limpam arquivos nem encerram processos:
 ./dev run disk guide ntfs
 ./dev run disk recovery /dev/mmcblk0p1 --json
 ./dev run disk timeline --json
+./dev run disk timeline --samples 240 --json
 ```
 
 **Saúde do host** aparece na Central e no início da aba Disco. A temperatura e
@@ -508,8 +531,20 @@ Eventos entre leituras podem escapar. A CLI
 `--boot-id`. O histórico possui limites de
 4 MiB por boot e 32 MiB no total. Ao atingir um limite, o Fôlego preserva os
 arquivos e grava as seis amostras mais recentes de cada um dos dois últimos
-boots afetados em uma janela privada de até 64 KiB. A consulta por boot
-indica cobertura parcial enquanto essa janela fornece as últimas leituras.
+boots afetados em uma janela privada de até 64 KiB. A cada seis novas
+amostras, uma segunda janela rotativa guarda uma página verificada. O teto
+é de 96 páginas de até 64 KiB, ou 6 MiB. A rotação substitui exclusivamente
+as próprias páginas válidas. Os JSONL, os arquivos de incidentes e o
+arquivamento manual continuam independentes. `disk timeline --samples N`
+aceita de 1 a 576 leituras e marca a cobertura parcial. Eventos adicionais,
+trocas de boot e lacunas alteram a duração disponível.
+
+Em **Disco → Saúde do host**, a frequência da CPU pode ser comparada à da
+GPU, à potência da APU e à temperatura do núcleo mais quente. A idade da
+leitura da APU é mostrada separadamente. O RPM depende do sensor interno
+exposto pelo sistema. Um sensor ausente aparece como indisponível.
+Consulte os [critérios e limites da b27](docs/RELEASE-0.2.0b27.md).
+
 O aviso de saturação aparece na Central, e a
 capacidade a partir de 85% do limite aparece na aba Disco e na CLI. A leitura
 principal da GUI ocorre a cada 5 segundos; o alerta de pressão usa o PSI já

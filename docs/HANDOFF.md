@@ -1,4 +1,11 @@
-# Passagem para o próximo agente — atualizada em 29/12/2026
+# Passagem para o próximo agente — atualizada em 30/12/2026
+
+## Proteção do Jupiter e histórico b27 — 30/12/2026
+
+1. Os P0 estão em `3488638` (piso desde o primeiro boot), `5156185` (admissão), `a0f5200` (telemetria da APU) e `9cdda2c` (tacômetro). Os P1 estão em `c3c92c9` (margens térmicas), `a9c0ecc` (recuperação compartilhada) e `6b58702` (janela rotativa). O aviso da bandeja está em `fee51c2`. O [push](https://github.com/Misael-art/Folego/actions/runs/52712097991) e o [PR](https://github.com/Misael-art/Folego/actions/runs/52712104656) de `b4fe4ae` passaram em dez verificações, com duas revisões externas puladas.
+2. A amostra das 05h30min36s motivou a correção `54570e2`. A segunda maior frequência de oito CPUs evita considerar um pico isolado como recuperação. Consulte o [diagnóstico](ROADMAP-RESILIENCIA-HOST.md) e os [limites da prévia](RELEASE-0.2.0b27.md). A origem da restrição física permanece desconhecida.
+3. O host operava perto de 400 MHz. Mantive builds e suítes completas nos runners do GitHub. No ambiente gerenciado, executei em série funções de teste isoladas de frequência, admissão, vídeo, ventoinha e rotação, com estados privados e sem carga sintética. As alterações anteriores de microfone e as versões locais em 15 arquivos ficam fora dos commits. Não usar o checkout com essas mudanças para criar o pacote.
+4. Conferir no artefato do SHA final a instalação, a leitura de frequência, a recusa de cargas e o crescimento da janela durante a saturação. Preservar o PR #17 aberto e os dados privados de verificação em `.scratch/release-b27/`. Manter o ensaio de duas horas pendente até recuperar margem.
 
 ## Validação e distribuição da b26 — 28 e 29/12/2026
 
