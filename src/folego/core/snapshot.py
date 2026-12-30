@@ -198,6 +198,7 @@ class Snapshot:
     fan_status: str | None = None
     recovery_guard: dict | None = None
     usb_pd: dict | None = None  # Negotiated supply, independent of battery and APU draw.
+    zero_hot: bool = False  # Repeated measured zero near a documented thermal trip.
 
     @property
     def ts_iso(self) -> str:

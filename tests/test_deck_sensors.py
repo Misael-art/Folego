@@ -117,3 +117,34 @@ def test_wrong_device_duplicate_board_and_other_hosts(tmp_path):
     assert unbound.usb_pd == {"state": "unbound"} and unbound.fan_status == "unbound"
     _put(tmp_path / "class/dmi/id", product_name="Other")
     assert sample(30).usb_pd is None
+
+
+def test_deck_hot_zero_requires_repeated_tachometer_and_an_identified_limit(tmp_path):
+    board, sample = _deck(tmp_path)
+    _put(board, fan1_input=0)
+    temp = tmp_path / "class/hwmon/hwmon3"
+    _put(temp, name="acpitz", temp1_input=93500)
+    assert not sample(10).zero_hot
+    _put(tmp_path / "class/thermal/thermal_zone0", type="acpitz",
+         trip_point_0_type="passive", trip_point_0_temp=100000)
+    assert not sample(15).zero_hot and not sample(20).zero_hot
+    _put(board, fan1_fault=1)
+    assert not sample(25).zero_hot
+    _put(board, fan1_fault=0)
+    assert not sample(30).zero_hot and not sample(35).zero_hot
+    warning = sample(40)
+    assert warning.zero_hot and warning.fan_rpm == 0
+    from folego.adapters.host_timeline import signal_sample, _valid_sample
+    row = signal_sample(warning)
+    assert row["zero_hot"] is True and _valid_sample(row)
+    for change in ({"temperature_c": 52}, {"fan_rpm": 1}, {"fan_rpm": False}, {"fan_status": "fault"},
+                   {"temperature_sensor": ""}, {"zero_hot": 1}, {"thermal_passive_c": None}):
+        assert not _valid_sample({**row, **change})
+    assert not sample(75).zero_hot
+    _put(temp, temp1_input=61000)
+    for t in (80, 85, 90):
+        assert not sample(t).zero_hot
+    _put(temp, temp1_input=95000)
+    _put(board, fan1_input=900)
+    for t in (95, 100, 105):
+        assert not sample(t).zero_hot

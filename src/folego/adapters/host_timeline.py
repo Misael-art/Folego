@@ -16,7 +16,7 @@ from .. import paths
 from ..actions.accessibility import private_path, save_object
 from ..core.battery_alerts import voltage_level
 from ..core.cpu_frequency import FLOOR_KHZ, jupiter_khz, valid_clocks
-from ..core.deck_sensors import MAX_GAP_S, pd_fields, valid_pd
+from ..core.deck_sensors import consecutive, hot_zero, pd_fields, valid_pd
 from ..core.host_guard import at_thermal_margin
 from ..core.snapshot import ERROR, MISSING, OK, PARTIAL, Snapshot, SourceQuality
 from ..safely.atomicfile import fsync_dir
@@ -236,12 +236,10 @@ class _DeckWindow:
             self.active.clear()
             return False, None
         now = snapshot.mono
-        if self.last is not None:
-            dt, wall = now - self.last[0], snapshot.ts - self.last[1]
-            if not (0 < dt <= MAX_GAP_S and 0 < wall <= MAX_GAP_S and abs(wall - dt) <= 1):
-                self.before = None
-                self.after = False
-                self.active.clear()
+        if not consecutive(self.last, now, snapshot.ts):
+            self.before = None
+            self.after = False
+            self.active.clear()
         self.last = now, snapshot.ts
         clocks = snapshot.cpu_frequency_khz
         active = set()
@@ -249,6 +247,8 @@ class _DeckWindow:
             active.add("floor")
         if snapshot.fan_status == "fault":
             active.add("fault")
+        if fields.get("zero_hot"):
+            active.add("zero_hot")
         # Debounce extra writes during oscillations. Confirmed changes to the
         # contract or power source retain their own immediate records.
         edge = bool(events or heat_edge or "previous" in fields["usb_pd"])
@@ -473,7 +473,7 @@ def _valid_sample(row: object) -> bool:
     if type(schema) is not int:
         return False
     if schema == 1:
-        return "usb_pd" not in row  # legacy records lack source quality
+        return "usb_pd" not in row and "zero_hot" not in row  # legacy records lack source quality
     if schema != 2:
         return False
     statuses = row.get("source_issues")
@@ -481,6 +481,12 @@ def _valid_sample(row: object) -> bool:
             or any(value not in (PARTIAL, MISSING, ERROR)
                    for value in statuses.values())):
         return False
+    if "zero_hot" in row:
+        if ("usb_pd" not in row or row["zero_hot"] is not True or "temperature" in statuses
+                or not hot_zero(row.get("fan_status"), row.get("fan_rpm"), row.get("fan_sensor"),
+                                row.get("temperature_sensor"), row.get("temperature_c"),
+                                row.get("thermal_passive_c"), row.get("thermal_critical_c"))):
+            return False
     if "usb_pd" in row:
         online = row.get("external_power_online") if "external_power" not in statuses else None
         if (row.get("jupiter") is not True or not valid_pd(row["usb_pd"], online)
@@ -722,7 +728,7 @@ def summarize_boot_timeline(directory: Path, boot_id: str) -> dict:
             gaps.append(round((b - a) / 1_000_000_000, 2))
     fields = ("at", "mono_ns", "collector_read_ms", "process_scan_ms", "cpu_busy_frac",
               "cpu_frequency_khz", "cpu_frequency_state", "source_issues",
-              "fan_status", "fan_rpm", "fan_sensor", "recovery_guard", "usb_pd",
+              "fan_status", "fan_rpm", "fan_sensor", "recovery_guard", "usb_pd", "zero_hot",
               "mem_available_kb", "swap_used_kb", "psi_mem_avg10", "psi_mem_avg60",
               "psi_io_avg10", "psi_io_avg60", "psi_cpu_avg10", "psi_cpu_avg60",
               "temperature_c", "temperature_sensor", "thermal_passive_c", "thermal_critical_c",

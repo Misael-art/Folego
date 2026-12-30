@@ -62,7 +62,28 @@ def pd_fields(snapshot):
     if not snapshot.boot_id or not math.isfinite(snapshot.mono) or snapshot.mono <= 0:
         return {}
     pd = snapshot.usb_pd if valid_pd(snapshot.usb_pd, online) else {"state": "unknown"}
-    return {"usb_pd": pd, "external_power_online": online}
+    result = {"usb_pd": pd, "external_power_online": online}
+    if (snapshot.zero_hot is True and snapshot.source("temperature").status == OK
+            and hot_zero(snapshot.fan_status, snapshot.fan_rpm, snapshot.fan_sensor,
+                         snapshot.temperature_sensor, snapshot.temperature_c,
+                         snapshot.thermal_passive_c, snapshot.thermal_critical_c)):
+        result["zero_hot"] = True
+    return result
+
+
+def hot_zero(status, rpm, fan, sensor, temperature, passive, critical):
+    from .host_guard import at_thermal_margin
+    return (status == "measured" and type(rpm) is int and rpm == 0
+            and isinstance(fan, str) and bool(fan.strip())
+            and isinstance(sensor, str) and bool(sensor.strip())
+            and at_thermal_margin(temperature, passive, critical, jupiter=True) is True)
+
+
+def consecutive(last, now, wall):
+    if last is None:
+        return False
+    dt, elapsed = now - last[0], wall - last[1]
+    return 0 < dt <= MAX_GAP_S and 0 < elapsed <= MAX_GAP_S and abs(elapsed - dt) <= 1
 
 
 def pd_text(pd, online):
@@ -123,30 +144,47 @@ def read_channels(root: Path, online: bool | None) -> Channels:
 
 
 class DeckSensors:
-    """Require equal pairs on two successive polls of the same controller."""
+    """Observe, never control. A break invalidates both windows independently."""
     def __init__(self):
-        self._context = self._candidate = self._confirmed = None
-        self._last = 0.0
+        self._context = self._candidate = self._confirmed = self._last = None
+        self._confirmed_at = self._zero_since = 0.0
+        self._thermal = None
+        self._zeros = 0
 
-    def observe(self, root, *, boot, now, online):
-        sample = read_channels(root, online)
+    def observe(self, sample, *, boot, now, wall, online, sensor, temperature, passive, critical):
         context = boot, sample.identity
-        valid = (bool(boot) and math.isfinite(now) and now > 0 and online is True
-                 and sample.identity is not None and sample.pair is not None)
-        if not valid or context != self._context or not 0 < now - self._last <= MAX_GAP_S:
+        known = (bool(boot) and math.isfinite(now) and now > 0 and math.isfinite(wall)
+                 and sample.identity is not None)
+        if not known or context != self._context or not consecutive(self._last, now, wall):
+            self._confirmed = self._candidate = self._thermal = None
+        self._context, self._last = context, (now, wall)
+        thermal = sample.sensor, sensor, passive, critical
+        if (known and hot_zero(sample.fan_status, sample.rpm, sample.sensor, sensor,
+                               temperature, passive, critical)):
+            if thermal != self._thermal:
+                self._zero_since, self._zeros = now, 0
+            self._thermal = thermal
+            self._zeros += 1
+        else:
+            self._thermal = None
+            self._zeros = 0
+        zero_hot = self._zeros >= 3 and now - self._zero_since >= 10
+        return self._power(sample, known, now, online), zero_hot
+
+    def _power(self, sample, known, now, online):
+        if not known or online is not True or sample.pair is None:
             self._confirmed = self._candidate = None
-        self._context, self._last = context, now
-        if not valid:
             state = sample.fan_status if sample.fan_status in ("unbound", "missing") else "unknown"
-            return sample, {"state": "offline" if online is False else state}
+            return {"state": "offline" if online is False else state}
         if sample.pair != self._candidate:
             self._candidate = sample.pair
-            return sample, {"state": "pending"}
+            return {"state": "pending"}
         mv, ma = sample.pair
         result = {"state": "confirmed", "voltage_mv": mv, "current_ma": ma,
                   "power_w": mv * ma / 1_000_000}
-        if self._confirmed and self._confirmed != sample.pair:
+        if (self._confirmed and self._confirmed != sample.pair
+                and now - self._confirmed_at <= 2 * MAX_GAP_S):
             result["previous"] = {"voltage_mv": self._confirmed[0],
                                   "current_ma": self._confirmed[1]}
-        self._confirmed = sample.pair
-        return sample, result
+        self._confirmed, self._confirmed_at = sample.pair, now
+        return result

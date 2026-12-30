@@ -13,7 +13,7 @@ from typing import Callable
 from .. import paths
 from . import procfs, sysfs, tmpfs as tmpfs_read
 from .cpu_frequency import FrequencyTracker
-from .deck_sensors import DeckSensors
+from .deck_sensors import DeckSensors, read_channels
 from .snapshot import (AppRSS, CpuTimes, ERROR, MISSING, OK, PARTIAL,
                        ProcInfo, Snapshot, SourceQuality)
 
@@ -150,13 +150,11 @@ class MetricsCollector:
             boot_id = (root / "sys/kernel/random/boot_id").read_text().strip()
         except OSError:
             boot_id = ""
-        usb_pd = None
+        online = external_power if power_quality.status == OK else None
         if jupiter:
             if self._deck is None:
                 self._deck = DeckSensors()
-            channels, usb_pd = self._deck.observe(
-                self._sys(), boot=boot_id, now=started,
-                online=external_power if power_quality.status == OK else None)
+            channels = read_channels(self._sys(), online)
             fan_rpm, fan_sensor, fan_status = channels.rpm, channels.sensor, channels.fan_status
         else:
             self._deck = None
@@ -164,6 +162,12 @@ class MetricsCollector:
         cpu_count = self.cpu_count or os.cpu_count() or 1
         frequencies = sysfs.cpu_frequencies(self._sys(), cpu_count)
         finished = self.clock()
+        wall = self.wall_clock()
+        usb_pd, zero_hot = None, False
+        if jupiter:
+            usb_pd, zero_hot = self._deck.observe(
+                channels, boot=boot_id, now=finished, wall=wall, online=online,
+                sensor=sensor, temperature=temperature, passive=passive, critical=critical)
         elapsed = (None if self._prev_mono is None
                    else max(0.0, finished - self._prev_mono))
         cpu_busy_frac = self._cpu_fraction(cpu, elapsed)
@@ -189,13 +193,14 @@ class MetricsCollector:
             fan_sensor=fan_sensor,
             fan_status=fan_status,
             usb_pd=usb_pd,
+            zero_hot=zero_hot,
             jupiter=jupiter,
             thermal_passive_c=passive,
             thermal_critical_c=critical,
             battery=battery,
             external_power_online=external_power,
             boot_id=boot_id,
-            ts=self.wall_clock(),
+            ts=wall,
             mem=mem,
             swap_used_kb=sum(s.used_kb for s in swaps.entries),
             swap_total_kb=sum(s.size_kb for s in swaps.entries),
@@ -219,7 +224,7 @@ class MetricsCollector:
             cpu_frequency_khz=frequencies,
             cpu_frequency_state=self._frequency.observe(
                 boot=boot_id, now=finished,
-                online=external_power if power_quality.status == OK else None,
+                online=online,
                 busy=cpu_busy_frac, frequencies=frequencies, jupiter=jupiter),
             swap_activity=self._swap_activity(root, boot_id, finished),
             process_scan_ms=process_scan_ms,

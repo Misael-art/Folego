@@ -118,6 +118,8 @@ def describe_summary(summary):
 def fan_text(row):
     from .deck_sensors import pd_text
     text = _fan_text(row)
+    if row.get("zero_hot") is True:
+        text += " · calor persistente com 0 RPM, verifique a refrigeração"
     if row.get("usb_pd") is not None:
         online = row.get("external_power_online")
         if "external_power" in (row.get("source_issues") or {}):
