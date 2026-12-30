@@ -159,7 +159,8 @@ class ThermalTracker:
     def observe(self, snapshot: Snapshot) -> dict:
         result = self._temperature(snapshot)
         if snapshot.mono > 0 and not snapshot.is_stale(15):
-            result.update(cpu_frequency_khz=snapshot.cpu_frequency_khz,
+            result.update(fan_status=snapshot.fan_status, fan_sensor=snapshot.fan_sensor,
+                          cpu_frequency_khz=snapshot.cpu_frequency_khz,
                           cpu_frequency_state=snapshot.cpu_frequency_state,
                           desktop=snapshot.desktop)
         return result

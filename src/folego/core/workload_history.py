@@ -53,6 +53,8 @@ def describe(row):
                      f"sessão {group} · grupo {item['group']} · {owner}")
     if video := desktop_text(row):
         lines.append(video)
+    if "fan_status" in row:
+        lines.append(fan_text(row))
     frequencies = row.get("cpu_frequency_khz")
     if frequencies and all(type(v) is int and v > 0 for v in frequencies):
         lines.append(f"Frequência informada pela CPU · {min(frequencies)/1000:.0f} a "
@@ -111,6 +113,21 @@ def describe_summary(summary):
             lines.append(f"{name} · RSS entre {rss['min']/1024:.0f} e {rss['max']/1024:.0f} MiB "
                          f"em {rss['samples']} amostras")
     return "\n".join(lines)
+
+
+def fan_text(row):
+    status, rpm = row.get("fan_status"), row.get("fan_rpm")
+    if status in (None, "measured") and type(rpm) is int and 0 <= rpm <= 100_000:
+        return f"Cooler: {rpm} RPM"
+    if status == "fault":
+        return "RPM indisponível · sensor sinalizou falha"
+    if status == "unbound":
+        return "RPM indisponível · controlador do Deck sem driver associado"
+    if status == "missing":
+        return "RPM indisponível · sensor do Deck ausente no sistema"
+    if status == "unknown":
+        return "RPM indisponível · leitura inconclusiva"
+    return "RPM indisponível"
 
 
 def processor_text(row, *, include_cpu=True):

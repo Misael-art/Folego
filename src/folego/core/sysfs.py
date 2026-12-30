@@ -174,6 +174,54 @@ def read_temperature(root: Path) -> tuple[float | None, str]:
 
 
 def read_fan_speed(root: Path) -> tuple[int | None, str]:
+    return fan_reading(root, jupiter=is_jupiter(root))[:2]
+
+
+def fan_reading(root: Path, *, jupiter: bool) -> tuple[int | None, str, str]:
+    """A dock's fan, the requested speed and PWM are not the internal tachometer."""
+    if not jupiter:
+        rpm, source = _host_fan(root)
+        return rpm, source, "measured" if rpm is not None else "unavailable"
+    import itertools
+    source = ""
+    try:
+        boards = list(itertools.islice((root / "class/hwmon").iterdir(), 65))
+        if len(boards) > 64:
+            return None, "", "unknown"
+        candidates = []
+        for board in boards:
+            if not board.name.startswith("hwmon"):
+                continue
+            name = (board / "name").read_text().strip()
+            if name in ("steamdeck_hwmon", "steamdeck", "steamdeck-hwmon"):
+                candidates.append((board, name))
+        if not candidates:
+            ec = root / "bus/platform/devices/VLV0100:00"
+            if ec.is_dir():
+                try:
+                    (ec / "driver").lstat()
+                except FileNotFoundError:
+                    return None, "", "unbound"
+            return None, "", "missing"
+        if len(candidates) != 1:
+            return None, "", "unknown"
+        board, name = candidates[0]
+        source = f"{name} · fan1"
+        try:
+            fault = (board / "fan1_fault").read_text().strip()
+        except FileNotFoundError:
+            fault = None  # Optional channel.
+        if fault == "1":
+            return None, source, "fault"
+        if fault not in (None, "0"):
+            return None, source, "unknown"
+        rpm = _battery_int(board / "fan1_input", maximum=100_000)
+        return rpm, source, "measured" if rpm is not None else "unknown"
+    except (ValueError, OSError):
+        return None, source, "unknown"
+
+
+def _host_fan(root: Path) -> tuple[int | None, str]:
     """Read a CPU-labelled or first host fan tachometer; never use a GPU fan."""
     import itertools
 

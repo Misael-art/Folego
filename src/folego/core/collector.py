@@ -136,7 +136,8 @@ class MetricsCollector:
             add("self_rss", OK)
 
         temperature, sensor = sysfs.read_temperature(self._sys())
-        fan_rpm, fan_sensor = sysfs.read_fan_speed(self._sys())
+        jupiter = sysfs.is_jupiter(self._sys())
+        fan_rpm, fan_sensor, fan_status = sysfs.fan_reading(self._sys(), jupiter=jupiter)
         passive, critical = sysfs.read_thermal_trips(self._sys(), sensor)
         add("temperature", OK if temperature is not None else MISSING,
             "sensor térmico indisponível" if temperature is None else sensor)
@@ -174,6 +175,8 @@ class MetricsCollector:
             temperature_sensor=sensor,
             fan_rpm=fan_rpm,
             fan_sensor=fan_sensor,
+            fan_status=fan_status,
+            jupiter=jupiter,
             thermal_passive_c=passive,
             thermal_critical_c=critical,
             battery=battery,
@@ -204,7 +207,7 @@ class MetricsCollector:
             cpu_frequency_state=self._frequency.observe(
                 boot=boot_id, now=finished,
                 online=external_power if power_quality.status == OK else None,
-                busy=cpu_busy_frac, frequencies=frequencies, jupiter=sysfs.is_jupiter(self._sys())),
+                busy=cpu_busy_frac, frequencies=frequencies, jupiter=jupiter),
             swap_activity=self._swap_activity(root, boot_id, finished),
             process_scan_ms=process_scan_ms,
             tmpfs_scan_ms=tmpfs_scan_ms,

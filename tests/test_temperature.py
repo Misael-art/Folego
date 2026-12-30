@@ -70,3 +70,41 @@ def test_collector_carries_temperature_and_fan_from_sysfs(fake_proc, tmp_path):
     snapshot = MetricsCollector(proc_root=fake_proc, sys_root=tmp_path).collect()
     assert (snapshot.temperature_c, snapshot.temperature_sensor) == (56, 'k10temp')
     assert (snapshot.fan_rpm, snapshot.fan_sensor) == (2340, 'thinkpad · fan1')
+
+
+def test_jupiter_fan_ignores_dock_pwm_and_reports_unbound_ec(tmp_path):
+    from folego.core.sysfs import fan_reading
+    from folego.core.workload_history import fan_text
+    ec = tmp_path / "bus/platform/devices/VLV0100:00"
+    ec.mkdir(parents=True)
+    sensor(tmp_path, "dock", [])
+    board = tmp_path / "class/hwmon/hwmon0"
+    (board / "fan1_input").write_text("3000")
+    assert fan_reading(tmp_path, jupiter=True) == (None, "", "unbound")
+    assert "sem driver" in fan_text({"fan_status": "unbound"})
+    (ec / "driver").mkdir()
+    assert fan_reading(tmp_path, jupiter=True) == (None, "", "missing")
+    (board / "name").write_text("steamdeck_hwmon")
+    (board / "fan1_input").rename(board / "fan1_target")
+    (board / "pwm1").write_text("155")
+    assert fan_reading(tmp_path, jupiter=True)[::2] == (None, "unknown")
+
+
+def test_jupiter_fan_preserves_zero_fault_and_provenance(tmp_path):
+    from folego.core.sysfs import fan_reading
+    from folego.core.workload_history import fan_text
+    sensor(tmp_path, "steamdeck_hwmon", [])
+    board = tmp_path / "class/hwmon/hwmon0"
+    for raw, status, rpm in (("0", "measured", 0), ("4057", "measured", 4057),
+                             ("-1", "unknown", None), ("?", "unknown", None)):
+        (board / "fan1_input").write_text(raw)
+        assert fan_reading(tmp_path, jupiter=True) == (rpm, "steamdeck_hwmon · fan1", status)
+    (board / "fan1_input").write_text("4500")
+    (board / "fan1_fault").write_text("1")
+    assert fan_reading(tmp_path, jupiter=True)[::2] == (None, "fault")
+    (board / "fan1_fault").write_text("0")
+    assert fan_reading(tmp_path, jupiter=True)[::2] == (4500, "measured")
+    sensor(tmp_path, "steamdeck", [])
+    assert fan_reading(tmp_path, jupiter=True)[::2] == (None, "unknown")
+    assert "0 RPM" in fan_text({"fan_rpm": 0, "fan_status": "measured"})
+    assert "falha" in fan_text({"fan_status": "fault"})

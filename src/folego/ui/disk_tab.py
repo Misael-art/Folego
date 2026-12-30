@@ -324,13 +324,13 @@ class HostHealthPanel(QWidget):
                                        f"{value:g} °C agora · pico {peak:g} °C em 4 min")
             limit = thermal.get("passive_c")
             critical = thermal.get("critical_c")
-            rpm = thermal.get("fan_rpm")
+            from ..core.workload_history import fan_text
             top = thermal.get("top_process")
             details = [f"Limite passivo: {limit:g} °C" if limit is not None else
                        "Limite passivo não informado",
                        f"Limite crítico: {critical:g} °C" if critical is not None else
                        "Limite crítico não informado",
-                       f"Cooler: {rpm} RPM" if rpm is not None else "RPM indisponível"]
+                       fan_text(thermal)]
             if top:
                 details.append(f"Maior CPU no pico: {top['name']} ({top['cpu_percent_of_core']:g}% de um núcleo); relação não comprovada")
             self.thermal_detail.setText(" · ".join(details))

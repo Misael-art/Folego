@@ -1075,7 +1075,7 @@ def _cmd_host_health(args) -> int:
     from .actions.power_profile_guard import PowerProfileGuard, PowerProfileError
     from dataclasses import replace
     from .adapters.display_health import DisplayProbe
-    from .core.workload_history import processor_text
+    from .core.workload_history import fan_text, processor_text
     report = HostObserver(record=False).observe()
     snapshot = replace(MetricsCollector().collect(),
                        desktop=DisplayProbe(paths.sys_root()).sample(timeout=.25))
@@ -1090,6 +1090,7 @@ def _cmd_host_health(args) -> int:
     else:
         thermal = report["thermal"]
         print("Saúde do host — somente leitura")
+        print(fan_text(thermal))
         if detail := processor_text(thermal):
             print(detail)
         print(f"Temperatura: {thermal['sensor'] or 'fonte desconhecida'} "
@@ -1170,7 +1171,7 @@ def _cmd_ntfs_recovery(args) -> int:
 
 def _cmd_host_timeline(args) -> int:
     from .adapters.host_timeline import POWER_EVENT_LABELS, read_timeline
-    from .core.workload_history import processor_text
+    from .core.workload_history import fan_text, processor_text
     try:
         active_boot_id = (Path(paths.proc_root()) /
                           "sys/kernel/random/boot_id").read_text().strip()
@@ -1192,6 +1193,8 @@ def _cmd_host_timeline(args) -> int:
                   "Use folego disk timeline-archive para revisar o arquivamento.")
         from .core.workload_history import desktop_text
         for row in report["samples"][-10:]:
+            if "fan_status" in row:
+                print("  " + fan_text(row))
             if clocks := processor_text({"cpu_frequency_khz": row.get("cpu_frequency_khz"),
                                          "cpu_frequency_state": row.get("cpu_frequency_state")}):
                 print("  " + clocks)
