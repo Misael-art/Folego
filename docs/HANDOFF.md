@@ -7,7 +7,7 @@
 3. A instalação esperou a fonte externa, reconhecida às 13h35 com a bateria em 30%. A janela da b33 registrou de 2.785 a 3.093 RPM sem acusar falha. O sinal do controlador não ficou ativo depois da ativação. O caso com sinal ativo foi visto no Jupiter com o código antes do empacotamento e nos testes. O monitor de entrada em execução ainda é o da b31 e passa à b33 no próximo início. Evidência privada em `.scratch/kernel-b33/`.
 4. **Sinal e piso coincidem por completo na janela de 12h54 a 13h40.** As 56 amostras no piso tinham o sinal, e as 134 fora do piso não tinham. A coincidência não mostra qual vem primeiro nem a causa.
 5. **Fonte de 42,9 W.** Desde 13h35, o contrato é de 15 V e 2,86 A, no lugar dos 27 W anteriores. Nas 18 amostras com fonte dessa janela, houve uma no piso. É pouco para concluir. Próximo passo: comparar alguns dias de histórico com essa fonte.
-6. A página pública da b32 ainda traz a explicação antiga, de que o sinal se apagava acima de 1.967 RPM. O arquivo `docs/RELEASE-0.2.0b32.md` já está corrigido.
+6. A página pública da b32 foi corrigida a pedido do usuário. Ela não afirma mais que o sinal se apaga acima de 1.967 RPM e aponta para a b33. Tag e anexos não mudaram.
 
 ## Sinal da ventoinha e piso de 400 MHz — 30/12/2026
 
