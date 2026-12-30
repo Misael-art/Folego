@@ -88,6 +88,7 @@ def _save_tail(folder, item):
     if len(json.dumps(payload, ensure_ascii=False).encode()) > 65536:
         raise ValueError("janela de diagnóstico excede 64 KiB")
     save_object(_tail_path(folder), payload)
+    return batches[-1]
 
 
 _SOURCES = ("meminfo", "swaps", "pressure_memory", "pressure_io", "pressure_cpu",
@@ -226,6 +227,8 @@ class HostTimelineRecorder:
         self._voltage_critical = False
         self.last_error = ""
         self._thermal = ThermalWindow(self.directory.parent / "thermal-window.json")
+        from .timeline_window import PageWriter
+        self._pages = PageWriter(self.directory)
 
     def record(self, snapshot: Snapshot) -> None:
         if not _BOOT_ID.fullmatch(snapshot.boot_id or ""):
@@ -326,11 +329,16 @@ class HostTimelineRecorder:
                     item["power_events"] = events
                 if urgent:
                     item["load_event"] = load_event
-                _save_tail(self.directory, item)
+                batch = _save_tail(self.directory, item)
                 self._fallback_directory = self.directory.lstat().st_mtime_ns
                 self._last_fallback = snapshot.mono
                 self._remember_power(online, critical)
                 self.last_error += " · últimas amostras preservadas em janela limitada"
+                self._pages.record(batch)
+                if self._pages.error:
+                    self.last_error += " · " + self._pages.error
+                elif self._pages.last and self._pages.last[0] == snapshot.boot_id:
+                    self.last_error += " · janela rotativa ativa"
             except (OSError, ValueError) as error:
                 self.last_error += f" · janela indisponível: {error}"
             return
@@ -419,7 +427,7 @@ def _valid_sample(row: object) -> bool:
 def read_timeline(directory: Path | None = None, *, limit: int = 80,
                   boot_id: str | None = None,
                   active_boot_id: str | None = None,
-                  tail_bytes: int | None = None) -> dict:
+                  tail_bytes: int | None = None, include_rolling: bool = False) -> dict:
     """Read private samples; the slow observer can bound reads to a file tail."""
     folder = Path(directory) if directory else paths.host_timeline_dir()
     try:
@@ -465,7 +473,8 @@ def read_timeline(directory: Path | None = None, *, limit: int = 80,
                     if archived.exists() or archived.is_symlink():
                         files = [archived]
         files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-        recent = deque(maxlen=max(1, min(limit, 200)))
+        expanded = include_rolling and tail_bytes is None
+        recent = deque(maxlen=max(1, min(limit, 576 if expanded else 200)))
         malformed = 0
         limited = False
         no_complete_line = False
@@ -563,9 +572,13 @@ def read_timeline(directory: Path | None = None, *, limit: int = 80,
                     quality, limited = "partial", True
                     reason = (" · ".join(filter(None, [reason if malformed else "",
                                                        "janela preservada do incidente"])))
-        return {"quality": quality, "reason": reason, "samples": samples,
-                **({"incident": {k: v for k, v in saved.items() if k != "samples"}} if saved else {}),
-                "capacity": capacity, "window_limited": limited}
+        report = {"quality": quality, "reason": reason, "samples": samples,
+                  **({"incident": {k: v for k, v in saved.items() if k != "samples"}} if saved else {}),
+                  "capacity": capacity, "window_limited": limited}
+        if expanded:
+            from .timeline_window import extend
+            return extend(folder, report, tail_boot, recent.maxlen, batches)
+        return report
     except (OSError, ValueError, UnicodeError, TypeError) as exc:
         return {"quality": "unknown", "reason": str(exc), "samples": [],
                 "capacity": None}

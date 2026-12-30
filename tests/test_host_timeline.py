@@ -491,3 +491,94 @@ def test_saved_tail_outlives_two_boot_rollover_even_with_an_older_jsonl(tmp_path
     assert result["quality"] == "partial"
     assert result["incident"]["journal_tail"] == item["journal_tail"]
     assert [r["mono_ns"] // 10**9 for r in result["samples"]] == [100, 115]
+
+
+def test_rolling_pages_recover_after_restart_and_wrap_without_touching_archive(tmp_path, monkeypatch):
+    from folego.adapters import timeline_window as window
+    folder = tmp_path / "timeline"
+    rec = HostTimelineRecorder(folder)
+    rec.record(_snapshot(80))
+    path = folder / f"{BOOT}.jsonl"
+    original = path.read_bytes()
+    monkeypatch.setattr(window, "PAGES", 3)
+    with monkeypatch.context() as patch:
+        patch.setattr(host_timeline, "_TOTAL_LIMIT", len(original))
+        for index in range(26):
+            if index == 13:
+                rec = HostTimelineRecorder(folder)
+            rec.record(_snapshot(100 + 15 * index))
+        assert path.read_bytes() == original
+        pages = list(window.directory(folder).iterdir())
+        assert len(pages) == 3
+        assert all(p.stat().st_size <= 65536 and stat.S_IMODE(p.stat().st_mode) == 0o600 for p in pages)
+        result = read_timeline(folder, active_boot_id=BOOT, include_rolling=True)
+        assert result["quality"] == "partial" and result["capacity"]["at_limit"]
+        assert result["capacity"]["rolling"]["pages"] == 3
+        assert [r["mono_ns"] // 10**9 for r in result["samples"]] == (
+            [80] + [100 + 15*i for i in range(6, 26)])
+        assert len(read_timeline(folder, boot_id=BOOT, limit=4, include_rolling=True)["samples"]) == 4
+        # Incident capture and agent decisions still have their original read budgets.
+        assert len(read_timeline(folder, boot_id=BOOT, tail_bytes=65536)["samples"]) == 7
+    rec.record(_snapshot(500))
+    report = read_timeline(folder, active_boot_id=BOOT, include_rolling=True)
+    assert not report["capacity"]["at_limit"]
+    assert report["samples"][-1]["mono_ns"] == 500 * 10**9
+    assert len({r["mono_ns"] for r in report["samples"]}) == 22
+
+
+def test_rolling_corruption_is_preserved_with_independent_emergency_tail(tmp_path, monkeypatch):
+    from folego.adapters import timeline_window as window
+    folder = tmp_path / "timeline"
+    monkeypatch.setattr(window, "PAGES", 1)
+    monkeypatch.setattr(host_timeline, "_TOTAL_LIMIT", 1)
+    rec = HostTimelineRecorder(folder)
+    for i in range(6):
+        rec.record(_snapshot(100 + i*15))
+    page, = window.directory(folder).iterdir()
+    bad = page.read_bytes().replace(b'"temperature_c":81', b'"temperature_c":77')
+    assert bad != page.read_bytes()
+    page.write_bytes(bad)
+    for i in range(6, 12):
+        rec.record(_snapshot(100 + i*15))
+    assert page.read_bytes() == bad and "rotativa indisponível" in rec.last_error
+    report = read_timeline(folder, boot_id=BOOT, include_rolling=True)
+    assert report["quality"] == "partial" and report["capacity"]["rolling"]["state"] == "unknown"
+    assert report["samples"][-1]["mono_ns"] == 265 * 10**9
+    assert all(row["temperature_c"] == 81 for row in report["samples"])
+
+
+def test_rolling_pages_keep_boot_ids_separate_and_reject_links(tmp_path, monkeypatch):
+    from folego.adapters import timeline_window as window
+    folder = tmp_path / "timeline"
+    monkeypatch.setattr(host_timeline, "_TOTAL_LIMIT", 1)
+    rec = HostTimelineRecorder(folder)
+    for boot in (BOOT, "a"*8 + BOOT[8:], "b"*8 + BOOT[8:]):
+        for i in range(6):
+            rec.record(_snapshot(100 + i*15, boot))
+    report = read_timeline(folder, boot_id=BOOT, include_rolling=True)
+    assert len(report["samples"]) == 6 and all(row["boot_id"] == BOOT for row in report["samples"])
+    target = tmp_path / "unrelated"
+    target.write_text("personal")
+    (window.directory(folder) / "unknown").symlink_to(target)
+    for i in range(6, 12):
+        rec.record(_snapshot(100 + i*15, boot))
+    assert "rotativa indisponível" in rec.last_error and target.read_text() == "personal"
+
+
+def test_cli_timeline_reads_rolling_pages_with_a_bounded_limit(tmp_path, monkeypatch, capsys):
+    import pytest
+    from folego import cli, paths
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setattr(host_timeline, "_TOTAL_LIMIT", 1)
+    recorder = HostTimelineRecorder(paths.host_timeline_dir())
+    for index in range(13):
+        recorder.record(_snapshot(100 + index * 15))
+    parser = cli.build_parser()
+    args = parser.parse_args(["disk", "timeline", "--boot-id", BOOT, "--samples", "10", "--json"])
+    cli._cmd_host_timeline(args)
+    report = json.loads(capsys.readouterr().out)
+    assert report["quality"] == "partial" and report["effect"] == "none"
+    assert len(report["samples"]) == 10 and report["capacity"]["rolling"]["pages"] == 2
+    for count in ("0", "577"):
+        with pytest.raises(SystemExit):
+            parser.parse_args(["disk", "timeline", "--samples", count])

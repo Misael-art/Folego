@@ -414,6 +414,8 @@ def build_parser() -> argparse.ArgumentParser:
     timeline = disk_sub.add_parser("timeline", help="amostras locais antes de incidentes (somente leitura)")
     timeline.add_argument("--json", action="store_true", help="saída para máquinas")
     timeline.add_argument("--boot-id", help="consultar um boot específico preservado")
+    timeline.add_argument("--samples", metavar="N", type=_timeline_sample_count,
+                          help="ler de 1 a 576 amostras, incluindo a janela rotativa")
 
     archive = disk_sub.add_parser("timeline-archive", help="preserva um boot anterior fora da coleta ativa")
     archive.add_argument("boot_id", nargs="?", help="sem ID lista os boots anteriores candidatos")
@@ -1171,6 +1173,13 @@ def _cmd_ntfs_recovery(args) -> int:
     return EXIT_OK
 
 
+def _timeline_sample_count(value):
+    count = int(value)
+    if not 1 <= count <= 576:
+        raise argparse.ArgumentTypeError("Informe de 1 a 576 amostras")
+    return count
+
+
 def _cmd_host_timeline(args) -> int:
     from .adapters.host_timeline import POWER_EVENT_LABELS, read_timeline
     from .core.workload_history import fan_text, processor_text
@@ -1179,8 +1188,9 @@ def _cmd_host_timeline(args) -> int:
                           "sys/kernel/random/boot_id").read_text().strip()
     except OSError:
         active_boot_id = None
-    report = read_timeline(limit=80, boot_id=args.boot_id,
-                           active_boot_id=active_boot_id or None)
+    requested = getattr(args, "samples", None)
+    report = read_timeline(limit=requested or 80, boot_id=args.boot_id,
+                           active_boot_id=active_boot_id or None, include_rolling=True)
     if args.json:
         _emit_machine({"ok": report["quality"] == "ok", "outcome": "observado",
                        "effect": "none", **report})
@@ -1193,8 +1203,11 @@ def _cmd_host_timeline(args) -> int:
         elif capacity.get("near_limit"):
             print(f"Histórico: {capacity['boot_files']}/{capacity['boot_files_limit']} boots ativos. "
                   "Use folego disk timeline-archive para revisar o arquivamento.")
+        rolling = capacity.get("rolling") or {}
+        if rolling.get("state") == "observed":
+            print(f"Janela rotativa · {rolling['pages']}/{rolling['page_limit']} páginas privadas")
         from .core.workload_history import desktop_text
-        for row in report["samples"][-10:]:
+        for row in report["samples"][-(requested or 10):]:
             if "fan_status" in row:
                 print("  " + fan_text(row))
             if clocks := processor_text({"cpu_frequency_khz": row.get("cpu_frequency_khz"),
