@@ -15,6 +15,7 @@ from pathlib import Path
 from .. import paths
 from ..actions.accessibility import private_path, save_object
 from ..core.battery_alerts import voltage_level
+from ..core.host_guard import at_thermal_margin
 from ..core.snapshot import ERROR, MISSING, OK, PARTIAL, Snapshot, SourceQuality
 from ..safely.atomicfile import fsync_dir
 from .thermal_window import ThermalWindow
@@ -172,7 +173,7 @@ def _sample(snapshot: Snapshot) -> dict:
             "cpu_busy_frac": snapshot.cpu_busy_frac,
             "cpu_frequency_state": snapshot.cpu_frequency_state,
             "cpu_frequency_khz": snapshot.cpu_frequency_khz,
-            **({"fan_status": snapshot.fan_status, "fan_rpm": snapshot.fan_rpm,
+            **({"jupiter": snapshot.jupiter, "fan_status": snapshot.fan_status, "fan_rpm": snapshot.fan_rpm,
                 "fan_sensor": snapshot.fan_sensor if snapshot.jupiter else ""}
                if snapshot.jupiter or snapshot.fan_rpm is not None else {}),
             # Sparse: in schema 2, an unlisted source is OK. Old schema has
@@ -212,7 +213,7 @@ def _sample(snapshot: Snapshot) -> dict:
 
 
 class HostTimelineRecorder:
-    """Sync each recorded sample, with power events bypassing the 15 s cadence."""
+    """Sync each sample, including bounded early evidence of host incidents."""
 
     def __init__(self, directory: Path | None = None, *, interval_s: float = 15.0):
         self.directory = Path(directory) if directory else paths.host_timeline_dir()
@@ -223,6 +224,8 @@ class HostTimelineRecorder:
         self._fallback_directory = None
         self._written = 0
         self._last_load_evidence = -float("inf")
+        self._last_heat_evidence = -float("inf")
+        self._hot = False
         self._last_external_power = None
         self._voltage_critical = False
         self.last_error = ""
@@ -240,6 +243,8 @@ class HostTimelineRecorder:
             self._last_fallback = -float("inf")
             self._written = 0
             self._last_load_evidence = -float("inf")
+            self._last_heat_evidence = -float("inf")
+            self._hot = False
             self._last_external_power = None
             self._voltage_critical = False
         self._thermal.record(snapshot)
@@ -262,7 +267,18 @@ class HostTimelineRecorder:
                          or (snapshot.cpu_busy_frac or 0) >= .85
                          and (snapshot.process_scan_ms or 0) >= 1000)
         urgent = load_evidence and snapshot.mono - self._last_load_evidence >= 60
-        if not (events or urgent):
+        # A short peak can otherwise disappear when the four-minute thermal
+        # window rotates. Reuse this sample and both existing storage budgets.
+        heat_edge = False
+        if snapshot.temperature_sensor and snapshot.source("temperature").status == OK:
+            hot = at_thermal_margin(snapshot.temperature_c, snapshot.thermal_passive_c,
+                                    snapshot.thermal_critical_c, jupiter=snapshot.jupiter)
+            if hot is not None:
+                heat_edge = hot and not self._hot and snapshot.mono - self._last_heat_evidence >= 60
+                self._hot = hot
+                if heat_edge:
+                    self._last_heat_evidence = snapshot.mono
+        if not (events or urgent or heat_edge):
             if snapshot.mono - self._last_mono < self.interval_s:
                 self._remember_power(online, critical)
                 return

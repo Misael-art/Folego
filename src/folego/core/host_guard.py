@@ -145,6 +145,17 @@ JUPITER_WATCH_C = 80
 JUPITER_HOLD_C = 85
 
 
+def at_thermal_margin(celsius, passive, critical, *, jupiter):
+    """Observational marker for the timeline. Unknown is not a cooldown."""
+    if type(celsius) not in (float, int) or not -20 <= celsius <= 150:
+        return None
+    if type(critical) in (float, int) and 10 < critical <= 150 and celsius >= critical:
+        return True
+    if type(passive) not in (float, int) or not 10 < passive <= 150:
+        return None
+    return celsius >= (min(90, passive - 10) if jupiter else passive - 10)
+
+
 def thermal_guard(celsius, passive, *, jupiter):
     """Admission advice only. Never change a fan, power profile or relief grant."""
     if not jupiter:
@@ -153,7 +164,7 @@ def thermal_guard(celsius, passive, *, jupiter):
             or type(passive) not in (int, float) or not 10 < passive <= 150):
         return {"band": "unknown", "message": "Margem térmica sem leitura ou limite confiável"}
     stop = min(90, passive - 10)
-    if celsius >= stop:
+    if at_thermal_margin(celsius, passive, None, jupiter=True):
         band, message = "stop", "Margem térmica insuficiente"
     elif celsius >= JUPITER_HOLD_C:
         band, message = "hold", "Margem térmica reduzida. Adie o próximo lote pesado."

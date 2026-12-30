@@ -233,6 +233,43 @@ def test_capacity_warns_before_history_stops_without_rotating_any_bytes(tmp_path
     assert path.read_bytes() == original
 
 
+def test_short_thermal_spike_reaches_history_between_pulses(tmp_path, monkeypatch):
+    for saturated in (False, True):
+        folder = tmp_path / str(saturated) / "timeline"
+        recorder = HostTimelineRecorder(folder)
+
+        def pulse(mono, celsius):
+            recorder.record(replace(_snapshot(mono), jupiter=True,
+                                    temperature_c=celsius, thermal_passive_c=100))
+
+        pulse(100, 69)
+        with monkeypatch.context() as patch:
+            if saturated:
+                patch.setattr(host_timeline, "_TOTAL_LIMIT", (folder / f"{BOOT}.jsonl").stat().st_size)
+            pulse(105, 93)
+            pulse(110, 94)
+            pulse(111, 74)
+            pulse(112, 90)  # No extra sync for a bouncing signal.
+            pulse(120, 70)
+            pulse(165, 68)
+            pulse(170, 90)
+        report = read_timeline(folder, boot_id=BOOT, include_rolling=True)
+        assert [row["temperature_c"] for row in report["samples"]] == [69, 93, 70, 68, 90]
+        assert report["quality"] == ("partial" if saturated else "ok")
+
+
+def test_heat_trigger_requires_the_sensor_and_a_proven_limit(tmp_path):
+    folder = tmp_path / "timeline"
+    recorder = HostTimelineRecorder(folder)
+    recorder.record(_snapshot(100))
+    hot = replace(_snapshot(105), temperature_c=94, jupiter=True)
+    recorder.record(hot)
+    recorder.record(replace(hot, mono=106, thermal_passive_c=100, temperature_sensor=""))
+    recorder.record(replace(hot, mono=107, thermal_passive_c=100, sources=()))
+    recorder.record(replace(hot, mono=108, thermal_passive_c=95, temperature_c=85))
+    assert [r["temperature_c"] for r in read_timeline(folder)["samples"]] == [81, 85]
+
+
 def test_thermal_window_retains_peak_when_full_timeline_cannot_record(tmp_path, monkeypatch):
     from folego.adapters import thermal_window
 
