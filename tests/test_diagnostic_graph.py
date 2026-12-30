@@ -98,3 +98,42 @@ def test_partial_coverage_and_missing_audit_keep_valid_evidence(tmp_path, monkey
     assert "Linha do tempo parcial" in result.notes and "Auditoria indisponível" in result.notes
     assert list(markers(result.points)) == [Marker(result.points[0].at, "Frequência baixa da CPU")]
     assert not read_graph(OTHER, active=BOOT).points
+
+
+def test_deck_markers_link_nearby_events_in_both_directions():
+    from folego.core.diagnostic_graph import correlations
+    from test_host_timeline import _CHANGED, _deck_sample
+    change = live_point(_deck_sample(20, pd=_CHANGED))
+    low = live_point(_deck_sample(25, khz=400000))
+    lost = live_point(_deck_sample(30, online=False, khz=400000))
+    fault = live_point(_deck_sample(35, online=False, khz=400000, rpm=None))
+    points = [change, low, lost, fault]
+    assert change.pd_watts == 27 and "9 V" in change.pd_label and "3 A" in change.pd_label
+    assert "45 → 27 W" in next(markers(points)).label
+    assert low.pd_watts is None and "sem driver" in low.pd_label
+    notes = list(correlations(points))
+    assert len(notes) == 3
+    assert all("400 MHz" in m.label and m.at == low.at for m in notes)
+    assert "USB-C" in notes[0].label and "5 s antes" in notes[0].label
+    assert "Fonte desconectada" in notes[1].label and "5 s depois" in notes[1].label
+    assert "rotação" in notes[2].label and "10 s depois" in notes[2].label
+    assert not list(correlations([change, replace(low, boot=OTHER)]))
+    assert not list(correlations([change, replace(low, at=low.at+3)]))
+    assert not list(correlations([change, live_point(_deck_sample(55, khz=400000))]))
+    assert not list(correlations([change, replace(low, mhz=None, floor=False),
+                                  live_point(_deck_sample(30, khz=400000))]))
+
+
+def test_deck_marks_fault_and_repeated_heat_once_and_ignores_bad_contract():
+    from test_host_timeline import _CHANGED, _deck_sample
+    def hot(t):
+        return live_point(replace(_deck_sample(t, rpm=0), temperature_c=93, thermal_passive_c=100,
+                                  zero_hot=True))
+    assert len([m for m in markers([hot(15), hot(20)]) if "0 RPM" in m.label]) == 1
+    assert not hot(15).pd_watts
+    row = host_timeline.signal_sample(_deck_sample(30, pd=_CHANGED))
+    invalid = point({**row, "source_issues": {"external_power": "error"}}, BOOT)
+    assert invalid.pd_watts is None and not invalid.flags
+    equal = live_point(_deck_sample(40, pd={**_CHANGED, "voltage_mv": 18000,
+                                           "current_ma": 2500, "power_w": 45}))
+    assert "15 V" in equal.flags[0] and "18 V" in equal.flags[0]

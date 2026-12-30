@@ -86,17 +86,33 @@ def consecutive(last, now, wall):
     return 0 < dt <= MAX_GAP_S and 0 < elapsed <= MAX_GAP_S and abs(elapsed - dt) <= 1
 
 
+def _pair_text(pair):
+    return f"{pair['voltage_mv'] / 1000:g} V × {pair['current_ma'] / 1000:g} A".replace(".", ",")
+
+
+def pd_change(pd):
+    """For an already validated contract. A new pair can give equal watts."""
+    before = pd["previous"]
+    old = before["voltage_mv"] * before["current_ma"] / 1_000_000
+    if old == pd["power_w"]:
+        return f"{_pair_text(before)} → {_pair_text(pd)}"
+    return f"{old:g} → {pd['power_w']:g} W".replace(".", ",")
+
+
 def pd_text(pd, online):
     if not valid_pd(pd, online):
         return "USB-C · leitura inconclusiva"
     if pd["state"] != "confirmed":
         return "USB-C · " + UNAVAILABLE[pd["state"]]
-    pair = f"{pd['voltage_mv'] / 1000:g} V × {pd['current_ma'] / 1000:g} A"
-    change = ""
-    if before := pd.get("previous"):
-        old = before["voltage_mv"] * before["current_ma"] / 1_000_000
-        change = f"{old:g} → "
-    return f"USB-C · {pair} · {change}{pd['power_w']:g} W negociados"
+    power = f"{pd['power_w']:g} W".replace(".", ",")
+    pair = _pair_text(pd)
+    if "previous" in pd:
+        change = pd_change(pd)
+        if change.endswith(" W"):
+            power = change
+        else:
+            pair = change
+    return f"USB-C · {pair} · {power} negociados"
 
 
 def _identity(root, board):

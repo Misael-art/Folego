@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from .cpu_frequency import FLOOR_KHZ, jupiter_khz, valid_clocks
+from .deck_sensors import hot_zero, pd_change, pd_text, valid_pd
 from .host_guard import at_thermal_margin
 
 
@@ -24,6 +25,13 @@ class Point:
     hot: bool
     guard: str
     flags: tuple[str, ...]
+    boot: str = ""
+    floor: bool = False
+    pd_watts: float | None = None
+    pd_label: str = ""
+    renegotiated: bool = False
+    fan_status: str = ""
+    zero_hot: bool = False
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -91,7 +99,23 @@ def point(row, boot):
                         or len(clocks) == 8 and khz <= FLOOR_KHZ))
     if state == "clear" and (not khz or low or hot is not False or temp is None):
         state = None
+    deck = row.get("jupiter") is True
+    floor = bool(deck and khz and len(clocks) == 8 and khz <= FLOOR_KHZ)
+    pd = row.get("usb_pd") if deck else None
+    pd_watts, pd_label, changed = None, "", False
     flags = []
+    if pd is not None:
+        pd_label = pd_text(pd, online)
+        if valid_pd(pd, online):
+            pd_watts = pd.get("power_w")
+            if "previous" in pd:
+                changed = True
+                flags.append("USB-C renegociada · " + pd_change(pd))
+    zero_hot = (deck and row.get("zero_hot") is True and
+                hot_zero(row.get("fan_status"), rpm, row.get("fan_sensor"), sensor, temp,
+                         row.get("thermal_passive_c"), row.get("thermal_critical_c")))
+    if zero_hot:
+        flags.append("0 RPM com calor persistente · verificar refrigeração")
     if row.get("fan_status") == "fault":
         flags.append("Falha indicada pelo sensor de rotação")
     if row.get("load_event") == "expensive_inventory_under_load":
@@ -107,7 +131,10 @@ def point(row, boot):
     return Point(at, mono, khz / 1000 if khz else None, load * 100 if load is not None else None,
                  temp, sensor[:40], online, battery, rpm, gpu, watts, age,
                  low, hot is True, state if state in ("clear", "hold", "recovering") else "",
-                 tuple(flags))
+                 tuple(flags), boot=boot, floor=floor, pd_watts=pd_watts,
+                 pd_label=pd_label, renegotiated=changed,
+                 fan_status=row.get("fan_status") if isinstance(row.get("fan_status"), str) else "",
+                 zero_hot=zero_hot)
 
 
 def markers(points):
@@ -139,4 +166,49 @@ def adjacent(left, right):
     # cannot support a claim that power changed between neighboring readings.
     dt = right.at - left.at
     elapsed = (right.mono_ns - left.mono_ns) / 1e9
-    return 0 < dt <= 90 and elapsed > 0 and abs(dt - elapsed) <= 2
+    return (left.boot == right.boot and 0 < dt <= 90 and elapsed > 0
+            and abs(dt - elapsed) <= 2)
+
+
+def _edges(previous, current):
+    if current.renegotiated:
+        yield "Renegociação USB-C"
+    if current.fan_status == "fault" and (not previous or previous.fan_status != "fault"):
+        yield "Falha no sensor de rotação"
+    if current.zero_hot and (not previous or not previous.zero_hot):
+        yield "Calor com 0 RPM"
+    if current.online is not None:
+        label = "Fonte conectada" if current.online else "Fonte desconectada"
+        if (label in current.flags or
+                (previous and previous.online is not None and previous.online != current.online)):
+            yield label
+
+
+def correlations(points):
+    """A temporal association only. Never bridge missing clocks or minute audit gaps."""
+    recent = {}
+    previous = drop = None
+    for p in points:
+        if (not previous or not adjacent(previous, p) or p.at - previous.at > 20
+                or p.mhz is None or previous.mhz is None):
+            recent.clear()
+            previous = drop = None
+        if p.mhz is None:
+            continue
+        if drop and p.mono_ns - drop.mono_ns > 30_000_000_000:
+            drop = None
+        if p.floor and (not previous or not previous.floor):
+            drop = p
+        for label in _edges(previous, p):
+            recent[label] = p
+        if drop:
+            for label, event in recent.items():
+                dt = (event.mono_ns - drop.mono_ns) / 1e9
+                if abs(dt) > 30:
+                    continue
+                timing = "na mesma leitura" if dt == 0 else (
+                    f"{abs(dt):.1f}".removesuffix(".0").replace(".", ",")
+                    + (" s antes" if dt < 0 else " s depois"))
+                yield Marker(drop.at, f"CPU na faixa de 400 MHz · {label} {timing}")
+            recent.clear()
+        previous = p

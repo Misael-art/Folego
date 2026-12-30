@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel, QPushBut
                                QSizePolicy, QVBoxLayout)
 
 from ..adapters.diagnostic_graph import History, live_point, read_graph
-from ..core.diagnostic_graph import Marker, markers
+from ..core.diagnostic_graph import Marker, correlations, markers
 from .host_plot import HostPlot, clock
 from .workers import Poller
 
@@ -249,6 +249,7 @@ class DiagnosticDialog(QDialog):
                 rows.setdefault(p.mono_ns, p)
         points = sorted(rows.values(), key=lambda p: (p.at, p.mono_ns))
         entries = set(markers(points))
+        entries.update(correlations(points))
         if history:
             entries.update(history.incidents)
         if self._marker:
