@@ -15,6 +15,11 @@ def valid_clocks(values, expected=None):
             and all(type(v) is int and 0 < v <= 20_000_000 for v in values))
 
 
+def jupiter_khz(clocks):
+    """Ignore one isolated spike on an eight-thread Deck. Keep raw maxima for diagnosis."""
+    return sorted(clocks, reverse=True)[1] if len(clocks) == 8 else max(clocks)
+
+
 class FrequencyTracker:
     def __init__(self):
         self.context = None
@@ -30,12 +35,13 @@ class FrequencyTracker:
     def _jupiter(self, now, busy, frequencies):
         # A power transition, a pause or loss of load does not prove recovery.
         # An isolated sample at the floor does not prove a fault either.
-        if max(frequencies) <= FLOOR_KHZ:
+        khz = jupiter_khz(frequencies)
+        if khz <= FLOOR_KHZ:
             self.recovered_since = None
             self.recovered_count = 0
             if self.limited:
                 return "low"
-            if busy is None or busy < .10:
+            if type(busy) not in (float, int) or not .10 <= busy <= 1:
                 self._restart_window()
                 return "floor"
             if self.floor_since is None:
@@ -48,7 +54,7 @@ class FrequencyTracker:
         self.floor_since = None
         self.floor_count = 0
         if self.limited:
-            if max(frequencies) < RECOVERY_KHZ:
+            if khz < RECOVERY_KHZ:
                 self._restart_window()
                 return "recovering"
             if self.recovered_since is None:

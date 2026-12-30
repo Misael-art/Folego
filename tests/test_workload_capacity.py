@@ -554,3 +554,18 @@ def test_cli_only_stop_holds_four_minutes_and_never_carries_across_boot(tmp_path
     assert seen(360, "normal", None) == "unknown"
     assert seen(359, "normal") == "unknown"
     assert seen(1, "normal", boot=str(uuid.uuid4())) == "clear"
+
+
+def test_one_fast_thread_does_not_admit_a_batch_or_complete_recovery(tmp_path, monkeypatch, measured_host):
+    snap = _jupiter(tmp_path, monkeypatch, measured_host, 1400000, 1400000)
+    spike = (400000,)*7 + (1702569,)
+    for at in (5, 25, 45, 65):
+        measured_host.collect = lambda: replace(snap, mono=at, cpu_frequency_khz=spike)
+        report = workload.capacity(1, 0, tmp_path)
+        assert report["decision"] == "wait" and not report["job_slots_checked"]
+        assert report["frequency_guard"]["max_khz"] == 1702569
+        assert report["frequency_guard"]["evidence_khz"] == 400000
+        assert report["recovery_guard"]["state"] == "hold"
+    monkeypatch.setattr(workload.sysfs, "cpu_frequencies", lambda *args: spike)
+    with pytest.raises(SessionError, match="Frequência"):
+        workload._confirm_frequency(report)

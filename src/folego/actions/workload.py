@@ -14,7 +14,7 @@ import uuid
 from .. import paths
 from ..core import sysfs
 from ..core.collector import MetricsCollector
-from ..core.cpu_frequency import FLOOR_KHZ, valid_clocks
+from ..core.cpu_frequency import FLOOR_KHZ, jupiter_khz, valid_clocks
 from ..core.host_guard import thermal_guard
 from ..core.policy import HealthThresholds
 from ..core.sessions import SessionError
@@ -204,9 +204,11 @@ def _frequency_gate(before, after, count):
     report = {"initial_max_khz": initial, "max_khz": current, "cpu_count": count}
     if initial is None or current is None:
         return dict(report, state="unknown", reason="Frequência incompleta no Jupiter")
-    if min(initial, current) <= FLOOR_KHZ:
+    evidence = min(jupiter_khz(before), jupiter_khz(after))
+    report["evidence_khz"] = evidence
+    if evidence <= FLOOR_KHZ:
         return dict(report, state="floor", reason=(
-            f"Frequência no piso do Jupiter ({min(initial, current) / 1000:.0f} MHz). "
+            f"Frequência no piso do Jupiter ({evidence / 1000:.0f} MHz). "
             "Adie a carga até a recuperação da CPU"))
     return dict(report, state="clear")
 
@@ -229,7 +231,7 @@ def _confirm_frequency(result, *, thermal=None):
         return
     count = guard["cpu_count"]
     current = sysfs.cpu_frequencies(Path(paths.sys_root()), count)
-    khz = max(current) if valid_clocks(current, count) else None
+    khz = jupiter_khz(current) if valid_clocks(current, count) else None
     if thermal is not None:
         from ..adapters import jupiter_recovery
         recovery = jupiter_recovery.observe(result["boot_id"], time.monotonic(),
@@ -353,8 +355,7 @@ def _measure(ram_mib, disk_mib, dest, *, previous_counters=None, participant=Non
     recovery = None
     if deck:
         from ..adapters import jupiter_recovery
-        khz = (min(frequency["initial_max_khz"], frequency["max_khz"])
-               if frequency["state"] != "unknown" else None)
+        khz = frequency.get("evidence_khz")
         recovery = jupiter_recovery.observe(snapshot.boot_id, snapshot.mono,
                                              snapshot.temperature_sensor, thermal, khz)
         if recovery["state"] == "unknown":

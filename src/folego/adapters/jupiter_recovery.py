@@ -11,7 +11,7 @@ import uuid
 
 from .. import paths
 from ..actions.accessibility import private_path, read_object, save_object
-from ..core.cpu_frequency import FLOOR_KHZ, MAX_GAP_S, RECOVERY_KHZ, RECOVERY_S, valid_clocks
+from ..core.cpu_frequency import FLOOR_KHZ, MAX_GAP_S, RECOVERY_KHZ, RECOVERY_S, jupiter_khz, valid_clocks
 from ..core.host_guard import thermal_guard
 from ..core.snapshot import OK
 from .thermal_window import WINDOW_S
@@ -57,7 +57,7 @@ def _check(old):
 
 
 def observe(boot, now, sensor, thermal, khz, *, directory=None):
-    """khz is the lowest of the complete all-CPU maxima seen in this check."""
+    """Use the most restrictive complete reading seen in this check."""
     path = (directory or paths.state_dir()) / "jupiter-recovery.json"
     try:
         if (not isinstance(boot, str) or str(uuid.UUID(boot)) != boot or not _clock(now) or not now
@@ -108,6 +108,6 @@ def from_snapshot(snapshot, directory):
     temperature = snapshot.temperature_c if snapshot.source("temperature").status == OK else None
     thermal = thermal_guard(temperature, snapshot.thermal_passive_c, jupiter=True)
     clocks = snapshot.cpu_frequency_khz
-    khz = max(clocks) if valid_clocks(clocks, snapshot.cpu_count) else None
+    khz = jupiter_khz(clocks) if valid_clocks(clocks, snapshot.cpu_count) else None
     return observe(snapshot.boot_id, snapshot.mono, snapshot.temperature_sensor, thermal, khz,
                    directory=directory)

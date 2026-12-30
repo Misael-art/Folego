@@ -94,3 +94,19 @@ def test_real_collector_path_on_a_simulated_jupiter_after_reboot(tmp_path):
         (proc / 'stat').write_text(f'cpu  {30 * now} 0 0 {70 * now} 0 0 0 0 0 0\n')
         observed.append(collector.collect().cpu_frequency_state)
     assert observed == ['floor', 'observing', 'observing', 'observing', 'low']
+
+
+def test_jupiter_one_fast_thread_is_not_recovery_or_a_new_reference():
+    tracker = FrequencyTracker()
+    def sample(now, clocks):
+        return tracker.observe(boot="same", now=now, online=True, busy=.41,
+                               frequencies=clocks, jupiter=True)
+    # 30 Dec, 05:30. Seven readings stayed close to 400 MHz while one rose to 1.70 GHz.
+    spike = (399992, 399971, 399917, 399820, 399974, 399993, 399890, 1702569)
+    for at, expected in ((1, "observing"), (10, "observing"), (21, "low"),
+                         (40, "low"), (60, "low"), (80, "low")):
+        assert sample(at, spike) == expected
+    assert tracker.reference is None
+    for at in (100, 120):
+        assert sample(at, (1400000,) * 8) == "recovering"
+    assert sample(140, spike) == "low"

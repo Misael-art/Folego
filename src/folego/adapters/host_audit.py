@@ -625,7 +625,7 @@ def record_admission(result):
         data["thermal_guard"] = {key: thermal.get(key) for key in ("band", "temperature_c", "stop_c")}
     if guard := result.get("frequency_guard"):
         data["frequency_guard"] = {key: guard.get(key) for key in
-                                   ("state", "initial_max_khz", "max_khz", "cpu_count")}
+                                   ("state", "initial_max_khz", "max_khz", "evidence_khz", "cpu_count")}
     window = result.get("thermal_history") or {}
     data["thermal_history"] = {key: window.get(key) for key in ("quality", "peak_c", "age_s")}
     classes = {

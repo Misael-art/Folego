@@ -351,21 +351,24 @@ class Tray:
                 self._input_alert = (note, now)
 
     def _show_floor(self, thermal):
-        from ..core.cpu_frequency import FLOOR_KHZ, valid_clocks
+        from ..core.cpu_frequency import FLOOR_KHZ, jupiter_khz, valid_clocks
         if (thermal.get("recovery_guard") or {}).get("state") == "clear":
             self._floor_notified = False
         clocks = thermal.get("cpu_frequency_khz")
         if (self._floor_notified or thermal.get("cpu_frequency_state") != "low"
                 or not thermal.get("thermal_guard") or not valid_clocks(clocks)
-                or max(clocks) > FLOOR_KHZ):
+                or jupiter_khz(clocks) > FLOOR_KHZ):
             return
         now = time.monotonic()
         if now - self._floor_last < 300:
             return
         self._floor_last = now
+        count = sum(clock <= FLOOR_KHZ for clock in clocks)
+        peak = max(clock for clock in clocks if clock <= FLOOR_KHZ)
         self._floor_notified = self._notice(
             "resources", "Recursos · frequência da CPU limitada",
-            f"Até {max(clocks)/1000:.0f} MHz sob carga. Adie tarefas pesadas. "
+            f"{count} de {len(clocks)} CPUs em até {peak/1000:.0f} MHz sob carga. "
+            "Adie tarefas pesadas. "
             "Consulte Saúde do host na aba Disco.")
 
     def show_thermal(self, thermal: dict):
