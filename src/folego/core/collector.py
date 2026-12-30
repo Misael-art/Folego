@@ -13,6 +13,7 @@ from typing import Callable
 from .. import paths
 from . import procfs, sysfs, tmpfs as tmpfs_read
 from .cpu_frequency import FrequencyTracker
+from .deck_sensors import DeckSensors
 from .snapshot import (AppRSS, CpuTimes, ERROR, MISSING, OK, PARTIAL,
                        ProcInfo, Snapshot, SourceQuality)
 
@@ -50,6 +51,7 @@ class MetricsCollector:
     _last_inventory: float = field(default=-float("inf"), init=False, repr=False)
     _slow_inventories: int = field(default=0, init=False, repr=False)
     _frequency: FrequencyTracker = field(default_factory=FrequencyTracker, init=False, repr=False)
+    _deck: DeckSensors | None = field(default=None, init=False, repr=False)
     _swap_previous: tuple | None = field(default=None, init=False, repr=False)
 
     def _swap_activity(self, root, boot, now):
@@ -137,7 +139,6 @@ class MetricsCollector:
 
         temperature, sensor = sysfs.read_temperature(self._sys())
         jupiter = sysfs.is_jupiter(self._sys())
-        fan_rpm, fan_sensor, fan_status = sysfs.fan_reading(self._sys(), jupiter=jupiter)
         passive, critical = sysfs.read_thermal_trips(self._sys(), sensor)
         add("temperature", OK if temperature is not None else MISSING,
             "sensor térmico indisponível" if temperature is None else sensor)
@@ -145,6 +146,21 @@ class MetricsCollector:
         add("battery", battery_quality.status, battery_quality.detail)
         external_power, power_quality = sysfs.read_external_power(self._sys())
         add("external_power", power_quality.status, power_quality.detail)
+        try:
+            boot_id = (root / "sys/kernel/random/boot_id").read_text().strip()
+        except OSError:
+            boot_id = ""
+        usb_pd = None
+        if jupiter:
+            if self._deck is None:
+                self._deck = DeckSensors()
+            channels, usb_pd = self._deck.observe(
+                self._sys(), boot=boot_id, now=started,
+                online=external_power if power_quality.status == OK else None)
+            fan_rpm, fan_sensor, fan_status = channels.rpm, channels.sensor, channels.fan_status
+        else:
+            self._deck = None
+            fan_rpm, fan_sensor, fan_status = sysfs.fan_reading(self._sys(), jupiter=False)
         cpu_count = self.cpu_count or os.cpu_count() or 1
         frequencies = sysfs.cpu_frequencies(self._sys(), cpu_count)
         finished = self.clock()
@@ -166,16 +182,13 @@ class MetricsCollector:
         else:
             add("process_io", MISSING, "nenhum processo observado")
 
-        try:
-            boot_id = (root / "sys/kernel/random/boot_id").read_text().strip()
-        except OSError:
-            boot_id = ""
         return Snapshot(
             temperature_c=temperature,
             temperature_sensor=sensor,
             fan_rpm=fan_rpm,
             fan_sensor=fan_sensor,
             fan_status=fan_status,
+            usb_pd=usb_pd,
             jupiter=jupiter,
             thermal_passive_c=passive,
             thermal_critical_c=critical,

@@ -197,6 +197,7 @@ class Snapshot:
     jupiter: bool = False
     fan_status: str | None = None
     recovery_guard: dict | None = None
+    usb_pd: dict | None = None  # Negotiated supply, independent of battery and APU draw.
 
     @property
     def ts_iso(self) -> str:

@@ -182,14 +182,21 @@ def fan_reading(root: Path, *, jupiter: bool) -> tuple[int | None, str, str]:
     if not jupiter:
         rpm, source = _host_fan(root)
         return rpm, source, "measured" if rpm is not None else "unavailable"
+    board, name, status = deck_board(root)
+    if board is None:
+        return None, "", status
+    return deck_fan(board, name)
+
+
+def deck_board(root: Path) -> tuple[Path | None, str, str]:
+    """Discover one internal hwmon, never a dock, AMDGPU or battery."""
     import itertools
-    source = ""
+
     try:
-        boards = list(itertools.islice((root / "class/hwmon").iterdir(), 65))
-        if len(boards) > 64:
-            return None, "", "unknown"
         candidates = []
-        for board in boards:
+        for index, board in enumerate(itertools.islice((root / "class/hwmon").iterdir(), 65)):
+            if index == 64:
+                return None, "", "unknown"
             if not board.name.startswith("hwmon"):
                 continue
             name = (board / "name").read_text().strip()
@@ -203,10 +210,16 @@ def fan_reading(root: Path, *, jupiter: bool) -> tuple[int | None, str, str]:
                 except FileNotFoundError:
                     return None, "", "unbound"
             return None, "", "missing"
-        if len(candidates) != 1:
-            return None, "", "unknown"
-        board, name = candidates[0]
-        source = f"{name} · fan1"
+        if len(candidates) == 1:
+            return *candidates[0], "present"
+    except (ValueError, OSError):
+        pass
+    return None, "", "unknown"
+
+
+def deck_fan(board: Path, name: str) -> tuple[int | None, str, str]:
+    source = f"{name} · fan1"
+    try:
         try:
             fault = (board / "fan1_fault").read_text().strip()
         except FileNotFoundError:
