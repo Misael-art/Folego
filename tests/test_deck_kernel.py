@@ -311,3 +311,77 @@ def test_menu_bound_to_image_module_tree_and_root(monkeypatch):
     monkeypatch.setattr(native, "_query", lambda *a, **k: SimpleNamespace(stdout="init"))
     with pytest.raises(Unproven):
         host.entries(request, both=True)
+
+
+def test_root_programs_use_fixed_argv_and_never_timeout_a_write(monkeypatch):
+    calls = []
+    monkeypatch.setattr(native, "_tool", lambda name: "/usr/bin/" + name)
+    def run(argv, **kw):
+        assert "timeout" not in kw and not kw.get("shell") and kw["env"] == native.SAFE_ENV
+        assert kw["cwd"] == "/" and kw["stdin"] == subprocess.DEVNULL and kw["start_new_session"]
+        calls.append(argv)
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(native.subprocess, "run", run)
+    host = native.BigLinux()
+    state = iter((SAVED, NEW_ID))
+    monkeypatch.setattr(host, "saved", lambda: next(state))
+    monkeypatch.setattr(host, "check", lambda _: None)
+    monkeypatch.setattr(native, "_trusted", lambda *a, **k: "stamp")
+    for name in ("_power", "_margin"):
+        monkeypatch.setattr(native, name, lambda: None)
+    host.choose(None, SAVED, NEW_ID, "stamp")
+    assert calls == [["/usr/bin/pkexec", "--disable-internal-agent", "/usr/bin/grub-editenv",
+                      "/boot/grub/grubenv", "set", "saved_entry=" + NEW_ID]]
+
+
+def test_unreadable_external_grub_block_is_not_an_empty_default(monkeypatch):
+    monkeypatch.setattr(native, "_trusted", lambda *a, **kw: "stamp")
+    def query(name, *args, **kw):
+        assert name == "grub-editenv" and kw["admin"] and args[-1] == "list"
+        return SimpleNamespace(stdout="menu_auto_hide=1\n", stderr="cannot open device")
+    monkeypatch.setattr(native, "_query", query)
+    with pytest.raises(Unproven):
+        native.BigLinux().saved()
+
+
+def test_revoke_exemption_before_transfer_and_preserve_caller(monkeypatch):
+    host = native.BigLinux()
+    request = native.Request(BOOT, "Jupiter", OLD, OLD, "install", True)
+    monkeypatch.setattr(host, "preinstall", lambda r: None)
+    monkeypatch.setattr(native, "_cached", lambda: False)
+    monkeypatch.setattr(native, "bounded_command", lambda *a, **kw:
+                        SimpleNamespace(returncode=0, stdout='{"ok":true,"exempt":false}'))
+    monkeypatch.setattr(native, "_write", lambda *a: pytest.fail("download"))
+    with pytest.raises(Unproven):
+        host.download(request)
+
+
+def test_power_and_clock_require_evidence(monkeypatch):
+    ok = SimpleNamespace(status=native.OK)
+    pack = SimpleNamespace(percent=60, status="Charging")
+    monkeypatch.setattr(native.sysfs, "read_external_power", lambda _: (True, ok))
+    monkeypatch.setattr(native.sysfs, "read_battery", lambda _: (pack, ok))
+    native._power()
+    pack.status = "Discharging"
+    with pytest.raises(Unproven):
+        native._power()
+    monkeypatch.setattr(native.sysfs, "cpu_frequencies", lambda *_: (400000,)*8)
+    with pytest.raises(Unproven):
+        native._margin()
+    monkeypatch.setattr(native.sysfs, "cpu_frequencies", lambda *_: (1400000,)*8)
+    monkeypatch.setattr(native.sysfs, "read_temperature", lambda *_: (56, "acpitz"))
+    monkeypatch.setattr(native.sysfs, "read_thermal_trips", lambda *_: (None, None))
+    with pytest.raises(Unproven):
+        native._margin()
+    monkeypatch.setattr(native.sysfs, "read_thermal_trips", lambda *_: (100, 105))
+    native._margin()
+
+
+def test_rejected_reservation_never_becomes_an_install(monkeypatch):
+    monkeypatch.setattr(action.workload, "capacity", lambda *a:
+                        {"decision": "wait", "reasons": ["aguarde"]})
+    with pytest.raises(Unproven, match="aguarde"):
+        action._capacity()
+    monkeypatch.setattr(action.workload, "checkpoint", lambda _: {"decision": "unknown", "reasons": ["?"]})
+    with pytest.raises(Unproven):
+        action._capacity(participant=True)

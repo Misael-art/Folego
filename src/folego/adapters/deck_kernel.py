@@ -352,6 +352,10 @@ class BigLinux:
         except (OSError, ValueError):
             yield "Aguarde alimentação externa com pelo menos 40% de bateria sem descarga."
         try:
+            _margin()
+        except (OSError, ValueError):
+            yield "A CPU e a temperatura precisam sair da faixa de proteção antes da manutenção."
+        try:
             if _matches_database(PACKAGE, VERSION):
                 yield "Pacote já instalado. Confira os módulos e a seleção no GRUB."
                 return
@@ -370,6 +374,7 @@ class BigLinux:
         _require(driver.model in ("Jupiter", "Galileo") and (fallback or driver.state == "missing"),
                  driver.message)
         _power()
+        _margin()
 
     def verify_cache(self):
         _require(_cached(), MANUAL)

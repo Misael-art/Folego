@@ -68,6 +68,8 @@ def detail(p, mode="overview"):
                 parts.append(f"Leitura da APU há {number(p.apu_age, 's', 1)}")
         if p.battery is not None:
             parts.append(f"Bateria {p.battery:g}%")
+    if mode in ("power", "cooling") and p.fan_status == "unbound":
+        parts.append("Ver driver da Valve em Opções → Diagnóstico")
     guard = {"hold": "Proteção em espera", "recovering": "Recuperação em observação",
              "clear": "Espera liberada"}.get(p.guard)
     if guard:

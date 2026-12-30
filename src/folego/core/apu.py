@@ -38,11 +38,11 @@ def describe_apu(item):
     cores = item["core_mhz"]
     status = ", ".join(reasons(item)) or "sem sinal no quadro"
     parts = [f"APU {item['socket_mw']/1000:.2f} W", f"GPU {item['gfx_mhz']} MHz",
-             f"núcleos {min(cores)}–{max(cores)} MHz", f"máx. {max(item['core_c']):g} °C",
+             f"núcleos {min(cores)}–{max(cores)} MHz", f"pico {max(item['core_c']):g} °C",
              f"restrição AMD · {status}"]
     if "delivery_pct" in item:
         parts.append(f"CPPC {item['delivery_pct']:.1f}% do nominal em {item['delivery_s']:g} s")
-    return " · ".join(parts).replace(".", ",").replace("máx,", "máx.")
+    return " · ".join(parts).replace(".", ",")
 
 
 def _integer(x, low, high):
