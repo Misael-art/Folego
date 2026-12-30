@@ -431,12 +431,14 @@ contas usam um fundo contínuo, com os elementos internos transparentes.
 O alvo é **Linux**, com KDE Plasma para a integração completa com o desktop.
 O wrapper gerencia Python **3.14.7**, uv e dependências fixadas em `uv.lock`.
 Não é necessário ativar um ambiente virtual ou instalar pacotes Python globalmente.
-A [prévia 0.2.0b27](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b27)
-oferece fonte completa, wheel, sdist e SHA256SUMS. A fonte completa inclui o wrapper
-e o lockfile; os pacotes Python exigem Python 3.14 e a dependência GUI opcional.
+A [prévia 0.2.0b28](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b28)
+traz [gráficos ao vivo e registros críticos](docs/RELEASE-0.2.0b28.md).
+Os anexos incluem fonte completa, wheel, sdist e SHA256SUMS. A fonte completa
+inclui o wrapper e o lockfile. Os pacotes Python exigem Python 3.14 e a
+dependência GUI opcional.
 
 ```bash
-git clone --branch v0.2.0b27 https://github.com/Misael-art/Folego.git
+git clone --branch v0.2.0b28 https://github.com/Misael-art/Folego.git
 cd Folego
 ./dev setup
 ./dev gui
