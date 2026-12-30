@@ -335,6 +335,9 @@ class HostHealthPanel(QWidget):
                 details.append(f"Maior CPU no pico: {top['name']} ({top['cpu_percent_of_core']:g}% de um núcleo); relação não comprovada")
             self.thermal_detail.setText(" · ".join(details))
             level = "danger" if state in ("danger", "critical") else "warning" if state in ("high", "recent_high") else "ok"
+        from ..core.workload_history import processor_text
+        if clocks := processor_text(thermal):
+            self.thermal_detail.setText(self.thermal_detail.text() + "\n" + clocks)
         if thermal.get("frequency_low"):
             self.thermal_detail.setText(self.thermal_detail.text() +
                                         "\nQueda sustentada de frequência sob carga. Adie trabalhos pesados.")

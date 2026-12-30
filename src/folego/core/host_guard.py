@@ -157,6 +157,14 @@ class ThermalTracker:
         return next((level for level, margin in RELIEF_MARGINS_C if held >= self.last_limit - margin), None)
 
     def observe(self, snapshot: Snapshot) -> dict:
+        result = self._temperature(snapshot)
+        if snapshot.mono > 0 and not snapshot.is_stale(15):
+            result.update(cpu_frequency_khz=snapshot.cpu_frequency_khz,
+                          cpu_frequency_state=snapshot.cpu_frequency_state,
+                          desktop=snapshot.desktop)
+        return result
+
+    def _temperature(self, snapshot: Snapshot) -> dict:
         now = snapshot.mono
         identity = (snapshot.boot_id, snapshot.temperature_sensor)
         if self.identity != identity:

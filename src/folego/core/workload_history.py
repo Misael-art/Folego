@@ -113,6 +113,40 @@ def describe_summary(summary):
     return "\n".join(lines)
 
 
+def processor_text(row, *, include_cpu=True):
+    """Shared by the live card, history and CLI. Legacy rows may lack all fields."""
+    from .cpu_frequency import valid_clocks
+    parts = []
+    clocks = row.get("cpu_frequency_khz")
+    if include_cpu and valid_clocks(clocks):
+        low, high = round(min(clocks) / 1000), round(max(clocks) / 1000)
+        parts.append(f"CPU {low} MHz" if low == high else f"CPU {low} a {high} MHz")
+        if row.get("cpu_frequency_state") == "floor":
+            parts.append("faixa mínima observada")
+    data = row.get("desktop")
+    cards = data.get("cards") if isinstance(data, dict) else None
+    if not isinstance(cards, dict):
+        return " · ".join(parts)
+    for card in list(cards.values())[:2]:
+        apu = card.get("apu") if isinstance(card, dict) else None
+        if not isinstance(apu, dict):
+            continue
+        if apu.get("state") not in ("ok", "partial"):
+            parts.append("telemetria da APU indisponível")
+            continue
+        if type(gpu := apu.get("gpu_mhz")) is int and 0 < gpu <= 10000:
+            parts.append(f"GPU {gpu} MHz")
+        if type(power := apu.get("socket_mw")) is int and 0 < power <= 60000:
+            parts.append(f"APU {power/1000:.2f} W".replace(".", ","))
+        if type(peak := apu.get("core_peak_c")) in (int, float) and 0 < peak <= 150:
+            parts.append(f"núcleo mais quente {peak:g} °C".replace(".", ","))
+        if apu.get("state") == "partial":
+            parts.append("telemetria parcial da APU")
+        if type(age := data.get("age_s")) in (float, int) and 0 <= age <= 3600:
+            parts.append(f"leitura da APU há {age:.0f} s")
+    return " · ".join(parts)
+
+
 def desktop_text(row):
     data = row.get("desktop")
     if not isinstance(data, dict):
@@ -132,6 +166,8 @@ def desktop_text(row):
             if isinstance(card, dict):
                 parts.append(f"GPU {value(card.get('busy'))}% · {value(card.get('temperature_c'))} °C · "
                              f"VRAM {value(card.get('vram'), 2**20)} MiB · GTT {value(card.get('gtt'), 2**20)} MiB")
+    if apu := processor_text(row, include_cpu=False):
+        parts.append(apu)
     outputs = data.get("connectors")
     if isinstance(outputs, dict):
         enabled = [key for key, v in outputs.items() if v == ["connected", "enabled"]]

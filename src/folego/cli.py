@@ -1073,8 +1073,12 @@ def _cmd_host_health(args) -> int:
     from .core.host_guard import ThermalTracker, storage_lines
     from .core.battery_alerts import power_supply_status
     from .actions.power_profile_guard import PowerProfileGuard, PowerProfileError
+    from dataclasses import replace
+    from .adapters.display_health import DisplayProbe
+    from .core.workload_history import processor_text
     report = HostObserver(record=False).observe()
-    snapshot = MetricsCollector().collect()
+    snapshot = replace(MetricsCollector().collect(),
+                       desktop=DisplayProbe(paths.sys_root()).sample(timeout=.25))
     report["thermal"] = ThermalTracker().observe(snapshot)
     report["power"] = power_supply_status(snapshot)
     try:
@@ -1086,6 +1090,8 @@ def _cmd_host_health(args) -> int:
     else:
         thermal = report["thermal"]
         print("Saúde do host — somente leitura")
+        if detail := processor_text(thermal):
+            print(detail)
         print(f"Temperatura: {thermal['sensor'] or 'fonte desconhecida'} "
               f"{thermal['current_c'] if thermal['current_c'] is not None else '—'} °C")
         print(f"Alimentação: {report['power']['message']}")
@@ -1164,6 +1170,7 @@ def _cmd_ntfs_recovery(args) -> int:
 
 def _cmd_host_timeline(args) -> int:
     from .adapters.host_timeline import POWER_EVENT_LABELS, read_timeline
+    from .core.workload_history import processor_text
     try:
         active_boot_id = (Path(paths.proc_root()) /
                           "sys/kernel/random/boot_id").read_text().strip()
@@ -1185,6 +1192,9 @@ def _cmd_host_timeline(args) -> int:
                   "Use folego disk timeline-archive para revisar o arquivamento.")
         from .core.workload_history import desktop_text
         for row in report["samples"][-10:]:
+            if clocks := processor_text({"cpu_frequency_khz": row.get("cpu_frequency_khz"),
+                                         "cpu_frequency_state": row.get("cpu_frequency_state")}):
+                print("  " + clocks)
             if video := desktop_text(row):
                 print("  " + video)
             battery = (f" · bateria {row['battery_percent']}% ({row['battery_status']})"
