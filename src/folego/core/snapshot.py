@@ -199,6 +199,7 @@ class Snapshot:
     recovery_guard: dict | None = None
     usb_pd: dict | None = None  # Negotiated supply, independent of battery and APU draw.
     zero_hot: bool = False  # Repeated measured zero near a documented thermal trip.
+    apu: dict | None = None  # Optional Van Gogh frame and delivered CPPC performance.
 
     @property
     def ts_iso(self) -> str:

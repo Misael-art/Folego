@@ -3,9 +3,11 @@ from itertools import islice
 import json
 from pathlib import Path
 import re
-import struct
 import threading
 import time
+
+from ..core.apu import frame
+from ..core.sysfs import is_jupiter
 
 
 def _read(path):
@@ -39,25 +41,7 @@ def read_apu(path):
         return {"state": "missing"}
     except OSError:
         return {"state": "unknown"}
-    if len(raw) != 168 or struct.unpack_from("<HBB", raw) != (168, 2, 4):
-        return {"state": "unsupported"}
-
-    def word(offset, maximum=10_000):
-        value = struct.unpack_from("<H", raw, offset)[0]
-        return value if 0 < value <= maximum else None
-
-    def flag(offset, fmt):
-        value = struct.unpack_from("<" + fmt, raw, offset)[0]
-        return value if value != (1 << (struct.calcsize("<" + fmt) * 8)) - 1 else None
-
-    # The Van Gogh driver populates four of eight slots on this hardware.
-    cores = [word(88 + i * 2) for i in range(4)]
-    temps = [word(8 + i * 2, 15_000) for i in range(4)]
-    result = {"socket_mw": word(40, 60_000), "gpu_mhz": word(76),
-              "core_mhz": cores if None not in cores else None,
-              "core_peak_c": max(temps) / 100 if None not in temps else None,
-              "throttle_status": flag(108, "I"), "indep_throttle_status": flag(120, "Q")}
-    return dict(result, state="ok" if None not in result.values() else "partial")
+    return frame(raw)
 
 
 def observe(root):
@@ -88,7 +72,9 @@ def observe(root):
                       "gtt": _number(dev / "mem_info_gtt_used"),
                       "temperature_c": None if temp is None else temp / 1000}
             values["state"] = "partial" if None in values.values() else "ok"
-            if _read(dev / "device") == "0x163f":
+            # MetricsCollector owns the fresh frame on Jupiter. Don't poll the same
+            # firmware twice or let a cached display sample replace a missing frame.
+            if _read(dev / "device") == "0x163f" and not is_jupiter(root):
                 values["apu"] = (read_apu(dev / "gpu_metrics") if runtime == "active"
                                  else {"state": "unknown"})
             cards[entry.name] = values

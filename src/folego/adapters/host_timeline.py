@@ -15,6 +15,7 @@ from pathlib import Path
 from .. import paths
 from ..actions.accessibility import private_path, save_object
 from ..core.battery_alerts import voltage_level
+from ..core import apu
 from ..core.cpu_frequency import FLOOR_KHZ, jupiter_khz, valid_clocks
 from ..core.deck_sensors import consecutive, hot_zero, pd_fields, valid_pd
 from ..core.host_guard import at_thermal_margin
@@ -181,7 +182,7 @@ def signal_sample(snapshot: Snapshot) -> dict:
             "battery_power_uw": battery.power_uw if battery else None,
             "external_power_online": (snapshot.external_power_online
                                       if snapshot.source("external_power").status == OK else None),
-            **pd_fields(snapshot),
+            **pd_fields(snapshot), **apu.fields(snapshot),
             **({"recovery_guard": snapshot.recovery_guard} if snapshot.recovery_guard else {}),
             **({"desktop": snapshot.desktop} if snapshot.desktop is not None else {})}
 
@@ -247,6 +248,8 @@ class _DeckWindow:
             active.add("floor")
         if snapshot.fan_status == "fault":
             active.add("fault")
+        if apu.reasons(snapshot.apu):
+            active.add("apu")
         if fields.get("zero_hot"):
             active.add("zero_hot")
         # Debounce extra writes during oscillations. Confirmed changes to the
@@ -473,7 +476,7 @@ def _valid_sample(row: object) -> bool:
     if type(schema) is not int:
         return False
     if schema == 1:
-        return "usb_pd" not in row and "zero_hot" not in row  # legacy records lack source quality
+        return "apu" not in row and "usb_pd" not in row and "zero_hot" not in row  # legacy records lack source quality
     if schema != 2:
         return False
     statuses = row.get("source_issues")
@@ -487,6 +490,9 @@ def _valid_sample(row: object) -> bool:
                                 row.get("temperature_sensor"), row.get("temperature_c"),
                                 row.get("thermal_passive_c"), row.get("thermal_critical_c"))):
             return False
+    if "apu" in row and (row.get("jupiter") is not True or not row.get("mono_ns")
+                         or not apu.valid(row["apu"])):
+        return False
     if "usb_pd" in row:
         online = row.get("external_power_online") if "external_power" not in statuses else None
         if (row.get("jupiter") is not True or not valid_pd(row["usb_pd"], online)
@@ -728,7 +734,7 @@ def summarize_boot_timeline(directory: Path, boot_id: str) -> dict:
             gaps.append(round((b - a) / 1_000_000_000, 2))
     fields = ("at", "mono_ns", "collector_read_ms", "process_scan_ms", "cpu_busy_frac",
               "cpu_frequency_khz", "cpu_frequency_state", "source_issues",
-              "fan_status", "fan_rpm", "fan_sensor", "recovery_guard", "usb_pd", "zero_hot",
+              "fan_status", "fan_rpm", "fan_sensor", "recovery_guard", "usb_pd", "zero_hot", "apu",
               "mem_available_kb", "swap_used_kb", "psi_mem_avg10", "psi_mem_avg60",
               "psi_io_avg10", "psi_io_avg60", "psi_cpu_avg10", "psi_cpu_avg60",
               "temperature_c", "temperature_sensor", "thermal_passive_c", "thermal_critical_c",

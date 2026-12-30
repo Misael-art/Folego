@@ -154,6 +154,10 @@ def processor_text(row, *, include_cpu=True):
         parts.append(f"CPU {low} MHz" if low == high else f"CPU {low} a {high} MHz")
         if row.get("cpu_frequency_state") == "floor":
             parts.append("faixa mínima observada")
+    if "apu" in row:
+        from .apu import describe_apu
+        parts.append(describe_apu(row["apu"]))
+        return " · ".join(parts)
     data = row.get("desktop")
     cards = data.get("cards") if isinstance(data, dict) else None
     if not isinstance(cards, dict):
@@ -181,7 +185,7 @@ def processor_text(row, *, include_cpu=True):
 def desktop_text(row):
     data = row.get("desktop")
     if not isinstance(data, dict):
-        return ""
+        return processor_text(row, include_cpu=False) if "apu" in row else ""
     def value(v, scale=1):
         return f"{v/scale:.1f}" if isinstance(v, (int, float)) and abs(v) < 2**60 else "?"
     states = {"unknown": "desconhecido", "partial": "parcial", "timeout": "tempo esgotado",

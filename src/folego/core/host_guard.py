@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 import math
 import time
 
+from . import apu
 from .deck_sensors import pd_fields
 from .snapshot import OK, Snapshot
 
@@ -201,7 +202,7 @@ class ThermalTracker:
                           recovery_guard=snapshot.recovery_guard,
                           cpu_frequency_khz=snapshot.cpu_frequency_khz,
                           cpu_frequency_state=snapshot.cpu_frequency_state,
-                          desktop=snapshot.desktop, **pd_fields(snapshot))
+                          desktop=snapshot.desktop, **pd_fields(snapshot), **apu.fields(snapshot))
             if (snapshot.jupiter and snapshot.fan_status == "fault"
                     and snapshot.fan_sensor and snapshot.fan_rpm is None):
                 result["cooling_notice"] = "O sensor da ventoinha indicou falha."

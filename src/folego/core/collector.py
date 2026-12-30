@@ -12,6 +12,7 @@ from typing import Callable
 
 from .. import paths
 from . import procfs, sysfs, tmpfs as tmpfs_read
+from .apu import ApuProbe
 from .cpu_frequency import FrequencyTracker
 from .deck_sensors import DeckSensors, supply_identity
 from .snapshot import (AppRSS, CpuTimes, ERROR, MISSING, OK, PARTIAL,
@@ -52,6 +53,7 @@ class MetricsCollector:
     _slow_inventories: int = field(default=0, init=False, repr=False)
     _frequency: FrequencyTracker = field(default_factory=FrequencyTracker, init=False, repr=False)
     _deck: DeckSensors | None = field(default=None, init=False, repr=False)
+    _apu: ApuProbe | None = field(default=None, init=False, repr=False)
     _swap_previous: tuple | None = field(default=None, init=False, repr=False)
 
     def _swap_activity(self, root, boot, now):
@@ -152,7 +154,11 @@ class MetricsCollector:
         except OSError:
             boot_id = ""
         online = external_power if power_quality.status == OK else None
+        apu = None
         if jupiter:
+            if self._apu is None:
+                self._apu = ApuProbe()
+            apu = self._apu.poll(self._sys(), boot_id, started)
             if self._deck is None:
                 self._deck = DeckSensors()
             supply = supply_identity(inputs) if online is True else None
@@ -162,7 +168,7 @@ class MetricsCollector:
                 supply = None
             fan_rpm, fan_sensor, fan_status = channels.rpm, channels.sensor, channels.fan_status
         else:
-            self._deck = None
+            self._deck = self._apu = None
             fan_rpm, fan_sensor, fan_status = sysfs.fan_reading(self._sys(), jupiter=False)
         cpu_count = self.cpu_count or os.cpu_count() or 1
         frequencies = sysfs.cpu_frequencies(self._sys(), cpu_count)
@@ -198,6 +204,7 @@ class MetricsCollector:
             fan_sensor=fan_sensor,
             fan_status=fan_status,
             usb_pd=usb_pd,
+            apu=apu,
             zero_hot=zero_hot,
             jupiter=jupiter,
             thermal_passive_c=passive,
