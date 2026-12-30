@@ -1,5 +1,13 @@
 # Passagem para o próximo agente — atualizada em 30/12/2026
 
+## Primeiro boot no kernel 7.3.11-10-big — 30/12/2026
+
+1. O Jupiter iniciou às 12h24 em `7.3.11-10-big` pela entrada padrão do GRUB, na raiz Btrfs do NVMe. `folego deck-kernel status` confirmou `steamdeck` e `steamdeck_hwmon` associados. O retorno 6.18.63-3-MANJARO continua disponível.
+2. **Ventoinha a verificar no hardware.** Nas 24 leituras diretas entre 12h28 e 12h30, `fan1_fault` foi 1 e `fan1_input` e `fan1_target` foram 0, com a CPU entre 29 °C e 31 °C. Todas as amostras do Fôlego neste boot, inclusive a de 63,5 °C, trazem `fan_status=fault`, que descarta o RPM. No [código do driver](https://github.com/neptune-mirror/linux-neptune/blob/1dfe9391e071f2fa87a4c0bc248b6ae53764a0d8/drivers/hwmon/steamdeck-hwmon.c), esse campo é o inverso de `FANC`, a checagem de ventoinha do controlador, em que 0 é anormal. O espelho consultado não é a fonte exata do pacote. O 6.18 não oferecia essa leitura, então não há base anterior de comparação. Falta observar se a ventoinha gira. Não se conhece relação com os cortes ou com o piso de 400 MHz.
+3. Contrato USB-C de 9 V e 3 A, temperatura da bateria e potência da APU são lidos. Wi-Fi, Bluetooth ligado, vídeo por RADV e radeonsi, alto-falante e microfone internos enumerados. Uma reprodução em silêncio terminou com código 0 e uma captura curta gravou dados. Controles, trackpads e tela de toque foram enumerados, sem toque físico.
+4. Sem unidades em falha nem coredumps. Os erros do kernel são os mesmos do boot anterior (opt3001, I2C e sondagem de `mmcblk0p4`), mais o aviso informativo de TDX ausente.
+5. GUI e monitor de entrada rodam pela b31, sem reinícios. A CI da passagem `59a6562`, da tag e de `codex/audit-profile` passou. Som audível, controles físicos, dock e suspensão não foram testados. Nenhuma carga foi gerada para aquecer o host.
+
 ## Instalação e publicação da b31 — 30/12/2026
 
 1. A [prévia v0.2.0b31](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b31) foi publicada a pedido do usuário. Tag anotada, instalação e `codex/audit-profile` apontam para `0392f81337a025dc6aacf219664578e6518a2f61`. A continuidade avançou por fast-forward. O [PR #17](https://github.com/Misael-art/Folego/pull/17) permanece aberto. Esta passagem segue separada do commit distribuído.
@@ -14,7 +22,7 @@
 3. O usuário autorizou o Fôlego a baixar o pacote após a confirmação da revisão, mesmo em rede sem exceção. Registro em `AGENTS.md`. Outros downloads seguem a regra por rede.
 4. Instalação real com o código da branch, operação `45e9ba682d674da7b219def7a0de8d07`, das 12h13 às 12h15min52s. Uma autenticação, quatro etapas confirmadas, temperatura ACPI máxima observada de 44 °C e pelo menos 9.792 MiB de RAM disponíveis. `linux-big73` 7.3.11-10 validado por assinatura. Padrão do GRUB em 7.3.11-10-big, retorno em 6.18.63-3-MANJARO, instantâneo do Timeshift das 08h com o `/boot` anterior.
 5. Conferência independente: imagem igual à do pacote, `steamdeck` com alias `acpi*:VLV0100:*`, `steamdeck_hwmon`, `leds_steamdeck` e `extcon_steamdeck` presentes. Dos 182 módulos em uso no 6.18, seis não existem como módulo no 7.3. `nfnetlink` e a criptografia foram embutidos, `bpf_preload` está desligado e `snd_rpl_pci_acp6x` é de outra APU.
-6. **Pendente:** a inicialização no kernel novo ainda não foi exercitada. Depois do reinício, conferir `folego deck-kernel status`, RPM, USB-C, áudio, Wi-Fi, controles e suspensão. A troca não garante o fim da limitação em 400 MHz. A correção foi distribuída na b31.
+6. A inicialização no kernel novo foi conferida depois, no ensaio registrado acima. O estado da ventoinha e a suspensão continuam pendentes. A troca não garante o fim da limitação em 400 MHz. A correção foi distribuída na b31.
 7. Testes locais focados com Python gerenciado e HOME/XDG privados, fora do wrapper porque a cota de 20 áreas de QA está cheia. Três casos de `test_ui_options.py` e os de `test_job_layout.py` falham nesse ambiente improvisado. Os três primeiros falham igual no HEAD anterior, e todos passam na CI do commit `a7334e4`, aprovada na branch e no PR. As 15 edições locais anteriores seguem separadas.
 
 ## Instalação e publicação da b30 — 30/12/2026
