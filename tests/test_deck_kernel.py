@@ -118,7 +118,9 @@ def test_already_installed_without_reinstallation_and_manual_change_preserved(ho
     assert apply(host, plan["id"])["ok"] and host.writes == ["select"]
     restore = action.propose(host, restore=True)
     host.selected = "another OS"
-    assert not apply(host, restore["id"])["ok"]
+    refused = apply(host, restore["id"])
+    assert not refused["ok"] and refused["state"] == "stopped"
+    assert not action.status(host)["pending"]
     assert host.writes == ["select"] and host.selected == "another OS"
 
 

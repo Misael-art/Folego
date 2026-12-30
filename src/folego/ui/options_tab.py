@@ -49,6 +49,7 @@ class OptionsTab(QWidget):
     def __init__(self, *, jobs=None):
         super().__init__()
         self._stopped = False
+        self.kernel_dialog = None
         self._audit_restricted = False
         self._audit_pending = False
         self._audit_groups = []
@@ -186,6 +187,10 @@ class OptionsTab(QWidget):
             audit_layout.addWidget(control)
         self.show_history()
         self._section_layouts["Diagnóstico"].addWidget(audit_group)
+        self.kernel_button = QPushButton("Steam Deck · driver da Valve e kernel")
+        self.kernel_button.setToolTip("Consultar os sensores e revisar uma mudança opcional no BigLinux")
+        self.kernel_button.clicked.connect(self.show_kernel)
+        self._section_layouts["Diagnóstico"].addWidget(self.kernel_button)
         self.build_theme_options()
         self.network_list = QComboBox()
         self.network_list.setAccessibleName("Redes conectadas anteriormente")
@@ -231,6 +236,13 @@ class OptionsTab(QWidget):
             self._section_layouts[section].addWidget(group)
             if controls[0] not in (self.startup_view_choice, self.choice):
                 self._audit_groups.append(group)
+
+    def show_kernel(self):
+        if not self._stopped:
+            if self.kernel_dialog is None:
+                from .deck_kernel_dialog import DeckKernelDialog
+                self.kernel_dialog = DeckKernelDialog(self)
+            self.kernel_dialog.display()
 
     def show_audit_options(self):
         self.sections.setCurrentWidget(self._diagnostics_area)
@@ -807,6 +819,8 @@ class OptionsTab(QWidget):
             self.sync_agent_care()
 
     def stop(self):
+        if self.kernel_dialog is not None:
+            self.kernel_dialog.stop()
         self._care_timer.stop()
         self._care_generation += 1
         if self._care_poller is not None:

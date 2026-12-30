@@ -218,12 +218,12 @@ def _transaction(host, state, request):
         step("download", lambda: host.download(request), host.verify_cache)
     old, simple, target, stamp = host.entries(request, both=request.operation == "select")
     saved = host.saved()
-    rec.update(old=old, target=target or "", before=saved)
     if restore:
         prior = state["selected"]
         _expected(prior["fallback"] == request.fallback and old == prior["old"] and saved == prior["target"],
                   "O padrão mudou fora do Fôlego. A escolha atual foi preservada.")
-        rec["target"] = prior["target"]
+        target = prior["target"]
+    rec.update(old=old, target=target or "", before=saved)
     _save(state)
     if restore:
         choose("restore", saved, old)
