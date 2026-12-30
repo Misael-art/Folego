@@ -1,5 +1,12 @@
 # Passagem para o próximo agente — atualizada em 30/12/2026
 
+## Instalação e publicação da b31 — 30/12/2026
+
+1. A [prévia v0.2.0b31](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b31) foi publicada a pedido do usuário. Tag anotada, instalação e `codex/audit-profile` apontam para `0392f81337a025dc6aacf219664578e6518a2f61`. A continuidade avançou por fast-forward. O [PR #17](https://github.com/Misael-art/Folego/pull/17) permanece aberto. Esta passagem segue separada do commit distribuído.
+2. A [CI da branch](https://github.com/Misael-art/Folego/actions/runs/52779146239) e a [CI do PR](https://github.com/Misael-art/Folego/actions/runs/52779151319) aprovaram 1.878 testes com `./dev test-headless` e 2.380 com `./dev test`, dois pulados por perfil. Os 242 arquivos do wheel e do sdist, os 1.141 da fonte completa e os quatro anexos foram conferidos com o Git e por SHA-256, no rascunho e na publicação.
+3. Instalação offline ao lado da b30, com um job e estimativa de 192 MiB de RAM e 24 MiB em disco. Menu, atalho, início automático e unit do monitor apontam para a b31. O monitor em execução ainda é o da b30 e passa à b31 no próximo início. Recibo e cópias em `~/.local/share/folego/releases/0.2.0b31/`. Evidência privada em `.scratch/kernel-b31/`.
+4. O diálogo de revisão da b31 não foi percorrido no KDE/Wayland com a instalação já concluída. A janela não mudou de estrutura e os testes offscreen passaram. O próximo passo é o ensaio físico do kernel novo descrito abaixo.
+
 ## Kernel do Deck instalado e fluxo corrigido — 30/12/2026
 
 1. O usuário não conseguia instalar o kernel pela b30. A revisão das 11h39 foi recusada antes de qualquer efeito. O plano exigia nenhuma atualização pendente (havia 611) e o índice local já em 7.3.11-10 (estava em 7.3.9-1, de 17/12). A instrução manual com `pacman -Sw` falhava pelo mesmo motivo. Se passasse, cada uma das cerca de vinte chamadas `pkexec` pediria senha própria, com prazo de 120 s. O driver do disco no initramfs não era conferido, e o NVMe é módulo nesse kernel.
@@ -7,7 +14,7 @@
 3. O usuário autorizou o Fôlego a baixar o pacote após a confirmação da revisão, mesmo em rede sem exceção. Registro em `AGENTS.md`. Outros downloads seguem a regra por rede.
 4. Instalação real com o código da branch, operação `45e9ba682d674da7b219def7a0de8d07`, das 12h13 às 12h15min52s. Uma autenticação, quatro etapas confirmadas, temperatura ACPI máxima observada de 44 °C e pelo menos 9.792 MiB de RAM disponíveis. `linux-big73` 7.3.11-10 validado por assinatura. Padrão do GRUB em 7.3.11-10-big, retorno em 6.18.63-3-MANJARO, instantâneo do Timeshift das 08h com o `/boot` anterior.
 5. Conferência independente: imagem igual à do pacote, `steamdeck` com alias `acpi*:VLV0100:*`, `steamdeck_hwmon`, `leds_steamdeck` e `extcon_steamdeck` presentes. Dos 182 módulos em uso no 6.18, seis não existem como módulo no 7.3. `nfnetlink` e a criptografia foram embutidos, `bpf_preload` está desligado e `snd_rpl_pci_acp6x` é de outra APU.
-6. **Pendente:** a inicialização no kernel novo ainda não foi exercitada. Depois do reinício, conferir `folego deck-kernel status`, RPM, USB-C, áudio, Wi-Fi, controles e suspensão. A troca não garante o fim da limitação em 400 MHz. A interface instalada continua na b30, com o fluxo antigo. Falta distribuir a correção numa próxima prévia.
+6. **Pendente:** a inicialização no kernel novo ainda não foi exercitada. Depois do reinício, conferir `folego deck-kernel status`, RPM, USB-C, áudio, Wi-Fi, controles e suspensão. A troca não garante o fim da limitação em 400 MHz. A correção foi distribuída na b31.
 7. Testes locais focados com Python gerenciado e HOME/XDG privados, fora do wrapper porque a cota de 20 áreas de QA está cheia. Três casos de `test_ui_options.py` e os de `test_job_layout.py` falham nesse ambiente improvisado. Os três primeiros falham igual no HEAD anterior, e todos passam na CI do commit `a7334e4`, aprovada na branch e no PR. As 15 edições locais anteriores seguem separadas.
 
 ## Instalação e publicação da b30 — 30/12/2026
