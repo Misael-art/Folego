@@ -213,3 +213,27 @@ def test_deck_views_keep_cursor_frozen_data_and_one_history_request(qapp):
         assert len(dialog.plot.samples) == 3 and calls == [BOOT]
     finally:
         dialog.stop()
+
+
+def test_multiline_marker_uses_actual_width_at_deck_scale(qapp):
+    from folego.core.diagnostic_graph import Marker
+    from test_host_timeline import _CHANGED, _deck_sample
+    apply_theme(qapp)
+    dialog = DiagnosticDialog()
+    try:
+        dialog.resize(744, 524)
+        dialog.view.setCurrentIndex(dialog.view.findData("power"))
+        dialog.state.setText("Registro · 5 min antes e depois · Linha do tempo parcial · Auditoria indisponível")
+        row = replace(_deck_sample(100, pd=_CHANGED, rpm=0), temperature_c=93,
+                      thermal_passive_c=100, zero_hot=True, recovery_guard={"state": "hold"})
+        sample = live_point(row)
+        dialog.show()
+        dialog.plot.set_data([sample], sample.at - 300, sample.at + 300, Marker(sample.at, "USB-C"))
+        qapp.processEvents()
+        assert "0 RPM" in dialog.details.text() and "27 W" in dialog.details.text()
+        assert dialog.minimumSizeHint().height() <= 524 and dialog.height() <= 524
+        for label in (dialog.details, dialog.state, dialog.hint):
+            assert label.sizePolicy().hasHeightForWidth()
+            assert label.height() >= label.heightForWidth(label.width())
+    finally:
+        dialog.stop()

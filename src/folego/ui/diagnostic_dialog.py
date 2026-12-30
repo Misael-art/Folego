@@ -33,7 +33,13 @@ def _line(name):
     label.setTextFormat(Qt.TextFormat.PlainText)
     label.setAccessibleName(name)
     label.setWordWrap(True)
-    label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
+    # Minimum would reserve every line of the unconstrained size hint, even
+    # when the selected event already fits in two lines on the Deck.
+    policy = label.sizePolicy()
+    policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+    policy.setVerticalPolicy(QSizePolicy.Policy.Preferred)
+    policy.setHeightForWidth(True)
+    label.setSizePolicy(policy)
     return label
 
 
