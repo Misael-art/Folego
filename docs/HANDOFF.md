@@ -1,4 +1,13 @@
-# Passagem para o próximo agente — atualizada em 30/12/2026
+# Passagem para o próximo agente — atualizada em 31/12/2026
+
+## Reavaliação do host — 31/12/2026
+
+1. **Dois boots sem encerramento normal no kernel 7.3.** O journal parou em 30/12 às 15h35min00s e em 31/12 às 01h29min38s, sem sequência de desligamento nem mensagem do kernel. No primeiro, a última amostra tinha 86 °C, 2.800 MHz e bateria em 100%, depois de 64 °C 36 s antes. A causa é desconhecida. Falta o relato do usuário sobre tela congelada ou desligamento pelo botão.
+2. **O segundo ocorreu sem o Fôlego.** A unit da janela encerrou às 18h50min29s de 30/12, sem falha registrada e sem autor identificado. Não há telemetria nas 6h39 anteriores ao fim do boot. Somente admissões pela CLI continuaram na auditoria.
+3. **A fonte de 43 W não elimina o piso.** Entre 16h48 e 18h50, 111 das 317 amostras com 42,9 W confirmados estavam no piso. No mesmo período houve também contratos de 27 W e trechos na bateria.
+4. **O sinal da ventoinha continua coincidindo com o piso.** Nas 410 amostras desse período com leitura da ventoinha, as 177 no piso tinham o sinal e as 233 livres não tinham. No boot de 31/12, foram quatro no piso com sinal e uma livre com sinal.
+5. **Turbo ativo em 31/12.** O perfil está em `balanced`, com máximo de 3,5 GHz. Em 30/12, em `power-saver`, o máximo era 2,8 GHz. A origem da mudança não foi identificada, e a guarda do Fôlego não tem recibo pendente. A auditoria deste boot registrou picos de 91 °C e 95 °C. Em leitura a cada 2 s, o ACPI foi de 61 °C a 81 °C entre duas amostras, com a CPU em 3,5 GHz e a ventoinha a 3.700 RPM.
+6. A capacidade informada da bateria passou de 3.542 para 3.931 mAh, com 5.200 de projeto. O medidor não é estável o bastante para concluir desgaste. Somente leituras foram feitas nesta reavaliação.
 
 ## Consulta após iniciar no kernel do Deck — 30/12/2026
 
