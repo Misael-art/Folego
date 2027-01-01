@@ -431,8 +431,9 @@ contas usam um fundo contínuo, com os elementos internos transparentes.
 O alvo é **Linux**, com KDE Plasma para a integração completa com o desktop.
 O wrapper gerencia Python **3.14.7**, uv e dependências fixadas em `uv.lock`.
 Não é necessário ativar um ambiente virtual ou instalar pacotes Python globalmente.
-A [prévia 0.2.0b33](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b33)
-corrige o [aviso da ventoinha no Steam Deck](docs/RELEASE-0.2.0b33.md) e mantém a
+A [prévia 0.2.0b34](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b34)
+[amplia o diagnóstico de travamentos e reduz o trabalho periódico](docs/RELEASE-0.2.0b34.md).
+Mantém a [leitura da ventoinha no Steam Deck](docs/RELEASE-0.2.0b33.md), a
 [proteção térmica no kernel do Deck](docs/RELEASE-0.2.0b32.md), a
 [instalação opcional do driver da Valve](docs/RELEASE-0.2.0b31.md), os
 [gráficos da APU e a resposta do KDE](docs/RELEASE-0.2.0b30.md).
@@ -441,7 +442,7 @@ inclui o wrapper e o lockfile. Os pacotes Python exigem Python 3.14 e a
 dependência GUI opcional.
 
 ```bash
-git clone --branch v0.2.0b33 https://github.com/Misael-art/Folego.git
+git clone --branch v0.2.0b34 https://github.com/Misael-art/Folego.git
 cd Folego
 ./dev setup
 ./dev gui
@@ -577,6 +578,9 @@ o fim da espera. Outros critérios de admissão de carga continuam valendo.
 - **Resposta do KDE** compara CPU, entrega estimada pelo CPPC em relação
   ao nominal e resposta do KWin. Os pontos dependem dos contadores do kernel
   e da observação do desktop. Atrasos da interface aparecem no detalhe.
+- **Sistema, KWin e GPU** separa o tempo das leituras básicas do Linux, da
+  consulta ao compositor e da leitura dos sensores gráficos. Confira os
+  intervalos sem resposta. Uma consulta demorada pode ter mais de uma causa.
 - **Ao vivo** usa as leituras da Central, normalmente a cada cinco segundos.
   A janela não abre outra coleta nem envia dados pela rede. **Fixar gráfico**
   congela somente a visualização. Clique em um ponto ou use as setas para
@@ -619,7 +623,13 @@ situação atual e `receipt.message` preserva o texto da operação original.
 A seleção registrada é histórica. A consulta simples não relê o GRUB.
 
 Ao observar a entrada na margem térmica, o gravador pode antecipar uma
-amostra, no máximo uma vez por minuto, sem ampliar as cotas. O gráfico
+amostra, no máximo uma vez por minuto, sem ampliar as cotas. No Jupiter,
+se a queda para a faixa de 400 MHz coincidir com um sinal da ventoinha
+ou uma restrição da APU, ele pode preservar até duas leituras adicionais
+dos sensores em dois minutos. O resumo conta amostras, sem estimar a duração
+da queda. Use `folego disk timeline --samples 181 --json` e consulte
+`cpu_floor` para ver a cobertura da ventoinha, temperaturas e potência.
+O gráfico
 mostra o que foi medido. Um evento entre coletas pode passar despercebido,
 e a coincidência de dois sinais não determina a causa do incidente.
 
@@ -681,7 +691,24 @@ no caminho `previous_config` devolvido pela operação para recuperação explí
 
 ### Evidência de cortes abruptos
 
-Em **Opções → Evidência de cortes** (ou pela CLI), o Fôlego grava dois arquivos
+Após um travamento, abra **Disco → Saúde do host → Comparar kernels** ou
+execute `folego disk kernels --json`. A comparação consulta até oito sessões
+anteriores sob demanda. O resultado separa pedidos de encerramento de sessões
+sem registro final e aponta lacunas no journal. A sessão atual fica de fora.
+
+Em **Ver gráficos**, selecione o incidente e o período de 15 minutos. Quando
+há dados suficientes, o Fôlego preserva uma cópia dos minutos anteriores à
+última amostra do boot interrompido, mesmo com o histórico principal cheio.
+Use `folego disk timeline --boot-id UUID --samples 181 --json` para consultar
+um boot específico. A janela é limitada a 181 leituras e 512 KiB por incidente.
+Registros anteriores e a cópia curta permanecem independentes.
+
+O comando `folego disk crash-evidence status` mostra também o estado do
+pstore EFI e os sinais legíveis no kernel e no arquivo do systemd. Registros
+persistentes podem pertencer a outros boots. A consulta por si só não escreve
+na EFI, no journal ou no GRUB.
+
+Ao **ativar** a opção em **Opções → Evidência de cortes** (ou pela CLI), o Fôlego grava dois arquivos
 próprios: `/etc/systemd/journald.conf.d/60-folego-crash-evidence.conf`, que define
 journal de até 500 MB gravado a cada 15 s, e
 `/etc/default/grub.d/90-folego-crash-evidence.cfg`. O segundo inicia o kernel sem
