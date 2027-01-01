@@ -118,6 +118,8 @@ class CrashEvidence:
                 "grub": spec.file_state(_read(self.grub, self.owner_uid), spec.GRUB_TEXT)}
 
     def status(self) -> dict:
+        from ..adapters.kernel_evidence import observe_pstore, pstore_text
+        pstore = observe_pstore()
         files = self._files()
         try:
             active_flags = spec.cmdline_flags(Path(self.cmdline_path).read_text(encoding="utf-8"))
@@ -151,7 +153,7 @@ class CrashEvidence:
         return {"guard": True, "state": state, "enabled": enabled, "files": files,
                 "kernel_flags": active_flags,
                 "unavailable": state == "foreign" or bool(last and last["state"] == "unknown"),
-                "last": last, "message": message}
+                "last": last, "pstore": pstore, "message": message + "\n" + pstore_text(pstore)}
 
     def _settle(self, last):
         try:

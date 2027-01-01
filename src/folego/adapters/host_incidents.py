@@ -29,7 +29,17 @@ def _path(folder, boot):
 
 def _validate(data, boot):
     rows = data["samples"]
-    if (data["boot_id"] != boot or not isinstance(rows, list) or not 1 <= len(rows) <= _TAIL_ROWS
+    evidence = data.get("display_events") or {}
+    from .kernel_evidence import LABELS
+    if not isinstance(evidence, dict):
+        raise ValueError("evidência de vídeo inválida")
+    kernel = evidence.get("kernel", [])
+    if (not isinstance(kernel, list) or len(kernel) > 24
+            or any(not isinstance(e, dict) or e.get("kind") not in LABELS
+                   or type(e.get("mono_us")) is not int or e["mono_us"] < 0 for e in kernel)):
+        raise ValueError("evidência do kernel inválida")
+    if (data["boot_id"] != boot or not isinstance(rows, list) or len(rows) > _TAIL_ROWS
+            or not rows and not kernel
             or any(not _valid_sample(row) or row["boot_id"] != boot
                    or row.get("schema") != 2 or not row.get("mono_ns") for row in rows)
             or any(a["mono_ns"] >= b["mono_ns"] for a, b in zip(rows, rows[1:]))):
@@ -54,7 +64,7 @@ def load(folder: Path, boot: str):
 
 def _capture(folder, boot, item):
     report = read_timeline(folder, limit=_TAIL_ROWS, boot_id=boot, tail_bytes=MAX_BYTES)
-    if not report["samples"]:
+    if not report["samples"] and not (item.get("display_events") or {}).get("kernel"):
         return None
     data = {"boot_id": boot, "samples": report["samples"], "quality": report["quality"],
             "reason": report["reason"], "journal_tail": item["journal_tail"],

@@ -121,19 +121,26 @@ class DisplayProbe:
 
 
 def journal_events(run, boot):
-    """One filtered query after an inconclusive boot, retaining only codes and timestamps."""
-    code, out, err = run(["journalctl", "-b", boot, "-k", "-n", "12", "-o", "json",
-                          "--output-fields=MESSAGE", "--no-pager", "--case-sensitive=no",
-                          "-g", r"amdgpu|\[drm\]|gpu (reset|hang)|ring .*timeout|flip_done"], 1.5)
+    """Share the filtered kernel window with the previous-boot investigation."""
+    from .kernel_evidence import KERNEL_PATTERN, signal
+    video = r"amdgpu|\[drm\]|gpu (reset|hang|fault)|ring .*timeout|flip_done"
+    code, out, err = run(["journalctl", "-b", boot, "-k", "-n", "24", "-o", "json",
+                          "--output-fields=MESSAGE,_TRANSPORT", "--no-pager", "--case-sensitive=no",
+                          "-g", video + "|" + KERNEL_PATTERN], 1.5)
     if code not in (0, 1) or err.strip():
         return {"state": "unknown"}
-    events = []
+    events, kernel = [], []
     try:
-        for line in out.splitlines()[-12:]:
+        for line in out.splitlines()[-24:]:
             row = json.loads(line)
-            if row["_BOOT_ID"] != boot or not row["__MONOTONIC_TIMESTAMP"].isdecimal():
+            if (row["_BOOT_ID"] != boot or not row["__MONOTONIC_TIMESTAMP"].isdecimal()
+                    or row.get("_TRANSPORT", "kernel") != "kernel"):
                 raise ValueError
             message = row["MESSAGE"].lower()
+            if row.get("_TRANSPORT") == "kernel" and (code_name := signal(message)):
+                kernel.append({"mono_us": int(row["__MONOTONIC_TIMESTAMP"]), "kind": code_name})
+            if not re.search(video, message):
+                continue
             kind = next((k for k, pattern in (
                 ("timeout", "timeout|timed out"), ("reset", "gpu reset"), ("hang", "gpu hang"),
                 ("topology", "display topology"), ("link", "link training|hotplug|disconnect"),
@@ -142,4 +149,4 @@ def journal_events(run, boot):
                 events.append({"mono_us": int(row["__MONOTONIC_TIMESTAMP"]), "kind": kind})
     except (ValueError, TypeError, AttributeError, KeyError):
         return {"state": "unknown"}
-    return {"state": "limited", "events": events}
+    return {"state": "limited", "events": events[:12], "kernel": kernel}

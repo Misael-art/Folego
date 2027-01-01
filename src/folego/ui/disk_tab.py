@@ -276,6 +276,8 @@ class HostHealthPanel(QWidget):
             boot_text += f"\nBoot anterior: {end_text}"
         if previous and previous.get("incident"):
             boot_text += " · " + previous["incident"]["detail"]
+        if previous and previous.get("kernel_detail"):
+            boot_text += "\n" + previous["kernel_detail"]
         from ..core.workload_history import incident_video
         if previous and (video := incident_video(previous)):
             boot_text += "\n" + video

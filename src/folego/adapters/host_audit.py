@@ -51,12 +51,14 @@ BOOT_TIMINGS = {
     "graphical_target_s": "Do kernel ao alvo gráfico",
 }
 KERNEL_INCIDENTS = {
+    "panic do kernel": re.compile(r"kernel panic|kernel BUG at|Oops:|BUG: unable to handle", re.I),
+    "erro de hardware": re.compile(r"hardware error|machine check exception", re.I),
     "memória esgotada": re.compile(r"out of memory|oom.kill|invoked oom", re.I),
     "temperatura": re.compile(r"thermal|overheat|temperature above", re.I),
     "armazenamento": re.compile(r"btrfs|ntfs|nvme|I/O error|blk_update_request", re.I),
     "GPU": re.compile(r"amdgpu|gpu hang|gpu reset|ring .*timeout", re.I),
     "processo abortado": re.compile(r"segfault|general protection fault", re.I),
-    "travamento": re.compile(r"watchdog|soft lockup|hard lockup|hung task", re.I),
+    "travamento": re.compile(r"soft lockup|hard lockup|hung task|blocked for more than|rcu: .*detected stalls", re.I),
 }
 
 

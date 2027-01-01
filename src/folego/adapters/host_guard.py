@@ -537,7 +537,9 @@ class HostObserver:
                 if item["end"] == "inconclusive":
                     from .display_health import journal_events
                     from .host_incidents import incident
+                    from .kernel_evidence import kernel_text
                     item["display_events"] = journal_events(run, item["boot_id"])
+                    item["kernel_detail"] = kernel_text(item["display_events"])
                     matched = boots["items"][-1]["boot_id"] == boot_id.replace("-", "")
                     item["incident"] = incident(self.timeline_dir, timeline_id, item,
                                                 record=self.record and matched and boot_id != timeline_id)

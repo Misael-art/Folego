@@ -1132,6 +1132,8 @@ def _cmd_host_health(args) -> int:
                 print(video)
             if items[-2].get("incident"):
                 print(items[-2]["incident"]["detail"])
+            if items[-2].get("kernel_detail"):
+                print(items[-2]["kernel_detail"])
             evidence = items[-2].get('timeline', {})
             last = evidence.get('last')
             if last:
