@@ -732,6 +732,17 @@ def make_window(**kw):
                       tmpfs_jobs=FakeJobs(tmpfs_answer), **kw)
 
 
+def test_deferred_inventory_does_not_trigger_a_retry_or_session_read(window, monkeypatch):
+    import time
+    def forbidden():
+        pytest.fail("inventário adiado não pode disparar outra consulta")
+    monkeypatch.setattr(window, "_poller", SimpleNamespace(request=forbidden, stop=lambda: None))
+    monkeypatch.setattr(window, "_read_protection", forbidden)
+    sample = snap(mono=time.monotonic(), sources=(SourceQuality("processes", "missing"),))
+    window._collected((sample, None))
+    assert window._last_snapshot.mono == sample.mono and not window._process_reading_valid
+
+
 @pytest.mark.parametrize("interruption", ("pause", "expired", "error", "partial", "audit"))
 def test_process_controls_lose_authority_when_the_reading_lapses(qapp, monkeypatch, interruption):
     import time

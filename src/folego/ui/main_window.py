@@ -451,7 +451,9 @@ class MainWindow(QMainWindow):
             snapshot = collect_fn()
             # Session/exclusion stores can wait on file locks. Read alongside the
             # scan, never in a paint/navigation callback, and publish one result.
-            protection = None if self._audit_restricted else self._read_protection()
+            protection = None
+            if not self._audit_restricted and snapshot.processes_known:
+                protection = self._read_protection()
             return snapshot, protection
 
         self._poller = Poller(collect_fn=collect, interval_s=5.0, offload=True, discard_on_pause=True)
@@ -464,7 +466,7 @@ class MainWindow(QMainWindow):
         snapshot, protection = result
         if self._paused or self._quitting:
             return
-        if protection is None and not self._audit_restricted:
+        if protection is None and not self._audit_restricted and snapshot.processes_known:
             self._poller.request()
             return
         self.apply_snapshot(snapshot, protection=protection)
@@ -1041,7 +1043,8 @@ class MainWindow(QMainWindow):
 
     def _read_protection(self):
         try:
-            sessions = tuple(self._sessions.snapshot())
+            read = getattr(self._sessions, "active_for_display", self._sessions.snapshot)
+            sessions = tuple(read())
         except SessionError as exc:
             return (), (), f"registro de sessões ilegível: {exc}"
         try:
