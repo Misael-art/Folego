@@ -13,14 +13,14 @@ from datetime import datetime
 from pathlib import Path
 
 from .. import paths
-from ..actions.accessibility import private_path, save_object
+from ..actions.accessibility import private_path
 from ..core.battery_alerts import voltage_level
 from ..core import apu
 from ..core.cpu_frequency import FLOOR_KHZ, jupiter_khz, valid_clocks
 from ..core.deck_sensors import consecutive, hot_zero, pd_fields, valid_pd
 from ..core.host_guard import at_thermal_margin
 from ..core.snapshot import ERROR, MISSING, OK, PARTIAL, Snapshot, SourceQuality
-from ..safely.atomicfile import fsync_dir
+from ..safely.atomicfile import fsync_dir, write_atomic
 from .thermal_window import ThermalWindow
 
 _BOOT_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z")
@@ -89,9 +89,12 @@ def _save_tail(folder, item):
         raise ValueError("tempo da amostra não avançou")
     batches[-1] = (batches[-1] + [item])[-_TAIL_ROWS:]
     payload = {"schema": 1, "boots": batches}
-    if len(json.dumps(payload, ensure_ascii=False).encode()) > 65536:
+    raw = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    if len(raw) > 65536:
         raise ValueError("janela de diagnóstico excede 64 KiB")
-    save_object(_tail_path(folder), payload)
+    path = _tail_path(folder)
+    private_path(path, create=True)
+    write_atomic(path, raw, mode=0o600)
     return batches[-1]
 
 

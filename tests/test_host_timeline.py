@@ -417,6 +417,23 @@ def test_temperature_trips_in_boot_summary_require_an_identified_healthy_sensor(
     assert summarize_boot_timeline(folder, BOOT)["last"]["thermal_passive_c"] is None
 
 
+def test_fallback_only_encodes_once_and_commits_the_measured_bytes(tmp_path, monkeypatch):
+    folder = tmp_path / "timeline"
+    sample = host_timeline._sample(_snapshot(100))
+    written = []
+    encode = json.dumps
+
+    def counted(data, **kwargs):
+        value = encode(data, **kwargs)
+        written.append(value.encode())
+        return value
+
+    monkeypatch.setattr(host_timeline.json, "dumps", counted)
+    assert host_timeline._save_tail(folder, sample) == [sample]
+    assert written == [host_timeline._tail_path(folder).read_bytes()]
+    assert len(written[0]) < len(encode(json.loads(written[0]), ensure_ascii=False).encode())
+
+
 def test_saturated_archive_has_a_bounded_private_tail_across_reboots(tmp_path, monkeypatch):
     folder = tmp_path / "timeline"
     recorder = HostTimelineRecorder(folder)
