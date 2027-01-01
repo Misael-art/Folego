@@ -38,6 +38,9 @@ def test_prior_kernel_is_persisted_even_without_a_timeline(tmp_path):
     data = host_incidents.load(folder, boot)
     assert not data["samples"] and data["display_events"]["kernel"][0]["kind"] == "panic"
     assert data["quality"] != "ok"
+    later = host_incidents.incident(folder, boot, {"display_events": {"state": "unknown"}})
+    assert "panic" in later["detail"] and "preservad" in later["detail"]
+    assert "panic" not in host_incidents.incident(folder, boot, item)["detail"]
 
 
 def test_pstore_distinguishes_permission_absence_and_disabled_efi(tmp_path):

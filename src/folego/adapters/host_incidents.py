@@ -213,6 +213,13 @@ def incident(folder, boot, item, *, record=False, latest=True):
                         result["detail"] += f" · {info['gaps']} lacuna(s)"
             except (OSError, ValueError, KeyError, TypeError, RecursionError):
                 result.update(context={"state": "unknown"}, detail="incidente preservado · janela ampliada indisponível")
+            # Rotation can remove the kernel line after the original capture.
+            current = (item.get("display_events") or {}).get("kernel", [])
+            saved = (data.get("display_events") or {}).get("kernel", [])
+            if missing := [event for event in saved if event not in current]:
+                from .kernel_evidence import LABELS
+                labels = dict.fromkeys(LABELS[event["kind"]] for event in missing)
+                result["detail"] += " · sinais preservados do kernel · " + ", ".join(labels)
             return result
         return {"state": "missing", "detail": "sem cópia do incidente"}
     except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:

@@ -2,6 +2,7 @@
 import json
 import re
 import subprocess
+import uuid
 
 from ..core.sessions import read_boot_id
 from .accessibility import bounded_command
@@ -32,7 +33,7 @@ def _items(active):
         if type(first) is not int or type(last) is not int or not 0 < first <= last:
             raise ValueError
         if index:
-            boots[boot] = {"boot_id": boot, "kernel": None, "first_us": first,
+            boots[boot] = {"boot_id": str(uuid.UUID(hex=boot)), "kernel": None, "first_us": first,
                            "last_us": last, "end": "inconclusive"}
     if not boots:
         return []

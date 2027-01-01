@@ -1221,6 +1221,10 @@ def _cmd_host_timeline(args) -> int:
         print(f"Histórico local: {report['quality']} · {report['reason'] or 'amostras recentes'}")
         if report["cpu_floor"]:
             print(floor_text(report["cpu_floor"]))
+        evidence = (report.get("incident") or {}).get("display_events") or {}
+        if evidence.get("kernel"):
+            from .adapters.kernel_evidence import kernel_text
+            print("Incidente preservado · " + kernel_text(evidence))
         capacity = report.get("capacity") or {}
         if capacity.get("at_limit"):
             print(f"Cota do histórico esgotada ({capacity.get('remaining_bytes', 0)} bytes restantes). "

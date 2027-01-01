@@ -31,6 +31,7 @@ def test_two_bounded_queries_exclude_active_and_do_not_claim_cause(monkeypatch):
     assert len(calls) == 2 and CURRENT not in str(calls[1])
     assert "PRIVATE" not in str(report)
     assert report["quality"] == "ok"
+    assert report["boots"][0]["boot_id"] == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
     assert [row["end"] for row in report["boots"]] == ["shutdown_recorded", "inconclusive"]
     assert report["kernels"]["7.3-new"]["without_record"] == 1
     assert report["kernels"]["6.18-old"]["requested"] == 1
