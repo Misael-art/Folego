@@ -21,6 +21,39 @@ class ProbeError(Exception):
     pass
 
 
+def _input_properties(text):
+    """Read only the scalar KWin fields used by the existing device checks."""
+    def unique(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError
+        return fields
+
+    try:
+        answer = json.loads(text, object_pairs_hook=unique)
+        if (not isinstance(answer, dict) or answer.get("type") != "a{sv}"
+                or not isinstance(answer.get("data"), list) or len(answer["data"]) != 1
+                or not isinstance(answer["data"][0], dict)):
+            raise ValueError
+        fields = answer["data"][0]
+        output = {}
+        for key in ("name", "sysName", "enabled", "isVirtual", "keyboard", "pointer",
+                    "touch", "touchpad", "alphaNumericKeyboard", "supportsDisableEvents"):
+            field = fields[key]
+            value = field["data"]
+            if key in ("name", "sysName"):
+                if field["type"] != "s" or not isinstance(value, str) or "\ufffd" in value:
+                    raise ValueError
+                output[key] = value
+            else:
+                if field["type"] != "b" or type(value) is not bool:
+                    raise ValueError
+                output[key] = "true" if value else "false"
+        return output
+    except (ValueError, TypeError, KeyError, RecursionError) as exc:
+        raise ProbeError("propriedades de entrada do KWin incompletas ou inválidas") from exc
+
+
 def bounded_command(argv, *, timeout, max_bytes=262144, **kwargs):
     """Bound both elapsed time and output, including a broken optional tool."""
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -134,14 +167,24 @@ class NativeInput:
                     raise ProbeError("compositor não pertence ao usuário corrente")
                 events = self.call([self.qdbus, service, DEVICE_ROOT, PROPERTIES + ".Get",
                                    DEVICE_IFACE + "Manager", "devicesSysNames"]).splitlines()
-                if len(events) > 64 or any(not re.fullmatch(r"event\d+", event) for event in events):
+                if (len(events) > 64 or len(set(events)) != len(events)
+                        or any(not re.fullmatch(r"event\d+", event) for event in events)):
                     raise ProbeError("inventário do compositor excede limite ou schema")
                 by_event = {device["event"]: device for device in report["devices"]}
+                busctl = self.which("busctl")
                 for event in events:
-                    props = self.props(service, DEVICE_ROOT + "/" + event, DEVICE_IFACE)
                     device = by_event.get(event)
                     if device is None:
                         raise ProbeError("kernel e compositor divergiram; reenumerar")
+                    path = DEVICE_ROOT + "/" + event
+                    if busctl:
+                        # Avoid initializing a Qt command-line client for every device.
+                        # Never retry a partial reply through a second backend.
+                        props = _input_properties(self.call([
+                            busctl, "--user", "--auto-start=no", "--json=short", "call",
+                            service, path, PROPERTIES, "GetAll", "s", DEVICE_IFACE]))
+                    else:
+                        props = self.props(service, path, DEVICE_IFACE)
                     if props.get("sysName") != event or props.get("name") != device["name"]:
                         raise ProbeError("identidade do dispositivo mudou durante a leitura")
                     if props.get("enabled") not in ("true", "false"):
