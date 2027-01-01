@@ -1,5 +1,6 @@
 """Desktop options share the existing Fôlego QSettings authority."""
 from PySide6.QtCore import QSettings
+from ..core.tray_metrics import LABELS as METRICS
 
 SHOW_IN_CAPTURE = 'capture/show_widget'
 SOUNDS = 'alerts/enabled'
@@ -38,6 +39,26 @@ def enabled(key, store=None):
 
 def set_enabled(key, value):
     _save(key, bool(value))
+
+
+def tray_modes(store=None):
+    """One atomic choice per metric. Missing preferences leave the classic tray alone."""
+    store = store or QSettings('folego', 'folego')
+    modes = {}
+    for key in METRICS:
+        value = store.value(f"tray/{key}", "off")
+        modes[key] = value if value in ("off", "show", "alarm") else None
+    if store.status() != QSettings.Status.NoError:
+        return dict.fromkeys(METRICS)
+    return modes
+
+
+def set_tray_mode(key, mode):
+    if key not in METRICS or mode not in ("off", "show", "alarm"):
+        raise ValueError("Indicador ou opção de bandeja desconhecida")
+    _save(f"tray/{key}", mode)
+    if tray_modes()[key] != mode:
+        raise RuntimeError("O Fôlego não conseguiu confirmar a opção da bandeja.")
 
 
 def _save(key, value):

@@ -52,7 +52,7 @@ regras de adaptação e evidências de cada superfície.
 | **Quarentena e recuperação** | Revisar ações de disco e tmpfs, com cópia verificada e recuperação nos fluxos suportados. |
 | **Proteção de sessões** | Registrar trabalhos que devem continuar ativos e revisar candidatos sem tratar nome, idade ou CPU baixa como autorização. |
 | **Ajustes reversíveis** | Revisar ajustes suportados, como opções de segundo plano do navegador, com preservação do estado anterior. |
-| **Widget e bandeja** | Consultar o estado em uma janela compacta e retornar à central. No Plasma/Wayland, a regra opcional do KWin exige confirmação. |
+| **Widget e bandeja** | Acompanhar ACPI, frequência da CPU, RAM e bateria em ícones independentes, com cores e alarmes opcionais. A regra de janela do KWin continua opcional. |
 | **CLI independente de Qt** | Investigar o ambiente e consultar operações diretamente pelo terminal. |
 | **Entrada e acessibilidade** | Observar teclado, ponteiro, trackpads, toque, controles e áudio; solicitar reparo de entrada ou manter um monitor residente opcional. No Deck, distingue dispositivo presente de perfil Steam/áudio errado e restaura apenas o perfil previamente confirmado, sem depender do PhaseZero. |
 | **Modo Auditor** | Acompanhar mudanças de pacotes, serviços e discos junto de métricas e incidentes do host, com teclado, atalhos e controle do Steam Deck disponíveis. |
@@ -241,6 +241,33 @@ A Central e o widget se recolhem. Clique no ícone para voltar. Em **Opções**,
 escolha esse modo para as próximas aberturas. Sem bandeja disponível, a
 Central continua acessível. O Plasma pode agrupar o ícone na área de ocultos.
 
+Em **Opções → Aparência → Indicadores da bandeja**, marque **Mostrar** em cada
+linha desejada. A escolha fica salva e vale imediatamente. Os quatro ícones
+extras começam desligados. Também é possível chegar ali com o botão direito
+no ícone do Fôlego e **Configurar indicadores…**. Clique em qualquer número
+para abrir a Central ou passe o ponteiro para conferir a unidade e o estado.
+
+| Ícone | Leitura | Quando fica vermelho |
+|---|---|---|
+| °C | Temperatura ACPI do sistema | Margem térmica insuficiente. No Jupiter com limite passivo de 100 °C, a partir de 90 °C. |
+| GHz ou MHz | Frequência da CPU, em MHz abaixo de 1 GHz | Queda sustentada detectada sob carga. No Jupiter, a segunda maior frequência evita que um pico isolado esconda a queda. |
+| RAM | Porcentagem em uso, calculada com a memória disponível | Menos de 10% disponíveis na configuração padrão. |
+| BAT | Porcentagem de carga | Em descarga com até 10% de carga ou com tensão crítica, mesmo que o percentual ainda esteja alto. |
+
+Verde indica condição normal, âmbar pede atenção e cinza indica que faltam
+dados para classificar a leitura. Um traço substitui o número quando falta
+o valor, a coleta pausa ou a amostra vence. Os indicadores usam a coleta da
+Central, inclusive com a janela oculta. O ícone original continua mostrando
+a folga geral.
+
+Para ouvir um alarme, habilite os **avisos sonoros** em Aparência e marque
+**Alarme** na linha desejada. **Testar alarme** permite conferir o som.
+O Fôlego respeita o volume e o mudo da saída. Duas leituras vermelhas
+consecutivas disparam um único aviso por episódio, com intervalo mínimo de
+um minuto entre avisos. Duas leituras válidas fora do vermelho liberam um
+novo episódio. Desmarcar **Mostrar** desarma aquela linha. O Modo Auditor
+mantém os alarmes em silêncio.
+
 Para acompanhar o host sem uma janela flutuante, selecione **Barra de tarefas**
 na Central, no widget ou na bandeja. A Central fica minimizada e o título mostra
 RAM em uso, CPU, temperatura e bateria conforme as leituras disponíveis.
@@ -377,8 +404,10 @@ dependências e limites](docs/COMPACTO.md).
 
 Quando o Linux fornece uma bateria válida, o widget mostra o percentual em
 verde, amarelo, laranja ou vermelho conforme a faixa. Ao descarregar, avisa
-com sons nas passagens de 75%, 50% e 25%; em 10% ou menos, repete o aviso a
-cada minuto. A estimativa restante aparece quando o sistema informa tempo ou
+com sons nas passagens de 75%, 50% e 25%. Em 10% ou menos, repete o aviso a
+cada minuto. Se o alarme de bateria da bandeja estiver ativo, o aviso crítico
+passa a seguir a regra de um som por episódio, evitando duplicação.
+A estimativa restante aparece quando o sistema informa tempo ou
 energia e consumo compatíveis. Ela varia conforme o uso. Os avisos seguem a
 preferência de sons em **opções**.
 

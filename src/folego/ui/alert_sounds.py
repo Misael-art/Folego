@@ -41,7 +41,26 @@ class AlertSounds(QObject):
         except (ValueError, RuntimeError) as exc: self.feedback.emit(str(exc))
 
     def preview(self, tone):
-        if tone in TONES: self._enqueue(tone, preview=True)
+        if tone == 'indicator':
+            self.indicator_alarm(preview=True)
+        elif tone in TONES:
+            self._enqueue(tone, preview=True)
+
+    def indicator_alarm(self, *, preview=False):
+        """Never raise volume, unmute or enqueue a resource alarm for later playback."""
+        if self.closed:
+            return
+        try:
+            if not preview and not enabled(SOUNDS):
+                return
+        except ValueError as exc:
+            self.feedback.emit(str(exc))
+            return
+        if self.controller.future is not None:
+            if preview:
+                self.feedback.emit("Outro aviso está em andamento. O teste não entrou na fila.")
+            return False
+        self.controller.request("alert-play", {"tone": "indicator", "raise_volume": False})
 
     def battery_cue(self, tone):
         if tone in TONES and enabled(SOUNDS): self._enqueue(tone)

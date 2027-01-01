@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QLineEdit, QLabel, QPushBut
                               QVBoxLayout, QHBoxLayout, QScrollArea, QGroupBox, QWidget, QSlider,
                               QTabWidget, QLayout)
 from .tune_jobs import TuneJobs
-from .desktop_preferences import STARTUP_VIEWS, set_startup_view, startup_view
+from .desktop_preferences import STARTUP_VIEWS, set_startup_view, startup_view, tray_modes
 from .theme import TOKENS, THEMES, choose_theme, on_theme_change, choose_transparency, apply_theme, theme_swatch
 
 
@@ -41,6 +41,8 @@ def options_argv(action, target, confirm):
 class OptionsTab(QWidget):
     operation_verified = Signal(object)
     sound_preview = Signal(str)
+    indicators_changed = Signal(object)
+    indicator_preview_requested = Signal()
     screen_energy_requested = Signal(str)
     power_guard_requested = Signal(str)
     crash_evidence_requested = Signal(str)
@@ -60,6 +62,8 @@ class OptionsTab(QWidget):
         self._care_timer.setInterval(180000)
         self._care_timer.timeout.connect(self.sync_agent_care)
         self._desktop_options = False
+        self.indicator_modes = tray_modes()
+        self.indicator_panel = None
         self._screen_energy_state = {'enabled': False, 'message': 'Verificando o Plasma.'}
         self._power_guard_state = {'enabled': False, 'unavailable': True,
                                    'message': 'Verificando o perfil de energia.'}
@@ -294,6 +298,7 @@ class OptionsTab(QWidget):
                 self.audit_status.setText("Guarda métricas, mudanças e falhas do host. Mantém teclado, atalhos e controle.")
         for group in self._audit_groups:
             group.setEnabled(not self._audit_restricted)
+        self._indicator_permissions()
         if self._audit_restricted:
             self._care_timer.stop()
         elif self.care_choice.isChecked() and self.care_choice.isEnabled():
@@ -434,22 +439,45 @@ class OptionsTab(QWidget):
         self.network_status.setText(result.get("message") or result.get("reason") or
                                     "Consulta inconclusiva. Atualize antes de repetir.")
 
+    def _indicator_permissions(self):
+        if self.indicator_panel is not None:
+            self.indicator_panel.permissions(
+                sound=self.sound_choice.checkState() == Qt.CheckState.Checked,
+                restricted=self._audit_restricted)
+
+    def _indicators_changed(self, modes):
+        if not self._stopped:
+            self.indicator_modes = modes
+            self.indicators_changed.emit(modes)
+
+    def show_indicators(self):
+        self.build_desktop_options()
+        area = self.sections.widget(0)
+        self.sections.setCurrentWidget(area)
+        area.ensureWidgetVisible(self.indicator_panel, 0, 6)
+
     def build_desktop_options(self):
         if self._desktop_options: return
         from .desktop_preferences import enabled, set_enabled, SHOW_IN_CAPTURE, SOUNDS, RAISE_VOLUME
+        from .indicator_options import IndicatorOptions
         self._desktop_options = True
         group = QGroupBox('Captura e avisos sonoros')
         layout = QVBoxLayout(group)
         layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         self.capture_choice = QCheckBox('Incluir widget flutuante no print')
-        self.sound_choice = QCheckBox('Sons de agentes, franquia e bateria')
-        self.volume_choice = QCheckBox('Elevar o volume a pelo menos 85% durante o som e restaurar depois')
+        self.sound_choice = QCheckBox('Avisos sonoros de agentes, franquia, bateria e bandeja')
+        self.volume_choice = QCheckBox('Elevar o volume a 85% ou mais, exceto nos alarmes da bandeja')
         self.sound_status = QLabel(self._sound_message)
         self.sound_status.setTextFormat(Qt.TextFormat.PlainText)
         self.sound_status.setWordWrap(True)
         def changed(key, checked):
             try: set_enabled(key, checked)
-            except RuntimeError as exc: self.sound_feedback(str(exc))
+            except RuntimeError as exc:
+                self.sound_feedback(str(exc))
+                if key == SOUNDS:
+                    self.sound_choice.setCheckState(Qt.CheckState.PartiallyChecked)
+            if key == SOUNDS:
+                self._indicator_permissions()
         for control, key in ((self.capture_choice, SHOW_IN_CAPTURE), (self.sound_choice, SOUNDS), (self.volume_choice, RAISE_VOLUME)):
             try: control.setChecked(enabled(key))
             except ValueError as exc:
@@ -474,6 +502,12 @@ class OptionsTab(QWidget):
         self.test_sound.clicked.connect(lambda: self.sound_preview.emit(self.sound_kind.currentData()))
         preview.addWidget(self.sound_kind, 1); preview.addWidget(self.test_sound)
         layout.addLayout(preview); layout.addWidget(self.sound_status)
+        self.indicator_panel = IndicatorOptions(self.indicator_modes)
+        self.indicator_panel.changed.connect(self._indicators_changed)
+        self.indicator_panel.preview_requested.connect(self.indicator_preview_requested)
+        self.indicator_panel.test_requested.connect(lambda: self.sound_preview.emit("indicator"))
+        self._indicator_permissions()
+        self._section_layouts["Aparência"].addWidget(self.indicator_panel)
         self._section_layouts["Aparência"].addWidget(group)
         screen_group = QGroupBox('Economia da tela · Steam Deck')
         screen_layout = QVBoxLayout(screen_group)

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 from . import title_signal
 from .palettes import on_color
 from .theme import TOKENS
+from .tray_indicators import TrayIndicators
 from .view_menu import review_menu, background_actions, widget_actions
 from ..adapters.desktop_notices import DesktopNotice
 from ..core.battery_alerts import voltage_text
@@ -62,11 +63,15 @@ def _indicator(level, headroom, paused):
 
 class Tray:
     def __init__(self, window, *, available_fn=area_available, tray_factory=None,
-                 thresholds: title_signal.Thresholds | None = None, send_notice=None):
+                 thresholds: title_signal.Thresholds | None = None, send_notice=None,
+                 indicator_alarm=None):
         self._window = window
         self._available = available_fn
         self._factory = tray_factory or _default_tray
         self._thresholds = thresholds or title_signal.Thresholds()
+        self._modes = {}
+        self.indicators = TrayIndicators(window, self._factory, self._on_activated,
+                                         self._thresholds, indicator_alarm)
         self._send_notice = send_notice
         self.tray = None
         self.fallback = ""
@@ -109,7 +114,17 @@ class Tray:
             tray.setIcon(self._icon)
         tray.setToolTip(self._tooltip_text or self._summary)
         tray.show()
+        self.indicators.configure(self._modes)
         return True
+
+    def configure_indicators(self, modes, snapshot=None, signal=None):
+        self._modes = dict(modes)
+        if self.tray is not None:
+            self.indicators.configure(self._modes)
+            valid = not self._paused and signal is not None and signal.readable
+            self.indicators.present(snapshot if valid else None,
+                                    (signal and signal.unavailable_label) or "Aguardando leitura",
+                                    observe=False)
 
     def _menu(self):
         # parentless on purpose: the window here is only duck-typed, and the Tray
@@ -124,6 +139,8 @@ class Tray:
         open_action = QAction("Abrir Fôlego", menu)
         open_action.triggered.connect(self._window.raise_to_user)
         menu.addAction(open_action)
+        if hasattr(self._window, "open_tray_indicators"):
+            menu.addAction("Configurar indicadores…", self._window.open_tray_indicators)
         background_actions(menu, self._window)
         widget_actions(menu.addMenu("Visualizações"), self._window.show_widget_view)
         review_menu(menu, self._window)
@@ -213,6 +230,7 @@ class Tray:
         self._notice('input', 'Atalho do Fôlego', message)
 
     def close_shortcuts(self):
+        self.indicators.configure({})
         if self._library is not None:
             self._library.close()
 
@@ -251,6 +269,7 @@ class Tray:
     def refresh_theme(self):
         if self._icon_key is not None:
             self._set_icon(*self._icon_key[:2])
+        self.indicators.refresh_theme()
 
     def show_snapshot(self, snapshot, *, signal=None):
         if self._paused:
@@ -259,6 +278,8 @@ class Tray:
             signal = (title_signal.compute(snapshot, self._thresholds) if snapshot is not None
                       else title_signal.unavailable("Aguardando", "aguardando nova leitura"))
         valid = signal.readable and snapshot is not None
+        if self.indicators.items:
+            self.indicators.present(snapshot if valid else None, signal.unavailable_label)
         headroom = title_signal.headroom_pct(snapshot) if valid and signal.level != "unknown" else None
         self._set_icon(signal.level, headroom)
         self._summary = signal.panel_title if valid else signal.unavailable_label or signal.text

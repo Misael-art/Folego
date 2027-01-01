@@ -117,14 +117,15 @@ class HealthEngine:
 
         memory = snapshot.measured_memory
         frac = memory.mem_available_kb / memory.mem_total_kb if memory is not None else None
-        if frac is not None and frac < self.thresholds.red_available_frac:
+        band = self.thresholds.memory_band(frac)
+        if band == RED:
             reasons.append(Reason(
                 "memoria_red", _SEVERITY[RED],
                 f"RAM disponível em {frac * 100:.0f}% (limite "
                 f"{self.thresholds.red_available_frac * 100:g}%)",
                 metric="available_frac", value=frac,
                 threshold=self.thresholds.red_available_frac, source="meminfo"))
-        elif frac is not None and frac < self.thresholds.yellow_available_frac:
+        elif band == YELLOW:
             reasons.append(Reason(
                 "memoria_yellow", _SEVERITY[YELLOW],
                 f"RAM disponível em {frac * 100:.0f}% (limite "

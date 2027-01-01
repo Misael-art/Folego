@@ -374,7 +374,11 @@ class MainWindow(QMainWindow):
 
         from .desktop_notices import DesktopNotices
         self._desktop_notices = DesktopNotices(self)
-        self.tray = Tray(self, thresholds=self._thresholds, send_notice=self._desktop_notices.send)
+        self.tray = Tray(self, thresholds=self._thresholds, send_notice=self._desktop_notices.send,
+                         indicator_alarm=self._indicator_alarm)
+        self.tray.configure_indicators(self.options.indicator_modes)
+        self.options.indicators_changed.connect(self._configure_indicators)
+        self.options.indicator_preview_requested.connect(self._preview_indicators)
         on_theme_change(self, self.tray.refresh_theme)
         self.ai_monitor.alerts.deliveries_observed.connect(self.tray.show_agent_deliveries)
         self.ai_monitor.alerts.accounts_observed.connect(self.tray.show_account_events)
@@ -778,6 +782,28 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentWidget(self.options)
         self.options.start()
 
+    def open_tray_indicators(self):
+        self.raise_to_user()
+        self.tabs.setCurrentWidget(self.options)
+        self.options.show_indicators()
+
+    def _configure_indicators(self, modes):
+        self.tray.configure_indicators(modes, self._last_snapshot, self._last_signal)
+        if self.tray.tray is None and any(mode in ("show", "alarm") for mode in modes.values()):
+            self._show_notice("Bandeja indisponível. As escolhas ficam salvas para a próxima abertura.")
+
+    def _preview_indicators(self):
+        panel = self.options.indicator_panel
+        if panel is None or not panel.isVisible():
+            return
+        signal = self._last_signal
+        panel.preview(self._last_snapshot if signal and signal.readable else None, self._thresholds,
+                      signal.unavailable_label if signal else "Aguardando leitura")
+
+    def _indicator_alarm(self):
+        if not (self._audit_restricted or self._paused or self._quitting):
+            return self.ai_monitor.alerts.indicator_alarm()
+
     def open_custom_prompts(self):
         self.tabs.setCurrentWidget(self.custom_prompts)
         self.raise_to_user()
@@ -885,6 +911,7 @@ class MainWindow(QMainWindow):
         self._last_signal = signal
         self._update_title()
         self.tray.show_snapshot(self._last_snapshot, signal=signal)
+        self._preview_indicators()
         label = signal.unavailable_label or title_signal.VERDICT[signal.level][0]
         text = f"{label}  ·  {signal.summary}" if signal.summary else label
         self.status_button.setText(self.status_button.fontMetrics().elidedText(
@@ -915,7 +942,10 @@ class MainWindow(QMainWindow):
         battery = (snapshot.battery if not snapshot.is_stale(self._thresholds.stale_after_s)
                    and snapshot.source('battery').status == 'ok' else None)
         cue = self._battery_alerts.observe(battery)
-        if cue and not self._audit_restricted:
+        # The optional tray alarm owns a critical battery episode only while installed.
+        # The other charge thresholds and the independent voltage notice stay intact.
+        if cue and not self._audit_restricted and not (
+                cue == "battery-10" and snapshot.boot_id and "battery" in self.tray.indicators.armed):
             self.ai_monitor.alerts.battery_cue(cue)
         if self._voltage_notice.observe(battery):
             self.tray.show_battery_voltage(battery)

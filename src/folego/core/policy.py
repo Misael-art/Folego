@@ -20,6 +20,13 @@ class HealthThresholds:
     recovery_samples: int = 3
     thermal_margin_c: float = 5.0
 
+    def memory_band(self, available: float | None) -> str:
+        if available is None or not 0 <= available <= 1:
+            return "unknown"
+        if available < self.red_available_frac:
+            return "red"
+        return "yellow" if available < self.yellow_available_frac else "green"
+
 
 def battery_band(percent: int) -> str:
     if percent <= 10:
