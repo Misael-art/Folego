@@ -247,6 +247,10 @@ extras começam desligados. Também é possível chegar ali com o botão direito
 no ícone do Fôlego e **Configurar indicadores…**. Clique em qualquer número
 para abrir a Central ou passe o ponteiro para conferir a unidade e o estado.
 
+![Painel de indicadores com as quatro leituras visíveis e alarme para ACPI e CPU](docs/assets/indicadores-bandeja.png)
+
+<sub>Exemplo com dados de demonstração. O ponto de exclamação reforça o alerta vermelho.</sub>
+
 | Ícone | Leitura | Quando fica vermelho |
 |---|---|---|
 | °C | Temperatura ACPI do sistema | Margem térmica insuficiente. No Jupiter com limite passivo de 100 °C, a partir de 90 °C. |
