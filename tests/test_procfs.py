@@ -117,6 +117,29 @@ def test_pid_vanishing_mid_scan_is_ignored(fake_proc):
     assert all(p.pid != 300 for p in procs)
 
 
+def test_fast_reader_observes_changes_without_caching_process_identity(proc):
+    from fixtures_proc import set_proc_fields, set_proc_io
+    before = procfs.read_proc(proc, 100)
+    set_proc_fields(proc, 100, starttime=888, utime=20)
+    set_proc_io(proc, 100, read_bytes=15, write_bytes=18)
+    (proc / "100/comm").write_text("á (novo)\n")
+    (proc / "100/cmdline").write_bytes(b"/new/app\0arg\xff\0")
+    again = procfs.read_proc(proc, 100)
+    assert again.starttime == 888 and again.starttime != before.starttime
+    assert again.comm == "á (novo)" and again.cmdline == ("/new/app", "arg\ufffd")
+    assert (again.io_read_bytes, again.io_write_bytes) == (15, 18)
+    (proc / "100/io").unlink()
+    assert procfs.read_proc(proc, 100).io_read_bytes is None
+
+
+@pytest.mark.parametrize("file", ["stat", "status", "comm"])
+def test_undecodable_process_is_partial_and_does_not_lose_other_pids(proc, file):
+    (proc / "100" / file).write_bytes(b"malformed\xff\n")
+    scan = procfs.scan_processes(proc)
+    assert 100 in scan.unreadable
+    assert {item.pid for item in scan.procs} == {101, 200}
+
+
 def test_a_comm_vanishing_between_exists_and_read_does_not_abort(fake_proc):
     """F1.8/R16: o `comm.exists()` seguido de `read_text()` fica fora do bloco.
 
