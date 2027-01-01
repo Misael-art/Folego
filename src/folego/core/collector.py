@@ -106,6 +106,7 @@ class MetricsCollector:
                 add(name, MISSING, missing)
             return value
 
+        base_start = time.perf_counter_ns()
         mem = procfs.read_meminfo(root)
         read_optional("meminfo", root / "meminfo", mem, missing="meminfo ausente")
         if mem is None:
@@ -129,6 +130,8 @@ class MetricsCollector:
         add("swaps", swaps.status, swaps.detail)
         cpu = read_optional("cpu", root / "stat", procfs.read_cpu_times(root),
                             missing="stat de CPU ausente")
+        system_read_ms = (round((time.perf_counter_ns() - base_start) / 1e6, 3)
+                          if mem is not None and cpu is not None else None)
 
         scan, process_scan_ms, volumes, tmpfs_scan_ms = self._inventory(root, started, add, errors)
         zram = read_optional(
@@ -203,6 +206,7 @@ class MetricsCollector:
             add("process_io", MISSING, "nenhum processo observado")
 
         return Snapshot(
+            system_read_ms=system_read_ms,
             temperature_c=temperature,
             temperature_sensor=sensor,
             fan_rpm=fan_rpm,

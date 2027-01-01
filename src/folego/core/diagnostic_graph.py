@@ -48,6 +48,8 @@ class Point:
     kwin_ms: float | None = None
     kwin_age: float | None = None
     gui_ms: float | None = None
+    system_ms: float | None = None
+    drm_ms: float | None = None
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -78,20 +80,37 @@ def _apu(desktop):
     return None, None, None
 
 
-def _response(row):
+def _response(row, flags):
     desktop = row.get("desktop")
     data = desktop if isinstance(desktop, dict) else {}
+    system = _number(row.get("system_read_ms"), 0, 600_000)
+    if "meminfo" in row["source_issues"]:
+        system = None
+    drm = None
+    if data.get("state") == "timeout":
+        flags.append("DRM · prazo de leitura excedido")
+    elif (data.get("state") in ("ok", "partial")
+          and _number(data.get("age_s"), 0, 6) is not None):
+        drm = _number(data.get("drm_ms"), 0, 600_000)
+    if system is not None and system >= 1000:
+        flags.append("Leitura do sistema acima de 1 s")
     gui = _number(row.get("gui_tick_delay_ms"), 0, 600_000)
+    if _number(data.get("gui_age_s"), 5.001, 3600) is not None:
+        flags.append("Interface do Fôlego sem pulso recente")
     if gui is None and _number(data.get("gui_age_s"), 0, 5) is not None:
         gui = _number(data.get("gui_delay_ms"), 0, 600_000)
     # The auditor's direct reply wins over a cached reply on the same tick.
     if "kwin_status" in row:
         reply = _number(row.get("kwin_reply_ms"), 0, 10_000) if row["kwin_status"] == "ok" else None
-        return reply, 0 if reply is not None else None, gui
+        if row["kwin_status"] == "timeout":
+            flags.append("KWin · prazo de resposta excedido")
+        return reply, 0 if reply is not None else None, gui, system, drm
     age = _number(data.get("kwin_age_s"), 0, 6)
     if data.get("kwin_status") == "ok" and age is not None:
-        return _number(data.get("kwin_ms"), 0, 10_000), age, gui
-    return None, None, gui
+        return _number(data.get("kwin_ms"), 0, 10_000), age, gui, system, drm
+    if data.get("kwin_status") == "timeout" and age is not None:
+        flags.append("KWin · prazo de resposta excedido")
+    return None, None, gui, system, drm
 
 
 def point(row, boot):
@@ -148,7 +167,7 @@ def point(row, boot):
     pd = row.get("usb_pd") if deck else None
     pd_watts, pd_label, changed = None, "", False
     flags = []
-    kwin, reply_age, gui = _response(row)
+    kwin, reply_age, gui, system_ms, drm_ms = _response(row, flags)
     extra = {}
     if "apu" in row:
         gpu = watts = age = None
@@ -195,6 +214,7 @@ def point(row, boot):
                  low, hot is True, state if state in ("clear", "hold", "recovering") else "",
                  tuple(flags), boot=boot, floor=floor, pd_watts=pd_watts,
                  kwin_ms=kwin, kwin_age=reply_age, gui_ms=gui, **extra,
+                 system_ms=system_ms, drm_ms=drm_ms,
                  pd_label=pd_label, renegotiated=changed,
                  fan_status=row.get("fan_status") if isinstance(row.get("fan_status"), str) else "",
                  fan_flag=flagged, deck_clocks=bool(deck and khz and len(clocks) == 8),

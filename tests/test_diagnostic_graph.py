@@ -10,6 +10,23 @@ from test_host_timeline import BOOT, _snapshot
 OTHER = "deadbeef" + BOOT[8:]
 
 
+def test_latency_signals_are_independent_missing_and_stale_are_not_zero():
+    data = dict(state="ok", age_s=.2, drm_ms=14.3, gui_age_s=.3, gui_delay_ms=42,
+                kwin_status="timeout", kwin_age_s=1, kwin_ms=0)
+    sample = replace(_reading(3), desktop=data, system_read_ms=1.2)
+    p = live_point(sample)
+    assert (p.system_ms, p.drm_ms, p.kwin_ms, p.gui_ms) == (1.2, 14.3, None, 42)
+    assert any("KWin" in flag for flag in p.flags)
+    p = live_point(replace(sample, desktop=dict(data, age_s=12, kwin_age_s=60, gui_age_s=8)))
+    assert p.drm_ms is p.kwin_ms is p.gui_ms is None
+    assert not any("KWin" in flag for flag in p.flags)
+    assert any("pulso" in flag for flag in p.flags)
+    p = live_point(replace(sample, desktop=dict(data, state="timeout", kwin_status="ok", kwin_ms=4.2)))
+    assert p.kwin_ms == 4.2 and p.drm_ms is None
+    assert any("DRM" in flag for flag in p.flags)
+    assert live_point(_reading(3)).system_ms is None
+
+
 def test_controller_vs_floor_has_comparable_counts_and_measured_power_only():
     from folego.core.diagnostic_graph import correlations, floor_report
     from test_host_timeline import _deck_sample

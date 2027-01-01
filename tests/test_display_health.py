@@ -42,6 +42,22 @@ def test_timeouts_do_not_multiply_readers_or_report_success(monkeypatch, tmp_pat
     assert host_audit._kwin_response() == ("timeout", None)
 
 
+def test_drm_latency_only_counts_actual_work_and_preserves_cached_age(monkeypatch, tmp_path):
+    calls = []
+    def observe(root):
+        calls.append(root)
+        return {"state": "ok", "cards": {"card0": {"state": "ok", "busy": 4}}}
+    monkeypatch.setattr(display, "observe", observe)
+    probe = display.DisplayProbe(tmp_path)
+    first = probe.sample(timeout=1)
+    assert first["drm_ms"] >= 0
+    second = probe.sample()
+    assert calls == [tmp_path] and second["drm_ms"] == first["drm_ms"]
+    assert second["age_s"] >= first["age_s"]
+    monkeypatch.setattr(display, "observe", lambda _: {"state": "partial", "cards": {"card0": {"state": "suspended"}}})
+    assert "drm_ms" not in display.DisplayProbe(tmp_path).sample(timeout=1)
+
+
 def test_kernel_window_keeps_categories_only():
     def run(args, time):
         assert "-k" in args and time < 2

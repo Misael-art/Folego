@@ -67,7 +67,10 @@ def read_graph(boot=None, *, active=None, anchor=None):
             old = samples.setdefault(p.mono_ns, p)
             if (old is not p and old.at == p.at and old.mhz == p.mhz
                     and old.temperature == p.temperature and "kwin_status" in row):
+                flags = tuple(f for f in old.flags if not f.startswith("KWin ·"))
+                flags += tuple(f for f in p.flags if f.startswith("KWin ·"))
                 samples[p.mono_ns] = replace(old, kwin_ms=p.kwin_ms, kwin_age=p.kwin_age,
+                                             flags=flags,
                                              gui_ms=p.gui_ms if p.gui_ms is not None else old.gui_ms)
 
     timeline = host_timeline.read_timeline(boot_id=boot, active_boot_id=active or None,

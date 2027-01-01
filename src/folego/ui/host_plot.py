@@ -38,6 +38,9 @@ def detail(p, mode="overview"):
                           "inactive": "GPU inativa", "unsupported": "Formato AMD desconhecido"}.get(
                               p.apu_state, "APU sem leitura válida"))
         parts.extend((f"Máx. {number(p.core_peak, '°C', 1)}", f"APU {number(p.watts, 'W', 2)}"))
+    elif mode == "latency":
+        parts.extend(("Sistema " + number(p.system_ms, "ms", 1), "KWin " + number(p.kwin_ms, "ms", 1),
+                      "GPU/DRM " + number(p.drm_ms, "ms", 1), "Interface " + number(p.gui_ms, "ms", 1)))
     elif mode == "response":
         delivery = number(p.delivered, "%", 1)
         if p.delivery_s is not None:
@@ -83,6 +86,11 @@ def _tracks(samples, mode):
         peak = max((getattr(p, field) or 0 for p in samples), default=0)
         return max(minimum, math.ceil(peak / step) * step)
 
+    if mode == "latency":
+        for label, field, color in (("Sistema", "system_ms", TOKENS.accent),
+                                    ("KWin", "kwin_ms", TOKENS.ok), ("GPU/DRM", "drm_ms", TOKENS.muted)):
+            yield label, field, "ms", 0, ceiling(field, 5, 5), color
+        return
     yield "CPU", "mhz", "MHz", 0, ceiling("mhz", 500, 1000), TOKENS.accent
     if mode == "power":
         yield "USB-C (PD)", "pd_watts", "W", 0, ceiling("pd_watts", 5, 10), TOKENS.ok
@@ -109,7 +117,7 @@ def _tracks(samples, mode):
 def _warning(field, sample):
     return ((field == "mhz" and sample.low) or (field == "temperature" and sample.hot)
             or (field in ("watts", "core_peak", "delivered") and bool(sample.limits))
-            or (field == "rpm" and (sample.zero_hot or sample.fan_status == "fault")))
+            or (field == "rpm" and (sample.fan_flag or sample.zero_hot or sample.fan_status == "fault")))
 
 
 class HostPlot(QWidget):

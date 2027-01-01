@@ -94,10 +94,13 @@ class DisplayProbe:
         self.previous = None
 
     def _read(self):
+        started = time.perf_counter_ns()
         try:
             result = observe(self.root)
         except (OSError, ValueError):
             result = {"state": "unknown"}
+        if any(card.get("state") == "ok" for card in result.get("cards", {}).values()):
+            result["drm_ms"] = round((time.perf_counter_ns() - started) / 1e6, 3)
         current = result.get("connectors")
         if current and self.previous is not None:
             result["changed"] = current != self.previous

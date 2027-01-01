@@ -74,6 +74,7 @@ class DiagnosticDialog(QDialog):
         self.view.addItem("USB-C e bateria", "power")
         self.view.addItem("APU e núcleos", "apu")
         self.view.addItem("Resposta do KDE", "response")
+        self.view.addItem("Sistema, KWin e GPU", "latency")
         self.view.setMinimumContentsLength(14)
         self.events = _combo("Registros críticos e marcadores")
         self.events.setToolTip("Escolha um registro para ver cinco minutos antes e depois, na mesma inicialização.")
@@ -126,6 +127,8 @@ class DiagnosticDialog(QDialog):
                     "valem para a leitura. A série não mede a potência do carregador."),
             "response": ("Entrega CPPC em relação ao desempenho nominal. KWin mede a resposta pelo D-Bus. "
                          "Os pontos podem ser esparsos. Clique ou use ← →."),
+            "latency": ("Tempos de leitura do sistema (/proc), do compositor (D-Bus) e dos sensores "
+                        "gráficos (DRM). Uma demora isolada não comprova travamento."),
             "power": ("USB-C mostra a potência negociada. O consumo pode variar. A carga e os valores "
                       "da bateria vêm de outro sensor. Clique ou use ← → para consultar."),
         }[mode])

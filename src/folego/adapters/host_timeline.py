@@ -152,6 +152,7 @@ def signal_sample(snapshot: Snapshot) -> dict:
             "collector_read_ms": (round(snapshot.duration_s * 1000, 2)
                                   if math.isfinite(snapshot.duration_s) and snapshot.duration_s > 0 else None),
             "process_scan_ms": snapshot.process_scan_ms,
+            **({"system_read_ms": snapshot.system_read_ms} if snapshot.system_read_ms is not None else {}),
             "cpu_busy_frac": snapshot.cpu_busy_frac,
             "cpu_frequency_state": snapshot.cpu_frequency_state,
             "cpu_frequency_khz": snapshot.cpu_frequency_khz,

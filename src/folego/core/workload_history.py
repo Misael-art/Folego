@@ -188,13 +188,18 @@ def processor_text(row, *, include_cpu=True):
 
 def desktop_text(row):
     data = row.get("desktop")
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) and "system_read_ms" not in row:
         return processor_text(row, include_cpu=False) if "apu" in row else ""
+    data = data if isinstance(data, dict) else {}
     def value(v, scale=1):
         return f"{v/scale:.1f}" if isinstance(v, (int, float)) and abs(v) < 2**60 else "?"
     states = {"unknown": "desconhecido", "partial": "parcial", "timeout": "tempo esgotado",
               "stale": "antigo", "ok": "observado"}
     parts = ["Vídeo " + states.get(data.get("state"), "desconhecido")]
+    if "system_read_ms" in row:
+        parts.append(f"Sistema /proc {value(row['system_read_ms'])} ms")
+    if "drm_ms" in data:
+        parts.append(f"DRM {value(data['drm_ms'])} ms há {value(data.get('age_s'))} s")
     if isinstance(initial := data.get("startup_ms"), dict):
         labels = {"window": "janela", "tray_begin": "início da bandeja", "tray_end": "fim da bandeja",
                   "first_paint": "primeira pintura", "first_tick": "primeiro pulso"}

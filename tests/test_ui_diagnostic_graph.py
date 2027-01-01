@@ -15,6 +15,22 @@ from folego.ui.theme import apply_theme
 from test_diagnostic_graph import BOOT, OTHER, _reading
 
 
+def test_latency_view_uses_existing_points_and_never_probes_hardware(qapp):
+    from folego.ui.host_plot import _tracks
+    p = live_point(replace(_reading(7), system_read_ms=1.2,
+                           desktop=dict(state="ok", age_s=1, drm_ms=2.4, kwin_status="timeout", kwin_age_s=2)))
+    dialog = DiagnosticDialog()
+    try:
+        dialog.resize(744, 524)
+        dialog.view.setCurrentIndex(dialog.view.findData("latency"))
+        dialog.plot.set_data((p,), p.at - 60, p.at, None)
+        assert [v[1] for v in _tracks([p], dialog.plot.mode)] == ["system_ms", "kwin_ms", "drm_ms"]
+        assert all(key in dialog.details.text() for key in ("1,2 ms", "2,4 ms", "KWin"))
+        assert dialog._worker is None and not dialog.plot.grab().isNull()
+    finally:
+        dialog.stop()
+
+
 def _wait(predicate):
     until = time.monotonic() + 4
     while not predicate() and time.monotonic() < until:
