@@ -32,6 +32,8 @@ class Point:
     pd_label: str = ""
     renegotiated: bool = False
     fan_status: str = ""
+    fan_flag: bool = False
+    deck_clocks: bool = False
     zero_hot: bool = False
     battery_status: str = ""
     battery_volts: float | None = None
@@ -175,6 +177,9 @@ def point(row, boot):
         flags.append("0 RPM com calor persistente · verificar refrigeração")
     if row.get("fan_status") == "fault":
         flags.append("Falha indicada pelo sensor de rotação")
+    flagged = deck and rpm is not None and row.get("fan_flag") is True
+    if flagged:
+        flags.append("Alerta da ventoinha · RPM sob ressalva")
     if row.get("load_event") == "expensive_inventory_under_load":
         flags.append("Coleta demorada sob carga")
     events = row.get("power_events")
@@ -192,6 +197,7 @@ def point(row, boot):
                  kwin_ms=kwin, kwin_age=reply_age, gui_ms=gui, **extra,
                  pd_label=pd_label, renegotiated=changed,
                  fan_status=row.get("fan_status") if isinstance(row.get("fan_status"), str) else "",
+                 fan_flag=flagged, deck_clocks=bool(deck and khz and len(clocks) == 8),
                  zero_hot=zero_hot, battery_status=battery_status,
                  battery_volts=measured("battery_voltage_uv", 100_000, 100_000_000),
                  battery_amps=measured("battery_current_ua", 0, 100_000_000),
@@ -232,6 +238,8 @@ def adjacent(left, right):
 
 
 def _edges(previous, current):
+    if current.fan_flag and (not previous or not previous.fan_flag):
+        yield "Alerta da ventoinha"
     if current.limits and (not previous or previous.limits != current.limits):
         yield "Restrição AMD · " + ", ".join(current.limits)
     if current.renegotiated:
@@ -273,6 +281,48 @@ def correlations(points):
                 timing = "na mesma leitura" if dt == 0 else (
                     f"{abs(dt):.1f}".removesuffix(".0").replace(".", ",")
                     + (" s antes" if dt < 0 else " s depois"))
-                yield Marker(drop.at, f"CPU na faixa de 400 MHz · {label} {timing}")
+                context = []
+                if drop.temperature is not None:
+                    context.append(f"{drop.temperature:g} °C")
+                if drop.apu_state == "measured" and drop.watts is not None:
+                    context.append(f"APU {drop.watts:.2f} W".replace(".", ","))
+                text = f"CPU na faixa de 400 MHz · {label} {timing}"
+                yield Marker(drop.at, " · ".join((text, *context)))
             recent.clear()
         previous = p
+
+
+def floor_report(points):
+    """Same-frame observations only, never elapsed time or attributed cause."""
+    rows = [p for p in points if p is not None and p.deck_clocks]
+    if not rows or len({p.boot for p in rows}) != 1:
+        return None
+    low = [p for p in rows if p.floor]
+    observed = [p for p in low if p.rpm is not None or p.fan_status == "fault"]
+
+    def alert(p):
+        return p.fan_flag or p.fan_status == "fault"
+
+    def bounds(values):
+        return [min(values), max(values)] if values else None
+
+    sensors = {p.sensor for p in low if p.temperature is not None}
+    return {"valid": len(rows), "floor": len(low), "fan_observed": len(observed),
+            "fan_alerts": sum(map(alert, observed)),
+            "alerts_outside_floor": sum(alert(p) for p in rows if not p.floor),
+            "temperature_c": (bounds([p.temperature for p in low if p.temperature is not None])
+                              if len(sensors) == 1 else None),
+            "apu_w": bounds([p.watts for p in low if p.apu_state == "measured" and p.watts is not None])}
+
+
+def floor_text(data):
+    if not data:
+        return ""
+    text = f"Piso de 400 MHz em {data['floor']}/{data['valid']} leituras"
+    if data["floor"]:
+        text += (f" · alerta da ventoinha em {data['fan_alerts']}/{data['fan_observed']} verificáveis"
+                 if data["fan_observed"] else " · ventoinha sem leitura no piso")
+        for field, unit in (("temperature_c", "°C"), ("apu_w", "W da APU")):
+            if limits := data[field]:
+                text += " · " + "–".join(dict.fromkeys(f"{n:g}".replace(".", ",") for n in limits)) + " " + unit
+    return text

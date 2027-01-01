@@ -10,6 +10,27 @@ from test_host_timeline import BOOT, _snapshot
 OTHER = "deadbeef" + BOOT[8:]
 
 
+def test_controller_vs_floor_has_comparable_counts_and_measured_power_only():
+    from folego.core.diagnostic_graph import correlations, floor_report
+    from test_host_timeline import _deck_sample
+    frame = dict(state="measured", core_mhz=[400]*4, core_c=[53]*4, socket_mw=3210,
+                 gfx_mhz=200, throttle=0, independent=0)
+    before = live_point(_deck_sample(5))
+    flagged = live_point(replace(_deck_sample(10), fan_flagged=True))
+    low = live_point(replace(_deck_sample(15, khz=400000), fan_flagged=True, apu=frame))
+    missing = live_point(replace(_deck_sample(20, khz=400000, rpm=None), fan_status="deferred"))
+    rows = [before, flagged, low, missing]
+    result = floor_report(rows)
+    assert result["floor"] == 2 and result["valid"] == 4
+    assert result["fan_alerts"] == 1 and result["fan_observed"] == 1
+    assert result["apu_w"] == [3.21, 3.21] and result["temperature_c"] == [81, 81]
+    assert result["alerts_outside_floor"] == 1
+    assert any("ventoinha" in m.label and "5 s antes" in m.label for m in correlations(rows))
+    assert not list(correlations([before, replace(low, boot=OTHER)]))
+    assert floor_report([before])["apu_w"] is None
+    assert floor_report([live_point(_snapshot(10))]) is None
+
+
 def _reading(t, online=True, mhz=400, temp=69):
     sample = _snapshot(t)
     return replace(sample, jupiter=True, temperature_c=temp, thermal_passive_c=100,

@@ -1199,11 +1199,15 @@ def _cmd_host_timeline(args) -> int:
     requested = getattr(args, "samples", None)
     report = read_timeline(limit=requested or 80, boot_id=args.boot_id,
                            active_boot_id=active_boot_id or None, include_rolling=True)
+    from .core.diagnostic_graph import floor_report, floor_text, point
+    report["cpu_floor"] = floor_report(point(r, r["boot_id"]) for r in report["samples"])
     if args.json:
         _emit_machine({"ok": report["quality"] == "ok", "outcome": "observado",
                        "effect": "none", **report})
     else:
         print(f"Histórico local: {report['quality']} · {report['reason'] or 'amostras recentes'}")
+        if report["cpu_floor"]:
+            print(floor_text(report["cpu_floor"]))
         capacity = report.get("capacity") or {}
         if capacity.get("at_limit"):
             print(f"Cota do histórico esgotada ({capacity.get('remaining_bytes', 0)} bytes restantes). "

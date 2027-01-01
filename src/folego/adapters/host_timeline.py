@@ -224,24 +224,30 @@ def _sample(snapshot: Snapshot) -> dict:
 
 
 class _DeckWindow:
-    """One skipped projection, never a second process list or a new timer."""
+    """One skipped projection. Extra signal-only frames use the existing pulses."""
     def __init__(self):
         self.last = self.before = None
         self.after = False
         self.active = set()
         self.notified = {}
+        self.remaining = 0
+        self.compact = False
+        self.burst_at = -float("inf")
 
     def observe(self, snapshot, events, heat_edge):
         fields = pd_fields(snapshot)
-        if not fields:
+        self.compact = False
+        if not snapshot.jupiter or not math.isfinite(snapshot.mono) or snapshot.mono <= 0:
             self.last = self.before = None
             self.after = False
+            self.remaining = 0
             self.active.clear()
             return False, None
         now = snapshot.mono
         if not consecutive(self.last, now, snapshot.ts):
             self.before = None
             self.after = False
+            self.remaining = 0
             self.active.clear()
         self.last = now, snapshot.ts
         clocks = snapshot.cpu_frequency_khz
@@ -250,28 +256,45 @@ class _DeckWindow:
             active.add("floor")
         if snapshot.fan_status == "fault":
             active.add("fault")
+        if snapshot.fan_status == "measured" and snapshot.fan_flagged:
+            active.add("fan_flag")
         if apu.reasons(snapshot.apu):
             active.add("apu")
         if fields.get("zero_hot"):
             active.add("zero_hot")
         # Debounce extra writes during oscillations. Confirmed changes to the
         # contract or power source retain their own immediate records.
-        edge = bool(events or heat_edge or "previous" in fields["usb_pd"])
+        edge = bool(events or heat_edge or "previous" in fields.get("usb_pd", {}))
         for kind in active - self.active:
             if now - self.notified.get(kind, -float("inf")) >= 60:
                 edge = True
                 self.notified[kind] = now
+        # Two extra lightweight frames after the usual edge and its neighbour.
+        # A continuously asserted or oscillating flag cannot sustain this rate.
+        together = "floor" in active and bool(active & {"fan_flag", "fault", "apu", "zero_hot"})
+        if together and active - self.active and now - self.burst_at >= 120:
+            edge = True
+            self.burst_at, self.remaining = now, 3
+        elif self.remaining and now - self.burst_at <= 20:
+            self.remaining -= 1
+            self.compact = not edge and not self.after
+        else:
+            self.remaining = 0
         self.active = active
-        force, before = edge or self.after, self.before if edge else None
+        force, before = edge or self.after or self.compact, self.before if edge else None
         self.after, self.before = edge, None
         return force, before
 
     def skip(self, snapshot):
         if self.last is None:
             return
+        self.before = (snapshot.mono, self.projection(snapshot))
+
+    @staticmethod
+    def projection(snapshot):
         row = signal_sample(snapshot)
         row["source_issues"].setdefault("processes", MISSING)
-        self.before = (snapshot.mono, dict(row, agents=None, monitor=None, top_cpu=None))
+        return dict(row, agents=None, monitor=None, top_cpu=None)
 
 
 class HostTimelineRecorder:
@@ -372,7 +395,8 @@ class HostTimelineRecorder:
         prior_error = ""
         if before is not None and not self._persist(*before):
             prior_error = "Amostra anterior indisponível · " + self.last_error
-        item = _sample(snapshot)
+        item = (self._deck.projection(snapshot) if self._deck.compact and not urgent
+                else _sample(snapshot))
         if events:
             item["power_events"] = events
         if urgent:

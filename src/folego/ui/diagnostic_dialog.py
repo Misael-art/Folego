@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel, QPushBut
                                QSizePolicy, QVBoxLayout)
 
 from ..adapters.diagnostic_graph import History, live_point, read_graph
-from ..core.diagnostic_graph import Marker, correlations, markers
+from ..core.diagnostic_graph import Marker, correlations, floor_report, floor_text, markers
 from .host_plot import HostPlot, clock
 from .workers import Poller
 
@@ -315,7 +315,8 @@ class DiagnosticDialog(QDialog):
         stamp = f"Até {clock(visible[-1].at, '%d/%m %H:%M:%S')}" if visible else ""
         notes = ("Lendo histórico…",) if self._loading else history.notes if history else ()
         count = "1 leitura" if len(visible) == 1 else f"{len(visible)} leituras"
-        self.state.setText("  ·  ".join(filter(None, (state, stamp, count, *notes))))
+        summary = floor_text(floor_report(visible))
+        self.state.setText("  ·  ".join(filter(None, (state, stamp, count, summary, *notes))))
         self.plot.set_data(visible, start, end, self._marker)
 
     def stop(self):

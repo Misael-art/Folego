@@ -725,6 +725,33 @@ def test_deck_does_not_link_across_pauses_or_sync_each_floor_sample(tmp_path):
     assert [r["mono_ns"] // 10**9 for r in read_timeline(folder)["samples"]] == [100, 127, 132]
 
 
+def test_deck_fan_and_floor_use_short_bounded_burst_in_saturated_history(tmp_path, monkeypatch):
+    monkeypatch.setattr(host_timeline, "_TOTAL_LIMIT", 1)
+    folder = tmp_path / "timeline"
+    rec = HostTimelineRecorder(folder, interval_s=90)
+    rec.record(_deck_sample(100))
+    rec.record(_deck_sample(105))
+    for t in range(110, 170, 5):
+        rec.record(replace(_deck_sample(t, khz=400000), fan_flagged=True))
+    rows = read_timeline(folder, boot_id=BOOT, include_rolling=True)["samples"]
+    assert [r["mono_ns"] // 10**9 for r in rows] == [100, 105, 110, 115, 120, 125]
+    assert all(r["fan_flag"] for r in rows[2:])
+    assert rows[-1]["source_issues"]["processes"] == "missing"
+    assert "consumers" not in rows[-1] and rows[-1]["agents"] is None
+
+
+def test_deck_fan_flag_standalone_honours_pause_and_avoids_a_write_storm(tmp_path):
+    folder = tmp_path / "timeline"
+    rec = HostTimelineRecorder(folder, interval_s=90)
+    for t in range(100, 160, 5):
+        rec.record(replace(_deck_sample(t), fan_flagged=bool(t%10)))
+    rows = read_timeline(folder)["samples"]
+    assert [r["mono_ns"] // 10**9 for r in rows] == [100, 105, 110]
+    rec.record(replace(_deck_sample(175, khz=400000), fan_flagged=True))
+    rec.record(_deck_sample(204))
+    assert read_timeline(folder)["samples"][-1]["mono_ns"] == 175 * 10**9
+
+
 def test_untrusted_deck_readings_never_become_negotiated_watts():
     from folego.core.workload_history import fan_text
     row = host_timeline.signal_sample(_deck_sample(100, pd=_CHANGED))
