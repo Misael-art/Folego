@@ -530,6 +530,60 @@ def test_saved_tail_outlives_two_boot_rollover_even_with_an_older_jsonl(tmp_path
     assert [r["mono_ns"] // 10**9 for r in result["samples"]] == [100, 115]
 
 
+def test_preserve_quarter_hour_after_both_rotations_without_expanding_safety_reads(tmp_path, monkeypatch):
+    from folego.adapters import host_incidents as incidents, timeline_window as pages
+    folder = tmp_path / "timeline"
+    monkeypatch.setattr(host_timeline, "_TOTAL_LIMIT", 1)
+    monkeypatch.setattr(pages, "PAGES", 12)
+    recorder = HostTimelineRecorder(folder)
+    for index in range(66):
+        recorder.record(_snapshot(100 + 15*index))
+    item = {"end": "inconclusive", "journal_tail": {"mono_us": 1100000000}}
+    saved = incidents.incident(folder, BOOT, item, record=True)
+    assert saved["context"]["count"] == 61 and saved["context"]["span_s"] == 900
+    path = incidents._path(folder, BOOT, context=True)
+    initial = path.read_bytes()
+    assert len(initial) <= incidents.CONTEXT_BYTES and stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert incidents.incident(folder, BOOT, item, record=True) == saved
+    assert path.read_bytes() == initial
+    for prefix in "bc":
+        for i in range(37):
+            recorder.record(_snapshot(100 + 15*i, prefix * 8 + BOOT[8:]))
+    basic = read_timeline(folder, boot_id=BOOT, tail_bytes=65536)
+    assert len(basic["samples"]) == 6
+    report = read_timeline(folder, boot_id=BOOT, include_rolling=True)
+    assert [r["mono_ns"] // 10**9 for r in report["samples"]] == list(range(175, 1076, 15))
+    assert report["quality"] == "partial"
+    assert len(read_timeline(folder, boot_id=BOOT, limit=3, include_rolling=True)["samples"]) == 3
+    bad = initial.replace(b'"temperature_c":81', b'"temperature_c":66')
+    assert bad != initial
+    path.write_bytes(bad)
+    assert incidents.incident(folder, BOOT, item, record=True)["context"]["state"] == "unknown"
+    report = read_timeline(folder, boot_id=BOOT, include_rolling=True)
+    assert report["context"]["state"] == "unknown" and len(report["samples"]) == 6
+    assert path.read_bytes() == bad
+
+
+def test_context_respects_read_only_missing_and_fully_populated_timeline(tmp_path):
+    from folego.adapters import host_incidents as incidents
+    folder = tmp_path / "timeline"
+    rec = HostTimelineRecorder(folder)
+    for i in range(10):
+        rec.record(_snapshot(100 + 15*i))
+    item = {"end": "inconclusive", "journal_tail": {}}
+    path = incidents._path(folder, BOOT, context=True)
+    assert incidents.incident(folder, BOOT, item)["state"] == "missing" and not path.exists()
+    assert incidents.incident(folder, BOOT, item, record=True)["context"]["count"] == 10
+    assert path.exists()
+    path.unlink()
+    outside = tmp_path / "unrelated"
+    outside.write_bytes(b"untouched")
+    path.symlink_to(outside)
+    result = incidents.incident(folder, BOOT, item, record=True)
+    assert result["state"] == "saved" and result["context"]["state"] == "unknown"
+    assert outside.read_bytes() == b"untouched"
+
+
 def test_rolling_pages_recover_after_restart_and_wrap_without_touching_archive(tmp_path, monkeypatch):
     from folego.adapters import timeline_window as window
     folder = tmp_path / "timeline"

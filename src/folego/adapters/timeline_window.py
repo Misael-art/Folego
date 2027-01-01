@@ -121,7 +121,7 @@ class PageWriter:
             self.error = f"janela rotativa indisponível ({exc})"
 
 
-def extend(folder, report, boot, limit, batches):
+def extend(folder, report, boot, limit, batches, *, page_limit=PAGES):
     """Only for explicit history queries. Never spend a safety probe's byte budget."""
     root = directory(folder)
     capacity = report["capacity"]
@@ -133,7 +133,7 @@ def extend(folder, report, boot, limit, batches):
             return report
         found = {}
         with _inventory(root, write=False) as pages:
-            for sequence in sorted(pages, reverse=True):
+            for sequence in sorted(pages, reverse=True)[:page_limit]:
                 rows = _load(sequence, pages[sequence])
                 boot = boot or rows[0]["boot_id"]
                 if rows[0]["boot_id"] == boot:

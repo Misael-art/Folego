@@ -689,7 +689,10 @@ def read_timeline(directory: Path | None = None, *, limit: int = 80,
                   "capacity": capacity, "window_limited": limited}
         if expanded:
             from .timeline_window import extend
-            return extend(folder, report, tail_boot, recent.maxlen, batches)
+            extend(folder, report, tail_boot, recent.maxlen, batches)
+            if boot_id and boot_id != active_boot_id:
+                from .host_incidents import extend_context
+                extend_context(folder, boot_id, report, recent.maxlen)
         return report
     except (OSError, ValueError, UnicodeError, TypeError) as exc:
         return {"quality": "unknown", "reason": str(exc), "samples": [],

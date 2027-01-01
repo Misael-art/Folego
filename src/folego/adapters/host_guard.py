@@ -542,6 +542,7 @@ class HostObserver:
                     item["kernel_detail"] = kernel_text(item["display_events"])
                     matched = boots["items"][-1]["boot_id"] == boot_id.replace("-", "")
                     item["incident"] = incident(self.timeline_dir, timeline_id, item,
+                                                latest=item is boots["items"][-2],
                                                 record=self.record and matched and boot_id != timeline_id)
             for item in reversed(boots["items"][:-1]):
                 if item.get("end_kind") == "poweroff" and _sddm_poweroff(run, item["boot_id"]):
