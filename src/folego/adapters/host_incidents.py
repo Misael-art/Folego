@@ -144,8 +144,7 @@ def _capture_context(folder, boot, end):
     report = read_timeline(folder, limit=CONTEXT_ROWS, boot_id=boot, tail_bytes=CONTEXT_BYTES)
     if not report.get("capacity"):
         raise ValueError("histórico sem confirmação")
-    # Only the latest pages can still belong to the preceding boot.
-    extend(folder, report, boot, CONTEXT_ROWS, (), page_limit=32)
+    extend(folder, report, boot, CONTEXT_ROWS, (), since_ns=max(0, end - CONTEXT_NS))
     if report["capacity"].get("rolling", {}).get("state") == "unknown":
         raise ValueError("janela rotativa sem confirmação")
     rows, budget = [], CONTEXT_BYTES - 2048
@@ -211,6 +210,9 @@ def incident(folder, boot, item, *, record=False, latest=True):
                     result["detail"] += f" · {info['count']} amostras em {info['span_s']:g} s"
                     if info["gaps"]:
                         result["detail"] += f" · {info['gaps']} lacuna(s)"
+                elif latest and data["samples"]:
+                    result["context"] = {"state": "missing"}
+                    result["detail"] += " · somente a cópia curta"
             except (OSError, ValueError, KeyError, TypeError, RecursionError):
                 result.update(context={"state": "unknown"}, detail="incidente preservado · janela ampliada indisponível")
             # Rotation can remove the kernel line after the original capture.

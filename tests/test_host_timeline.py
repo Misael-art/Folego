@@ -581,6 +581,44 @@ def test_preserve_quarter_hour_after_both_rotations_without_expanding_safety_rea
     assert path.read_bytes() == bad
 
 
+def test_late_upgrade_recovers_previous_boot_behind_over_an_hour_of_current_pages(
+        tmp_path, monkeypatch):
+    from folego.adapters import host_incidents as incidents, timeline_window as pages
+    folder = tmp_path / "timeline"
+    folder.mkdir(mode=0o700)
+    next_boot = "b" * 8 + BOOT[8:]
+    item = {"end": "inconclusive", "journal_tail": {}}
+    writer = pages.PageWriter(folder)
+    # Six readings per page. A previous version already kept the short tail.
+    for i in range(14):
+        batch = [host_timeline._sample(_snapshot(100 + 15*(6*i+j))) for j in range(6)]
+        writer.record(batch)
+    path = incidents._path(folder, BOOT)
+    incidents._store(folder, BOOT, {"boot_id": BOOT, "samples": batch})
+    before = path.read_bytes()
+    for i in range(42):
+        writer.record([host_timeline._sample(_snapshot(30 + 15*(6*i+j), next_boot))
+                       for j in range(6)])
+    assert not writer.error
+    seen = []
+    load = pages._load
+
+    def observe(sequence, path):
+        seen.append(sequence)
+        return load(sequence, path)
+
+    monkeypatch.setattr(pages, "_load", observe)
+    result = incidents.incident(folder, BOOT, item, record=True)
+    assert result["context"] == {"state": "saved", "count": 61, "span_s": 900, "gaps": 0}
+    assert len(seen) <= 42 + 11, "stop once the preceding quarter hour has been verified"
+    data = incidents.load(folder, BOOT, context=True)
+    assert {r["boot_id"] for r in data["samples"]} == {BOOT}
+    assert data["samples"][-1] == batch[-1] and path.read_bytes() == before
+    seen.clear()
+    assert incidents.incident(folder, BOOT, item, record=True) == result
+    assert not seen
+
+
 def test_context_respects_read_only_missing_and_fully_populated_timeline(tmp_path):
     from folego.adapters import host_incidents as incidents
     folder = tmp_path / "timeline"

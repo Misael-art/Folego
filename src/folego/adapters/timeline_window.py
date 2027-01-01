@@ -121,8 +121,8 @@ class PageWriter:
             self.error = f"janela rotativa indisponível ({exc})"
 
 
-def extend(folder, report, boot, limit, batches, *, page_limit=PAGES):
-    """Only for explicit history queries. Never spend a safety probe's byte budget."""
+def extend(folder, report, boot, limit, batches, *, since_ns=None):
+    """For explicit history and a one-time incident copy, never safety probes."""
     root = directory(folder)
     capacity = report["capacity"]
     try:
@@ -133,7 +133,10 @@ def extend(folder, report, boot, limit, batches, *, page_limit=PAGES):
             return report
         found = {}
         with _inventory(root, write=False) as pages:
-            for sequence in sorted(pages, reverse=True)[:page_limit]:
+            # A late upgrade may find the target behind many newer pages.
+            # The private inventory is bounded by PAGES. Check every page we
+            # cross, but stop at the time boundary in the requested boot only.
+            for sequence in sorted(pages, reverse=True):
                 rows = _load(sequence, pages[sequence])
                 boot = boot or rows[0]["boot_id"]
                 if rows[0]["boot_id"] == boot:
@@ -141,8 +144,11 @@ def extend(folder, report, boot, limit, batches, *, page_limit=PAGES):
                         if row["mono_ns"] in found:
                             raise ValueError("amostra repetida entre páginas")
                         found[row["mono_ns"]] = row
-                    if len(found) >= limit:
+                    if (len(found) >= limit or since_ns is not None
+                            and rows[0]["mono_ns"] <= since_ns):
                         break
+                elif since_ns is not None and found:
+                    break
         capacity["rolling"] = {"state": "observed", "pages": len(pages),
                                "page_limit": PAGES, "byte_limit": PAGES * PAGE_BYTES}
         if not found:
