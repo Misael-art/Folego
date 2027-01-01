@@ -237,7 +237,10 @@ class _DeckWindow:
     def observe(self, snapshot, events, heat_edge):
         fields = pd_fields(snapshot)
         self.compact = False
-        if not snapshot.jupiter or not math.isfinite(snapshot.mono) or snapshot.mono <= 0:
+        # A temperature-only sample has its own cadence and must not consume the
+        # next regular checkpoint. Allow clock correlation even with no PD data.
+        if (not snapshot.jupiter or not math.isfinite(snapshot.mono) or snapshot.mono <= 0
+                or not fields and not valid_clocks(snapshot.cpu_frequency_khz, 8)):
             self.last = self.before = None
             self.after = False
             self.remaining = 0
