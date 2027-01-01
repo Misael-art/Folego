@@ -1,8 +1,12 @@
-# Fôlego 0.2.0b34
+# Fôlego 0.2.0b35
 
 Prévia para Linux e KDE. Melhora a investigação de travamentos e das quedas
 para 400 MHz no Steam Deck LCD (Jupiter). Mantém os critérios de alerta da
 [ventoinha na b33](RELEASE-0.2.0b33.md).
+
+A b34 foi usada na validação local. A b35 corrige a recuperação quando a
+janela do Fôlego só volta a abrir depois de mais de uma hora no boot novo.
+É possível recuperar o trecho anterior enquanto as páginas ainda existirem.
 
 ## Depois de um travamento
 
@@ -15,6 +19,7 @@ para 400 MHz no Steam Deck LCD (Jupiter). Mantém os critérios de alerta da
    o trecho anterior à última amostra. Cada uma das 16 cópias pode ter até
    181 leituras e 512 KiB. As cópias curtas continuam disponíveis. O Fôlego
    indica lacunas e preserva o que já existe quando atinge o limite.
+   Se não conseguir ampliar a janela, informa que só tem a cópia curta.
 3. Em **Sistema, KWin e GPU**, compare o tempo das leituras básicas do Linux,
    da resposta do compositor e do acesso aos sensores gráficos. As leituras
    têm ritmos diferentes. A ausência de pontos pode indicar que a consulta
@@ -50,6 +55,9 @@ outra sessão. A consulta não habilita o pstore nem altera o GRUB.
   cheio grava JSON compacto em uma única serialização e mantém a sincronização
   em disco. O monitor de entrada consulta dispositivos no KWin com `busctl`
   quando disponível e exige uma resposta completa e tipada.
+- Para recuperar o trecho anterior no primeiro diagnóstico, a busca pode
+  percorrer as 96 páginas rotativas de até 64 KiB. Ela para ao cobrir o
+  intervalo do boot correto e não se repete se já houver cópia válida.
 
 ## Limites
 
@@ -64,5 +72,5 @@ da ventoinha. Não há teste de estresse nem simulação de travamento no Deck.
 
 Reúna os quatro anexos da prévia em um diretório e confira-os com
 `sha256sum -c SHA256SUMS`. Para usar a fonte completa, extraia o arquivo
-`Folego-0.2.0b34-source.tar.gz` e execute `./dev setup` e `./dev gui` na pasta
+`Folego-0.2.0b35-source.tar.gz` e execute `./dev setup` e `./dev gui` na pasta
 extraída. O wheel e o sdist exigem Python 3.14 e o extra `gui` para a interface.
