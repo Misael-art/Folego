@@ -1444,6 +1444,7 @@ class MainWindow(QMainWindow):
             if self._audit_poller is not None:
                 self._audit_poller.stop()
             self.audit.stop()
+            self.disk.host_health.stop_comparison()
             if self._diagnostics is not None:
                 self._diagnostics.stop()
             if self._host_guard_poller is not None:

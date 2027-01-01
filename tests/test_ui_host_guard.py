@@ -12,6 +12,33 @@ from folego.ui.main_window import MainWindow
 from folego.ui.theme import apply_theme
 
 
+def test_compare_kernels_runs_once_on_click_off_the_gui_thread(qapp, monkeypatch):
+    import threading
+    from PySide6.QtTest import QTest
+    from folego.adapters import kernel_history
+    from folego.ui.disk_tab import HostHealthPanel
+    calls = []
+
+    def compare():
+        calls.append(threading.get_ident())
+        return {"detail": "kernel 7.3 · sem registro final"}
+
+    monkeypatch.setattr(kernel_history, "compare", compare)
+    panel = HostHealthPanel()
+    assert panel._kernel_worker is None and not calls
+    panel.kernel_button.click()
+    panel.kernel_button.click()
+    assert not panel.kernel_button.isEnabled()
+    for _ in range(100):
+        QTest.qWait(15)
+        if panel._kernel_worker is None:
+            break
+    assert panel._kernel_worker is None and panel.kernel_button.isEnabled()
+    assert "sem registro final" in panel.kernel_result.text()
+    assert len(calls) == 1 and calls[0] != threading.get_ident()
+    panel.close()
+
+
 def _report():
     return {"observed_at": "2026-11-05T05:18:37-03:00",
             "btrfs_quality": "ok", "baseline_quality": "ok", "btrfs": [

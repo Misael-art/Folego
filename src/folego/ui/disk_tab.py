@@ -124,7 +124,41 @@ class HostHealthPanel(QWidget):
             row.addWidget(action)
             grouped.addLayout(row)
             self.rows[key] = value
+        self._kernel_worker = None
+        self.kernel_button = QPushButton("Comparar kernels")
+        self.kernel_button.setToolTip("Consultar os encerramentos das últimas oito sessões. O GRUB não será alterado.")
+        self.kernel_button.clicked.connect(self._compare_kernels)
+        grouped.addWidget(self.kernel_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.kernel_result = QLabel()
+        self.kernel_result.setTextFormat(Qt.TextFormat.PlainText)
+        self.kernel_result.setWordWrap(True)
+        self.kernel_result.hide()
+        grouped.addWidget(self.kernel_result)
         layout.addWidget(group)
+
+    def _compare_kernels(self):
+        from ..adapters.kernel_history import compare
+        from .workers import Poller
+        if self._kernel_worker is not None:
+            return
+        self.kernel_button.setEnabled(False)
+        self.kernel_result.setText("Consultando o histórico de inicializações…")
+        self.kernel_result.show()
+        self._kernel_worker = Poller(compare, offload=True, parent=self)
+        self._kernel_worker.snapshot_ready.connect(self._kernels_ready)
+        self._kernel_worker.error.connect(lambda _: self._kernels_ready({"detail": "Comparação indisponível"}))
+        self._kernel_worker.request()
+
+    def _kernels_ready(self, result):
+        self.stop_comparison()
+        self.kernel_button.setEnabled(True)
+        self.kernel_result.setText(result["detail"])
+
+    def stop_comparison(self):
+        if self._kernel_worker:
+            self._kernel_worker.stop()
+            self._kernel_worker.deleteLater()
+            self._kernel_worker = None
 
     def _guide(self, issue: str):
         title, text = GUIDES[issue]

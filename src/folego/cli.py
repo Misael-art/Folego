@@ -409,6 +409,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     health = disk_sub.add_parser("health", help="integridade e riscos do host (somente leitura)")
     health.add_argument("--json", action="store_true", help="saída para máquinas")
+    kernels = disk_sub.add_parser("kernels", help="comparar encerramentos por kernel no journal")
+    kernels.add_argument("--json", action="store_true", help="saída para máquinas")
     guide = disk_sub.add_parser("guide", help="orientação manual para um risco; não repara")
     guide.add_argument("issue", choices=("storage", "thermal", "pressure", "power", "ntfs",
                                          "btrfs", "service", "reboot"))
@@ -1060,6 +1062,7 @@ def _cmd_tmp(args) -> int:
 
 _HANDLERS = {
     "health": lambda args: _cmd_host_health(args),
+    "kernels": lambda args: _cmd_kernels(args),
     "usage": _cmd_disk_usage,
     "guide": lambda args: _cmd_host_guide(args),
     "recovery": lambda args: _cmd_ntfs_recovery(args),
@@ -1073,6 +1076,16 @@ _HANDLERS = {
     "list": _cmd_list,
     "tmp": _cmd_tmp,
 }
+
+
+def _cmd_kernels(args):
+    from .adapters.kernel_history import compare
+    report = compare()
+    if args.json:
+        _emit_machine({"ok": report["quality"] == "ok", "effect": "none", **report})
+    else:
+        print(report["detail"])
+    return EXIT_UNKNOWN if report["quality"] == "unknown" else EXIT_OK
 
 
 def _cmd_host_health(args) -> int:
