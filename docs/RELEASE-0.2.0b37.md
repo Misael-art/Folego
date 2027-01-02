@@ -1,11 +1,19 @@
-# Fôlego 0.2.0b36
+# Fôlego 0.2.0b37
 
-Esta prévia para Linux e KDE permite acompanhar a temperatura ACPI, a
-frequência da CPU, o uso de RAM e a carga da bateria na bandeja. Cada leitura
-tem um ícone numérico e uma opção de alarme. Os quatro começam desligados.
+O Fôlego para Linux e KDE agora abre na **Bandeja do sistema** por padrão.
+Clique no ícone principal para abrir a Central. Para recolher as janelas,
+use o novo botão **Bandeja do sistema** logo abaixo de **Barra de tarefas**.
+A coleta continua em segundo plano.
+
+Em **Opções → Sessão → Modo de abertura**, escolha como iniciar da próxima
+vez. A atualização preserva a escolha salva. Se a bandeja não estiver
+disponível, a Central aparece para você continuar com acesso ao Fôlego.
+
+## Como ativar os indicadores
+
+Temperatura ACPI, frequência da CPU, uso de RAM e carga da bateria têm
+ícones numéricos e alarmes independentes. Os quatro começam desligados.
 O ícone principal continua mostrando a folga geral do computador.
-
-## Como ativar
 
 1. Abra **Opções → Aparência → Indicadores da bandeja** ou clique com o
    botão direito no ícone do Fôlego e escolha **Configurar indicadores…**.
@@ -47,6 +55,6 @@ alteração do GRUB ou reinicialização do computador.
 
 Reúna os quatro anexos da prévia em uma pasta e execute
 `sha256sum -c SHA256SUMS`. Para usar a fonte completa, extraia
-`Folego-0.2.0b36-source.tar.gz` e execute `./dev setup` e `./dev gui`
+`Folego-0.2.0b37-source.tar.gz` e execute `./dev setup` e `./dev gui`
 na pasta extraída. O wheel e o sdist exigem Python 3.14 e o extra `gui`
 para a interface.
