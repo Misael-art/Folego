@@ -15,11 +15,11 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox,
-                               QPushButton, QScrollArea, QTableWidget,
+                               QPushButton, QScrollArea, QTabWidget, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..actions.disk.planner import fmt_bytes
-from ..core.host_guard import GUIDES, boot_end_text, storage_lines
+from ..core.host_guard import GUIDES, boot_end_text, gap_text, last_discharge_text, storage_lines
 
 PLAN_PENDING = "ainda não analisado — use Reconsultar o disco."
 PLAN_LOADING = "consultando o disco (dry-run, nada é escrito)…"
@@ -84,7 +84,12 @@ class HostHealthPanel(QWidget):
         thermal_button = QPushButton("Ver orientação")
         thermal_button.clicked.connect(lambda: self._guide("thermal"))
         thermal_button.setAccessibleName("Ver orientação para calor e carga")
-        thermal_layout.addWidget(thermal_button)
+        self.graph_button = QPushButton("Ver gráficos")
+        self.graph_button.setAccessibleName("Gráficos ao vivo e registros críticos do host")
+        thermal_actions = QVBoxLayout()
+        thermal_actions.addWidget(self.graph_button)
+        thermal_actions.addWidget(thermal_button)
+        thermal_layout.addLayout(thermal_actions)
         layout.addWidget(self.thermal_card)
 
         group = QFrame()
@@ -119,7 +124,41 @@ class HostHealthPanel(QWidget):
             row.addWidget(action)
             grouped.addLayout(row)
             self.rows[key] = value
+        self._kernel_worker = None
+        self.kernel_button = QPushButton("Comparar kernels")
+        self.kernel_button.setToolTip("Consultar os encerramentos das últimas oito sessões. O GRUB não será alterado.")
+        self.kernel_button.clicked.connect(self._compare_kernels)
+        grouped.addWidget(self.kernel_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.kernel_result = QLabel()
+        self.kernel_result.setTextFormat(Qt.TextFormat.PlainText)
+        self.kernel_result.setWordWrap(True)
+        self.kernel_result.hide()
+        grouped.addWidget(self.kernel_result)
         layout.addWidget(group)
+
+    def _compare_kernels(self):
+        from ..adapters.kernel_history import compare
+        from .workers import Poller
+        if self._kernel_worker is not None:
+            return
+        self.kernel_button.setEnabled(False)
+        self.kernel_result.setText("Consultando o histórico de inicializações…")
+        self.kernel_result.show()
+        self._kernel_worker = Poller(compare, offload=True, parent=self)
+        self._kernel_worker.snapshot_ready.connect(self._kernels_ready)
+        self._kernel_worker.error.connect(lambda _: self._kernels_ready({"detail": "Comparação indisponível"}))
+        self._kernel_worker.request()
+
+    def _kernels_ready(self, result):
+        self.stop_comparison()
+        self.kernel_button.setEnabled(True)
+        self.kernel_result.setText(result["detail"])
+
+    def stop_comparison(self):
+        if self._kernel_worker:
+            self._kernel_worker.stop()
+            self._kernel_worker.deleteLater()
+            self._kernel_worker = None
 
     def _guide(self, issue: str):
         title, text = GUIDES[issue]
@@ -153,6 +192,8 @@ class HostHealthPanel(QWidget):
                        if row.get("timeline", {}).get("last") else
                        " · sem amostra local; estado anterior desconhecido"
                        if row.get("timeline", {}).get("quality") == "missing" else "")
+                    + (f" · {end}" if (end := boot_end_text(row)) else "")
+                    + (f" · {change}" if (change := last_discharge_text(row)) else "")
                     for row in boots["items"][:4])
         if issue == "thermal" and self._thermal:
             return (f"Observado: {self._thermal.get('sensor', 'sensor desconhecido')} "
@@ -224,6 +265,8 @@ class HostHealthPanel(QWidget):
             unknown = sum(item.get("quality") != "ok" for item in inventory)
             service_text = (f"Nenhuma falha ou loop observado · {len(inventory)} units identificadas"
                             + (f" · {unknown} sem leitura confiável" if unknown else ""))
+        for row in services.get("churn", {}).get("items", ()):
+            service_text += f"\n{row['unit']} · {row['starts']} partidas observadas em 5 min"
         self.rows["service"].setText(service_text)
         self.rows["service"].setToolTip("\n".join(
             f"{item['unit']} · {item.get('owner', 'responsável desconhecido')} · "
@@ -265,14 +308,18 @@ class HostHealthPanel(QWidget):
         previous = boots.get("items", [])[-2] if count >= 2 else None
         if previous and (end_text := boot_end_text(previous)):
             boot_text += f"\nBoot anterior: {end_text}"
+        if previous and previous.get("incident"):
+            boot_text += " · " + previous["incident"]["detail"]
+        if previous and previous.get("kernel_detail"):
+            boot_text += "\n" + previous["kernel_detail"]
+        from ..core.workload_history import incident_video
+        if previous and (video := incident_video(previous)):
+            boot_text += "\n" + video
         previous_timeline = previous.get("timeline", {}) if previous else {}
         if previous_timeline.get("last"):
             boot_text += f"\nBoot anterior: última amostra {previous_timeline['last']['at']}"
-            if previous.get("sample_to_journal_s") is not None:
-                boot_text += (f" · {previous['sample_to_journal_s']:g} s até o último "
-                              "registro retido no journal")
-                if previous.get("gap_clock") == "wall":
-                    boot_text += " (relógio civil; sujeito a ajuste)"
+            if gap := gap_text(previous):
+                boot_text += "\n" + gap
             if previous_timeline.get("quality") != "ok":
                 boot_text += " · evidência parcial"
         elif previous_timeline.get("quality") == "missing":
@@ -291,18 +338,25 @@ class HostHealthPanel(QWidget):
         elif timeline.get("quality") in ("missing", "unknown", "stale"):
             boot_text += " · amostras locais indisponíveis"
         capacity = timeline.get("capacity") or {}
-        if capacity.get("near_limit"):
+        if capacity.get("at_limit"):
+            boot_text += (" · cota do histórico esgotada · consulte a janela rotativa com "
+                          "folego disk timeline · para revisar o arquivamento, use folego disk timeline-archive")
+        elif capacity.get("near_limit"):
             boot_text += " · histórico perto do limite; gravação pode parar"
         self.rows["reboot"].setText(boot_text)
 
     def show_thermal(self, thermal: dict):
+        from ..core.workload_history import fan_text, processor_text
         self._thermal = thermal
         state = thermal.get("state")
         value = thermal.get("current_c")
         if value is None:
             self.thermal_title.setText("Temperatura desconhecida")
             self.thermal_value.setText("— °C · fonte indisponível")
-            self.thermal_detail.setText(thermal.get("reason", "Sem leitura recente"))
+            detail = thermal.get("reason", "Sem leitura recente")
+            if thermal.get("fan_status") or thermal.get("usb_pd"):
+                detail += " · " + fan_text(thermal)
+            self.thermal_detail.setText(detail)
             level = "ok"
         else:
             titles = {"critical": "Limite térmico crítico alcançado",
@@ -315,17 +369,42 @@ class HostHealthPanel(QWidget):
                                        f"{value:g} °C agora · pico {peak:g} °C em 4 min")
             limit = thermal.get("passive_c")
             critical = thermal.get("critical_c")
-            rpm = thermal.get("fan_rpm")
             top = thermal.get("top_process")
             details = [f"Limite passivo: {limit:g} °C" if limit is not None else
                        "Limite passivo não informado",
                        f"Limite crítico: {critical:g} °C" if critical is not None else
                        "Limite crítico não informado",
-                       f"Cooler: {rpm} RPM" if rpm is not None else "RPM indisponível"]
+                       fan_text(thermal)]
             if top:
                 details.append(f"Maior CPU no pico: {top['name']} ({top['cpu_percent_of_core']:g}% de um núcleo); relação não comprovada")
             self.thermal_detail.setText(" · ".join(details))
             level = "danger" if state in ("danger", "critical") else "warning" if state in ("high", "recent_high") else "ok"
+        if clocks := processor_text(thermal):
+            self.thermal_detail.setText(self.thermal_detail.text() + "\n" + clocks)
+        if (advice := thermal.get("thermal_guard")) and advice.get("message"):
+            self.thermal_detail.setText(self.thermal_detail.text() + "\n" + advice["message"])
+            if level == "ok":
+                level = "warning"
+        if thermal.get("frequency_low"):
+            if state == "observed":
+                self.thermal_title.setText("Frequência da CPU limitada sob carga")
+            self.thermal_detail.setText(self.thermal_detail.text() +
+                                        "\nQueda sustentada de frequência sob carga. Adie trabalhos pesados.")
+            if level == "ok":
+                level = "warning"
+        recovery = (thermal.get("recovery_guard") or {}).get("state")
+        if recovery == "unknown":
+            self.thermal_detail.setText(self.thermal_detail.text() + "\nRecuperação sem evidência confiável.")
+            if level == "ok":
+                level = "warning"
+        if thermal.get("frequency_recovering") or recovery == "recovering":
+            self.thermal_detail.setText(self.thermal_detail.text() +
+                                        "\nAguarde pelo menos 40 s de estabilidade da CPU e da temperatura.")
+            if level == "ok":
+                level = "warning"
+        if thermal.get("cooling_notice") and level != "danger":
+            self.thermal_title.setText("Verifique a refrigeração")
+            level = "warning"
         self.thermal_card.setProperty("level", level)
         self.thermal_card.style().unpolish(self.thermal_card)
         self.thermal_card.style().polish(self.thermal_card)
@@ -422,6 +501,8 @@ class DiskTab(QWidget):
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.status = QLabel("")
         self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        self.status.setAccessibleName("Resultado da operação de disco")
 
         self.refresh_button = QPushButton("Reconsultar o disco")
         self.refresh_button.clicked.connect(self.refresh)
@@ -469,37 +550,47 @@ class DiskTab(QWidget):
 
         self.host_health = HostHealthPanel()
         self.host_health.refresh_requested.connect(self.host_refresh_requested.emit)
-        plan_title = QLabel("Análise do disco")
-        quarantine_title = QLabel("Quarentena reversível")
-        for title in (plan_title, quarantine_title):
-            title.setObjectName("section")
         self.table.hide()
         self.quarantine_table.hide()
-        content = QWidget()
-        layout = QVBoxLayout(content)
-        layout.addWidget(self.host_health)
-        layout.addWidget(self.usage_button, 0, Qt.AlignmentFlag.AlignLeft)
-        layout.addWidget(self.usage_summary)
-        layout.addWidget(self.usage_table)
-        layout.addWidget(plan_title)
-        layout.addWidget(self.summary)
-        layout.addLayout(bar)
-        layout.addWidget(self.table, 2)
-        layout.addWidget(quarantine_title)
-        layout.addWidget(self.quarantine_summary)
-        layout.addLayout(q_bar)
-        layout.addWidget(self.quarantine_table, 1)
-        layout.addWidget(self.purge_button, 0, Qt.AlignmentFlag.AlignLeft)
-        layout.addWidget(self.status)
-        layout.addStretch(1)
 
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setWidget(content)
+        self.sections = QTabWidget()
+        self.sections.setAccessibleName("Seções de disco")
+        self._health_area, health = self._add_section("Saúde do host")
+        health.addWidget(self.host_health)
+        health.addStretch(1)
+
+        self._analysis_area, analysis = self._add_section("Análise")
+        analysis.addWidget(self.summary)
+        analysis.addLayout(bar)
+        analysis.addWidget(self.table, 1)
+        analysis.addWidget(self.usage_button, 0, Qt.AlignmentFlag.AlignLeft)
+        analysis.addWidget(self.usage_summary)
+        analysis.addWidget(self.usage_table, 1)
+
+        _, quarantine = self._add_section("Quarentena")
+        quarantine.addWidget(self.quarantine_summary)
+        quarantine.addLayout(q_bar)
+        quarantine.addWidget(self.quarantine_table, 1)
+        quarantine.addWidget(self.purge_button, 0, Qt.AlignmentFlag.AlignLeft)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.addWidget(self.scroll)
+        outer.addWidget(self.sections)
+        outer.addWidget(self.status)
+
+    def _add_section(self, title):
+        area = QScrollArea()
+        area.setAccessibleName(title)
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        area.setWidget(content)
+        self.sections.addTab(area, title)
+        return area, layout
+
+    def show_section(self, *, analysis=False):
+        self.sections.setCurrentWidget(self._analysis_area if analysis else self._health_area)
 
     def show_host_report(self, report: dict):
         self.host_health.show_report(report)

@@ -99,6 +99,7 @@ def access_argv(action, target, confirm):
 class AccessibilityTab(QWidget):
     report_ready = Signal(object)
     options_requested = Signal()
+    keyboard_requested = Signal()
     def __init__(self, *, inspect_fn=None, overview_fn=None, jobs=None, confirm_fn=None, parent=None):
         super().__init__(parent)
         self.inspect_fn = inspect_fn
@@ -114,6 +115,7 @@ class AccessibilityTab(QWidget):
         self._pending = ""
         self._emergency_previous = ""
         self._stopped = False
+        self._audit_restricted = False
         self._verifying = False
         self._active_scope = []
         self._verified = {}
@@ -195,6 +197,20 @@ class AccessibilityTab(QWidget):
         content = QWidget()
         box = QVBoxLayout(content)
         box.addLayout(grid)
+        self.fallback_keyboard = QPushButton("Abrir teclado do Fôlego")
+        self.fallback_keyboard.setToolTip("Se o KDE não abrir por toque, abra aqui e toque no campo desejado.")
+        self.fallback_keyboard.setMinimumHeight(38)
+        self.fallback_keyboard.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.fallback_keyboard.clicked.connect(self.keyboard_requested.emit)
+        box.addWidget(self.fallback_keyboard)
+        self.motion_button = QPushButton("Testar movimento do trackpad do Deck")
+        self.motion_button.setVisible(False)
+        self.motion_button.clicked.connect(self.test_trackpad)
+        self.motion_result = QLabel()
+        self.motion_result.setWordWrap(True)
+        self.motion_result.setTextFormat(Qt.TextFormat.PlainText)
+        box.addWidget(self.motion_button)
+        box.addWidget(self.motion_result)
         box.addWidget(self.providers)
         self.operation_details = QLabel("")
         self.operation_details.setWordWrap(True)
@@ -284,6 +300,7 @@ class AccessibilityTab(QWidget):
             return
         self._report = None
         self._verified.clear()
+        self.motion_button.hide()
         for card in self.cards.values():
             card.setText("Desconhecido · coleta indisponível")
             card.set_state("attention")
@@ -300,6 +317,8 @@ class AccessibilityTab(QWidget):
                 or not isinstance(report.get("cards"), list) or len(report["cards"]) > 32
                 or any(not isinstance(row, dict) or not all(isinstance(row.get(key), str)
                            for key in ("key", "state", "detail")) for row in report["cards"])
+                or not isinstance(report.get("devices", []), list)
+                or not isinstance(report.get("desktop_profiles", {}), dict)
                 or not isinstance(report.get("plans", []), list)
                 or not isinstance(report.get("policy", {}), dict)
                 or not isinstance(report.get("watcher", {}), dict)
@@ -318,6 +337,9 @@ class AccessibilityTab(QWidget):
         except (ValueError, TypeError):
             self.show_error("plano ilegível; nenhuma ação autorizada")
             return
+        self.motion_button.setVisible("touchpad" in report.get("desktop_profiles", {})
+                                      or any(isinstance(d, dict) and d.get("deck_controller")
+                                             for d in (report.get("devices") or [])))
         self._report = report
         for card in self.cards.values():
             card.setText("Desconhecido · fonte não declarada")
@@ -331,7 +353,8 @@ class AccessibilityTab(QWidget):
                 if row["state"] == "observed" and proof and proof["ready"] and proof.get("context") == context:
                     card.setText("Habilitado no sistema · teste físico pendente")
                     card.set_state("ready")
-                elif row["key"] in report.get("desktop_profiles", {}):
+                elif row["key"] == "virtual-keyboard" or row["key"] in report.get("desktop_profiles", {}) or (
+                        row["key"] in ("pointer", "gamepad") and row["state"] == "unknown"):
                     card.setText(row["detail"])
                     card.set_state("attention" if row["state"] != "observed" else "neutral")
                 elif proof or row["state"] in ("degraded", "unknown", "unavailable", "unsupported", "not-observed"):
@@ -344,12 +367,15 @@ class AccessibilityTab(QWidget):
                              + ("habilitada" if enabled else "desabilitada")
                              + f" · {report.get('baseline_count', 0)} dispositivo(s) registrado(s) · monitor residente: "
                              + ("ciclo recente" if report.get("watcher", {}).get("state") == "observed" else "sem sinal recente"))
+        layout = report.get("deck_desktop")
+        if isinstance(layout, dict) and layout.get("display") in ("portátil", "monitor externo", "desconhecida"):
+            self.summary.setText(self.summary.text() + " · Tela do Deck: " + layout["display"])
         self.auto_button.setText("Desabilitar supervisão" if enabled else "Habilitar supervisão")
         self.install_button.setEnabled(not self._busy)
         blockers = report.get("blockers", [])
         self.providers.setText("Entrada KWin aguardando: " + "; ".join(blockers) +
                                "\nSteam/microfone têm guarda independente, indicada nos cartões." if blockers else
-                               "Backend nativo disponível conforme capacidades; sem responsável externo bloqueando.")
+                               "Consulte em cada cartão o estado da entrada e do responsável.")
         alerts = report.get("alerts", [])
         if isinstance(alerts, list) and all(isinstance(value, str) for value in alerts):
             self.providers.setText(self.providers.text() + ("\n" + "\n".join(alerts) if alerts else ""))
@@ -399,16 +425,31 @@ class AccessibilityTab(QWidget):
         if self._report is not None:
             self.report_ready.emit(report)
 
+    def set_audit_restricted(self, restricted):
+        self._audit_restricted = restricted
+        self._update_actions()
+
+    def test_trackpad(self):
+        self.motion_button.setEnabled(False)
+        self.motion_result.setText("Deslize o dedo no trackpad direito nos próximos 8 segundos.")
+        def finished(payload):
+            if not self._stopped:
+                self.motion_result.setText((payload or {}).get("reason") or "Teste indisponível.")
+                self.motion_button.setEnabled(True)
+        self._jobs.run("accessibility-trackpad-test", "", done=finished)
+
     def _update_actions(self):
         allowed = not self._busy and not self._stopped
-        self.enable_all_button.setEnabled(allowed)
-        self.capture_button.setEnabled(allowed and not self._pending)
-        self.audio_reprobe_choice.setEnabled(allowed)
+        self.enable_all_button.setEnabled(allowed and not self._audit_restricted)
+        self.capture_button.setEnabled(allowed and not self._pending and not self._audit_restricted)
+        self.audio_reprobe_choice.setEnabled(allowed and not self._audit_restricted)
         self.pending_choice.setEnabled(allowed)
         for key, button in self.profile_rearm_buttons.items():
-            button.setEnabled(allowed and not self._capability_pending(key))
+            button.setEnabled(allowed and not self._capability_pending(key)
+                              and (not self._audit_restricted or key != "microphone"))
         for key, card in self.cards.items():
-            card.setEnabled(allowed and not self._capability_pending(key))
+            card.setEnabled(allowed and not self._capability_pending(key)
+                            and (not self._audit_restricted or key not in ("audio", "microphone")))
 
     def _capability_pending(self, key):
         if key in ('virtual-keyboard', 'all'):
@@ -450,13 +491,34 @@ class AccessibilityTab(QWidget):
             self.status.setText("Não foi possível preparar: " + str((payload or {}).get("reason", "plano ausente/ilegível; nenhuma rotina foi autorizada")))
             self._update_actions()
             return
+        if (capability == "microphone" and "echo" in plan.params.get("audio_targets", {}).get("microphone", {})
+                and not self._confirm("Revisar ganho do Echo",
+                                      "Ajustar o Echo do BigLinux para 85%? O volume maior pode ajudar "
+                                      "quando a voz corta. A entrada padrão permanece a mesma.")):
+            self._busy = False
+            if self._emergency_previous:
+                self._pending, self._emergency_previous = self._emergency_previous, ""
+            self.status.setText("Ganho do Echo preservado.")
+            self._update_actions()
+            return
         self._pending = plan.operation_id
         self._active_scope = sorted(recovery_scope(plan))
         self.status.setText(("Registrando perfil…" if save else "Habilitando e verificando…") + " · código " + self._pending)
         for key in self._active_scope:
             self.cards[key].set_state("busy")
+        def finished(result):
+            # A fresh explicit request may open the independent keyboard.
+            # Polls, reconciliation and ambiguous results must never open it.
+            fallback = (capability == "virtual-keyboard" and not self._stopped
+                        and self._pending == plan.operation_id and isinstance(result, dict)
+                        and result.get("operation_id") == plan.operation_id
+                        and result.get("outcome") == "parcial")
+            self.completed(result)
+            if fallback and self.isVisible():
+                self.keyboard_requested.emit()
+
         self._jobs.run("accessibility-save-profile" if save else "accessibility-activate", json.dumps(plan.to_dict()),
-                       confirm=True, done=self.completed)
+                       confirm=True, done=finished)
 
     def save_profile(self):
         if self._busy or self._pending:
@@ -575,7 +637,7 @@ class AccessibilityTab(QWidget):
                 context = (payload.get("effects", {}).get("boot_id"), payload.get("effects", {}).get("service_owner"))
                 self._verified[key] = {**row, "ready": ready, "context": context}
                 self.cards[key].set_state("ready" if ready else "attention")
-                self.cards[key].setText("Habilitado no sistema · teste físico pendente" if ready else "Precisa de atenção · detalhes no resultado")
+                self.cards[key].setText("Habilitado no sistema · teste físico pendente" if ready else row["reason"])
                 details.append(NAMES[key] + ": " + row["reason"])
             self.operation_details.setText("\n".join(details))
         if payload.get("operation_id") == self._pending or payload.get("outcome") == "recusa":

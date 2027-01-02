@@ -53,3 +53,23 @@ def test_codex_hook_adds_advice_only_for_current_request(tmp_path, monkeypatch, 
     monkeypatch.setattr('sys.stdin', io.StringIO('{"hook_event_name":"PreToolUse"}'))
     agent_hook.main()
     assert capsys.readouterr().out == ''
+
+
+def test_relief_requires_comparable_samples_after_delivery(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(agent_pressure, "_usage", lambda snapshot, _: snapshot.usage)
+    request = {"id": "same-request"}
+    tracker = agent_pressure.ReliefObservation()
+
+    def sample(now, cpu, pid=9):
+        return SimpleNamespace(ts=now, mono=now, usage=({pid}, cpu))
+
+    tracker.baseline(request, sample(90, 160))
+    assert tracker.observe(request, None, sample(125, 30)) is None
+    delivery = {"received_at": 100}
+    assert tracker.observe(request, delivery, sample(110, 30)) is None
+    assert tracker.observe(request, delivery, sample(115, 60)) is None
+    assert tracker.observe(request, delivery, sample(125, 55, pid=11)) is None
+    assert tracker.observe(request, delivery, sample(135, 65)) is None
+    assert tracker.observe(request, delivery, sample(150, 50)) == (160, 50)

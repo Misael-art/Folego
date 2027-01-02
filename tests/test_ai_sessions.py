@@ -152,6 +152,27 @@ def test_web_grok_and_missing_accounts_are_unknown(tmp_path):
     assert [ai.band(x) for x in (0, 20, 21, 60, 61)] == ["red", "red", "yellow", "yellow", "green"]
 
 
+def test_client_presence_requires_a_matching_local_process_and_is_not_cached(tmp_path):
+    root = tmp_path / 'another'
+    calls = []
+    def discover():
+        calls.append(1)
+        return [dict(provider='codex', roots={'CODEX_HOME': str(root)}, identity=(71, 1, 20)),
+                dict(provider='codex', roots={}, identity=None),
+                dict(provider='claude', roots={}, identity=(72, 1, 22)),
+                dict(provider='grok', roots={}, identity=(73, 1, 0))]
+    rows = ai.collect(env(tmp_path), now=NOW, discover=discover)
+    assert calls == [1]
+    opened = [row for row in rows if ai.client_open(row, NOW)]
+    assert {(row['provider'], row['default']) for row in opened} == {('codex', False), ('claude', True)}
+    for row in opened:
+        assert 'identity' not in row and str(root) not in json.dumps(row)
+        assert ai.client_open(row, NOW + 120)
+        assert not ai.client_open(row, NOW + 121) and not ai.client_open(row, NOW - 1)
+    again = ai.collect(env(tmp_path), now=NOW + 1, discover=lambda: [])
+    assert not any(ai.client_open(row, NOW + 1) for row in again)
+
+
 def test_web_instance_count_uses_codex_profile_processes_once_and_expires(tmp_path):
     root = tmp_path / 'web-profile'
     root.mkdir()
@@ -167,6 +188,8 @@ def test_web_instance_count_uses_codex_profile_processes_once_and_expires(tmp_pa
                and item['label'] == 'Conta 2')
     assert calls == [True]
     assert ai.web_instances(web, NOW) == 1
+    assert ai.client_open(web, NOW)
+    assert not ai.client_open(web, NOW + 121)
     assert ai.web_instances(web, NOW + 121) is None
     assert ai.web_instances(next(item for item in items if item['provider'] == 'web'
                                  and item is not web), NOW) == 0
@@ -514,8 +537,10 @@ def test_grok_billing_becomes_weekly_meter_and_is_cached(tmp_path):
         return billing(37.5)
     cache = {}
     item = ai.grok(root, NOW, query, cache=cache)
-    assert item['remaining'] == 62 and item['windows'][0]['name'] == 'Semana' and item['plan'] == 'SuperGrok'
-    assert ai.grok(root, NOW + 60, query, cache=cache)['remaining'] == 62 and len(calls) == 1
+    assert item['remaining'] == 62.5 and item['windows'][0]['name'] == 'Semana' and item['plan'] == 'SuperGrok'
+    cached = ai.grok(root, NOW + 60, query, cache=cache)
+    assert cached['remaining'] == 62.5 and len(calls) == 1
+    assert '37,5% usado / 62,5% livre' in ai.describe(cached, NOW + 60)
     ai.grok(root, NOW + 301, query, cache=cache)
     assert len(calls) == 2
 

@@ -45,8 +45,58 @@ def test_registry_is_opt_in_and_creates_no_file_just_by_reading(tmp_path,
 
     assert store.list() == ()
     assert store.snapshot() == ()
+    assert store.active_for_display() == ()
     assert not store.path.exists(), "reading cannot opt the user in"
     assert not store._lock_path.exists(), "reading must not create a lock sidecar"
+
+
+def test_display_reuses_only_the_validated_live_subset_and_rechecks_pids(
+        tmp_path, proc_root, clock, monkeypatch):
+    import folego.core.sessions as records
+    store = registry(tmp_path, proc_root, clock)
+    first = store.register(PID)
+    store.end(first.session_id)
+    live = store.register(PID, keep_active=True)
+    loads = []
+    decode = records.json.loads
+
+    def counted(*args, **kwargs):
+        loads.append(1)
+        return decode(*args, **kwargs)
+
+    monkeypatch.setattr(records.json, "loads", counted)
+    assert store.active_for_display() == (live,)
+    clock[1](1000)
+    assert store.active_for_display()[0].state == HEARTBEAT_LOST
+    set_proc_fields(proc_root, PID, starttime=999)
+    assert store.active_for_display() == ()
+    assert len(loads) == 1
+    assert len(store.snapshot(refresh=False)) == 2
+    assert len(loads) == 2, "action checks must never reuse the presentation cache"
+
+
+def test_display_revalidates_replacement_in_place_writes_and_unreadable_state(
+        tmp_path, proc_root, clock):
+    store = registry(tmp_path, proc_root, clock)
+    live = store.register(PID, label="left")
+    assert store.active_for_display() == (live,)
+    original = store.path.stat()
+    replacement = tmp_path / "new"
+    replacement.write_bytes(store.path.read_bytes().replace(b"left", b"next"))
+    os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
+    replacement.replace(store.path)
+    assert store.active_for_display()[0].label == "next"
+    store.path.write_bytes(store.path.read_bytes().replace(b"next", b"last"))
+    assert store.active_for_display()[0].label == "last"
+    store.path.write_text('{"version": 1, "sessions": [{}]}')
+    with pytest.raises(SessionError):
+        store.active_for_display()
+    store.path.unlink()
+    with pytest.raises(SessionError):
+        store.active_for_display()
+    store.path.symlink_to(tmp_path / "missing")
+    with pytest.raises(SessionError):
+        store.active_for_display()
 
 
 def test_register_uses_a_uuid_and_survives_a_reload(tmp_path, proc_root, clock):
@@ -219,3 +269,13 @@ def test_cgroup_is_stored_only_when_readable_and_in_the_user_slice(tmp_path,
 
     cgroup.write_text("0::/system.slice/sshd.service\n")
     assert read_cgroup(PID, proc_root) is None
+
+
+def test_incomplete_proc_or_foreign_view_keeps_session(tmp_path, proc_root, clock, monkeypatch):
+    store = registry(tmp_path, proc_root, clock)
+    monkeypatch.setattr(store, "_pid_namespace", lambda: 100)
+    item = store.register(PID, keep_active=True)
+    (proc_root / str(PID) / "cmdline").unlink()
+    assert store.keep_active_reason(PID, item.starttime)
+    monkeypatch.setattr(store, "_pid_namespace", lambda: 200)
+    assert store.snapshot()[0].state == ACTIVE

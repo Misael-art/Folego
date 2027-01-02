@@ -1,4 +1,1287 @@
-# Passagem para o próximo agente — atualizada em 16/11/2026
+# Passagem para o próximo agente — atualizada em 02/01/2027
+
+## Instalação e prévia b38 — 02/01/2027
+
+1. A [prévia v0.2.0b38](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b38) foi publicada às 1h31 de Brasília. A tag anotada, a instalação e `codex/audit-profile` apontam para [9b967c5](https://github.com/Misael-art/Folego/commit/9b967c504478a954ca050ad7e2122802b65d78db). A branch avançou por fast-forward. O [PR #17](https://github.com/Misael-art/Folego/pull/17) continua aberto. O [guia da bandeja](COMPACTO.md#limites-de-ia-na-bandeja) e as [notas da prévia](RELEASE-0.2.0b38.md) explicam as escolhas e os prazos.
+2. As dez verificações do commit passaram. A [CI da tag](https://github.com/Misael-art/Folego/actions/runs/53248120522) registrou 2.479 testes aprovados com Qt e 1.957 sem Qt, com dois pulados em cada ambiente. Passaram também [o PR](https://github.com/Misael-art/Folego/actions/runs/53244050934), [a branch de continuidade](https://github.com/Misael-art/Folego/actions/runs/53248116196), os contratos da CLI, os pacotes e a [verificação do Windows](https://github.com/Misael-art/Folego/actions/runs/53248120536). O wheel e o sdist vieram da [CI do commit publicado](https://github.com/Misael-art/Folego/actions/runs/53244045391). Foram conferidos os 250 arquivos do aplicativo instalado, os 1.166 da fonte completa e os SHA-256 e tamanhos dos quatro anexos no rascunho e após a publicação. Página pública e quatro URLs dos anexos responderam HTTP 200.
+3. No Deck, Python 3.14.7 e Qt 6.12.0 em ambiente de usuário. Um lote por vez com `folego session capacity` e `folego session run`, estimativas máximas de 640 MiB de RAM adicional e 120 MiB de disco. Preservadas as reservas de 4 GiB e 10 GiB. A admissão adiou etapas com paginação, concorrência ou recuperação térmica pendente. O envio sinalizou atividade de swap e terminou com os quatro arquivos íntegros. As 15 edições locais anteriores foram verificadas por hash e ficaram fora dos pacotes.
+4. KDE/Wayland, perfil de demonstração e pacote instalado. O Plasma registrou 1 → 2 → 4 → 17 → 4 → 3 → 1 → 0 itens do teste. A ativação do CDX por D-Bus abriu a conta com a Central recolhida. Foram conferidos os saldos simulados, cinco prazos, presença local da Dot, alerta interceptado, pausa e remoção dos ícones. Sem clique físico, reprodução de som ou ensaio de longa duração. Na sessão em uso, o Plasma confirmou 17 itens ativos com imagens, inclusive as 12 imagens distintas de IA. Uma seleção posterior reduziu o conjunto para oito itens. Essa seleção foi preservada e conferida separadamente.
+5. A primeira tentativa de ativar a interface restaurou a entrada anterior antes de solicitar a troca do processo. O aviso agregado não identifica qual condição mudou. Foram conferidos os dois processos originais, quatro entradas gerenciadas e o recibo da reversão. Após a recarga, com verificações separadas e ACPI em 66, 65 e 64 °C, a interface iniciou às 1h11. O monitor de entrada foi atualizado em repouso às 1h26, após três leituras com folga. Conferidos menu, área de trabalho, autostart, monitor, leitura das oito CPUs e as 52 amostras do incidente anterior. O boot, o kernel `7.3.11-10-big`, os módulos do Deck, os parâmetros de boot e os metadados do GRUB foram preservados.
+6. Pela variação de `CPUUsageNSec`, a interface e o monitor juntos usaram 10,65% de um núcleo em 376,4 s na b38 e 8,50% em 377,6 s na b37. A soma de PSS dos processos principais foi de 171,2 a 180,3 MiB na b38 e de 136,9 a 134,5 MiB na b37. Nenhuma unidade reiniciou automaticamente. A carga concorrente, a idade dos processos e a configuração de ícones variaram. As janelas curtas não isolam o custo dos ícones. Para comparar desempenho, repetir a observação com carga e tempo de sessão equivalentes, sem estresse.
+7. Para revisão ou retorno, consultar o `receipt.json` da b38, o wheel, a prova da primeira ativação e as cópias em `before/`. Revalidar processos, versões e preferências atuais antes de qualquer efeito. A b37 segue disponível para recuperação. Preservar alterações posteriores de preferências.
+
+## Cotas de IA e Dot na bandeja antes da publicação — 02/01/2027
+
+1. O [PR #17](https://github.com/Misael-art/Folego/pull/17) continua aberto em `codex/thermal-relief-20261126`. O [núcleo b7e83f5](https://github.com/Misael-art/Folego/commit/b7e83f58b941f16e9a284fc8fde63be6f0687c0f), a [interface 5e3ba11](https://github.com/Misael-art/Folego/commit/5e3ba119fe7fac3425ad88cb3a240819dc0698c5) e a [retomada do Auditor a0fcabe](https://github.com/Misael-art/Folego/commit/a0fcabe701fe89f5288759df3b52d52e09def86a) estão no GitHub. A instalação e a prévia permanecem na b37. Não avançamos `codex/audit-profile`. As 15 edições anteriores de acessibilidade e empacotamento foram conferidas por hash e preservadas.
+2. [Guia dos indicadores](COMPACTO.md#limites-de-ia-na-bandeja). Bandeja, painel e mini compartilham a coleta. A CLI usa o mesmo leitor. Percentuais fracionários, bloqueio, janelas individuais, modelos e tickets têm validade própria. A contagem regressiva expirada aguarda nova leitura. O ícone DOT exige sinal local específico e recente do ChatGPT. Sinal ausente ou antigo não comprova desconexão. Revisar o reconhecimento se mudar o formato de diagnóstico do aplicativo.
+3. No Deck com Python 3.14.7 e PySide6 6.12.0, os lotes focados de `pytest -q` passaram em série nos ambientes de `./dev`, com HOME/XDG privados. Foram 149 testes sem Qt de leitura, CLI, entregas, consumo e indicadores, e 173 em Qt offscreen de painel, alarmes, bandeja, mini, barras, efeitos visuais e preferências. A primeira verificação remota detectou uma regressão na retomada do Auditor. Após corrigir a chamada, o lote complementar de 37 testes com `test_ui_audit.py`, indicadores, captura, atalhos e workers passou, inclusive no cenário com a coleta pausada pelo usuário. Há sobreposição entre os lotes locais. Os testes de cotas usaram dados sintéticos. À parte, uma consulta de uso do Codex conferiu o complemento do percentual semanal, o prazo e a disponibilidade separada do modelo. O Deck também forneceu um sinal de sessão da Dot. Nenhum envio, troca de conta ou resgate de ticket.
+4. Validação no KDE/Wayland com perfil descartável, sem som e dados de demonstração. O menu transitório não se sustentou com a janela principal oculta e foi substituído por um diálogo para a bandeja. O observador de StatusNotifierItem confirmou apenas os itens do PID de teste, com contagens 1 → 2 → 4 → 3 → 1 → 0. A chamada D-Bus `Activate` no CDX exibiu a conta no compositor. Conferidos Escape, pausa, preferências e retirada dos ícones. Sem clique físico, reprodução de alarme ou ensaio de longa duração.
+5. `folego session capacity` e `folego session run` da b37, um processo de teste por vez, estimativas até 560 MiB de RAM adicional e 88 MiB de disco. As verificações adiaram as tentativas com pressão ou concorrência. Reservas de 4 GiB de RAM e 10 GiB em disco, limite preventivo local de 80 °C na admissão, passivo de 100 °C. Ao encerrar o lote de 173 testes, o wrapper avisou que não comprovou a sessão. Saída zero, log completo, registro encerrado e filhos ausentes. Antes do teste seguinte houve nova admissão e revalidação. Os logs e perfis descartáveis ficaram em área privada sob `.scratch/`.
+6. A [CI da branch](https://github.com/Misael-art/Folego/actions/runs/53242188751) e a [do PR](https://github.com/Misael-art/Folego/actions/runs/53242193658) passaram em `a0fcabe`. No PR, `./dev test-headless` aprovou 1.957 testes e `./dev test` aprovou 2.479. Cada ambiente pulou dois testes. Pacote Python, contratos da CLI e verificações nativas de Windows [da branch](https://github.com/Misael-art/Folego/actions/runs/53242188875) e [do PR](https://github.com/Misael-art/Folego/actions/runs/53242193676) passaram.
+7. Se houver pedido de instalação, empacotar o SHA conferido em ambiente limpo, respeitando a reserva de carga e mantendo o PR aberto. Não levar as edições alheias do checkout ao pacote.
+
+## Bandeja do sistema por padrão e prévia b37 — 01/01/2027
+
+1. A [prévia v0.2.0b37](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b37) foi instalada no Deck e publicada às 22h53 de Brasília. A tag anotada e `codex/audit-profile` apontam para [205f05a](https://github.com/Misael-art/Folego/commit/205f05a0cf4bf2e32b7999bc78af4132085d4e0b). A branch avançou por fast-forward. O [PR #17](https://github.com/Misael-art/Folego/pull/17) continua aberto. A b36 foi uma etapa local. As edições anteriores no checkout ficaram fora dos pacotes.
+2. O [commit 8a9b196](https://github.com/Misael-art/Folego/commit/8a9b196fa86fb1a179f5676c871b7fbcb8938b26) acrescenta **Bandeja do sistema** abaixo de **Barra de tarefas** na Central. A primeira abertura usa a bandeja. O botão recolhe as janelas e mantém a escolha em **Opções → Sessão → Modo de abertura**. Uma escolha desconhecida, um erro de leitura ou a falta de bandeja ao usá-la deixam a Central acessível. O caminho reutiliza o ícone e o monitoramento existentes.
+3. A [CI da branch](https://github.com/Misael-art/Folego/actions/runs/53226936777), a [do PR](https://github.com/Misael-art/Folego/actions/runs/53226941028) e a [da tag](https://github.com/Misael-art/Folego/actions/runs/53231889227) aprovaram 1.929 testes sem Qt e 2.445 com Qt, com dois pulados por perfil. Também passaram os contratos da CLI, os pacotes e as verificações Windows. O wheel da CI e os 247 arquivos instalados foram confrontados com a árvore de origem. A fonte completa contém 1.156 arquivos. Os quatro anexos, inclusive `SHA256SUMS`, tiveram tamanho e SHA-256 conferidos no rascunho e depois da publicação.
+4. No Deck, 14 testes focados de abertura e retorno passaram com `pytest` no ambiente gerenciado de Python 3.14.7 e PySide6 6.12.0, com HOME e XDG privados. A CI executou `./dev test-headless` e `./dev test`. Os testes do pacote no KDE Wayland confirmaram abertura só na bandeja, retorno à Central, quatro botões em 800 × 600 sem rolagem horizontal, preferência independente e retorno seguro sem bandeja. O Plasma registrou 1 → 5 → 4 → 5 → 1 → 0 itens no perfil de teste. Com seis amostras de demonstração por caso, a mediana de CPU na atualização dos quatro itens foi de 2,19 ms com todos os números mudando e 0,15 ms com valores iguais. A medição exclui a coleta, o compositor e o som. O áudio foi validado com saída simulada.
+5. O trabalho local foi serializado por `folego session capacity` e `folego session run`, com até 640 MiB adicionais de RAM e 170 MiB de disco estimados por etapa. As etapas que encontraram concorrência, paginação ou a guarda de recuperação da CPU aguardaram a liberação de recursos. A interface foi ativada às 22h47 e o monitor às 22h49, após confirmação de repouso. O KWin informou zero janelas da interface e o Plasma registrou o ícone principal e as quatro leituras. Neste Deck, a preferência de abertura passou de **Mini horizontal** para **Bandeja do sistema**. As demais opções, as 52 leituras anteriores ao travamento, o boot, o kernel `7.3.11-10-big`, os módulos do Deck e a configuração do GRUB foram preservados.
+6. As unidades da interface e do monitor somaram 10,49% de um núcleo em 256 s pela variação de `CPUUsageNSec`. A soma de PSS dos dois processos principais foi de 151,7 MiB no início e 158,3 MiB no fim. Os valores incluem o funcionamento normal do Fôlego. A janela curta não permite atribuir diferenças aos indicadores nem certificar estabilidade prolongada. Nenhuma unidade registrou reinício automático no período.
+7. Para revisão ou retorno, consultar `receipt.json`, o wheel e as cópias em `before/` no diretório de usuário da b37. Conferir versão, identidade dos processos, estado atual dos arquivos e eventuais novas preferências antes de qualquer restauração. A b36 continua disponível. Em caso de dúvida sobre os números, conferir os horários e as fontes em **Disco → Saúde do host**. As [notas da b37](RELEASE-0.2.0b37.md) descrevem as cores e os alarmes.
+
+## Indicadores numéricos da bandeja — 01/01/2027
+
+1. **Implementação.** O [commit 47fcb2c](https://github.com/Misael-art/Folego/commit/47fcb2c99f10b36ca7dfe748efc2b622ca4a0b9a) no [PR #17](https://github.com/Misael-art/Folego/pull/17) dá a cada leitura uma escolha persistente de exibição e alarme em **Opções → Aparência → Indicadores da bandeja**. O menu da bandeja abre o painel. Os quatro itens começam desligados. A imagem no [README](../README.md) mostra a interface Qt com dados de demonstração.
+2. **Proteções.** Só a leitura `acpitz` pode ser apresentada como temperatura ACPI. No Jupiter, a CPU usa a segunda maior frequência dos oito processadores lógicos. A cor vermelha requer queda sustentada. A memória segue os limites da Central. Na bateria, a tensão crítica prevalece sobre o percentual. Se o alarme de bateria da bandeja estiver ativo, ele assume o aviso crítico para não duplicar o som. Permanecem os demais avisos e a proteção do perfil de energia.
+3. **Custo e escopo.** Sem outro temporizador, coleta, daemon ou consulta ao histórico. Os itens reutilizam as amostras da janela. Em seis atualizações com as quatro leituras mudando, a mediana de CPU na chamada de apresentação dos itens foi 3,09 ms. Com seis quadros iguais foi 0,15 ms, sem recriação dos ícones. Medição com `process_time_ns` em dados de teste no KDE Wayland. Exclui o custo posterior do Plasma, a coleta e a reprodução sonora.
+4. **Validação local.** Python 3.14.7 com os ambientes gerenciados. Lotes focados por `folego session capacity` e `folego session run`, um processo de teste por vez, com HOME e XDG privados. Foram aprovados 103 testes sem Qt e 150 com Qt offscreen. No Wayland, o registro do Plasma confirmou 1 → 5 → 4 → 5 → 1 → 0 itens do processo de teste. Foram exercitados o menu, a pausa, a retomada e a remoção individual. O Plasma pode ocultar itens. O áudio usou saída simulada. Não houve reprodução física nem teste de estresse.
+5. **Validação no GitHub.** A [CI da branch](https://github.com/Misael-art/Folego/actions/runs/53216615457) e a [CI do PR](https://github.com/Misael-art/Folego/actions/runs/53216620911) aprovaram 1.929 testes sem Qt e 2.441 com Qt, com dois pulados por perfil. Também passaram os contratos da CLI, o pacote Python e as verificações Windows. O limite local de 20 áreas de QA estava atingido. Foram preservadas as áreas anteriores e as suítes completas usaram os wrappers na CI.
+6. **Continuidade.** Esta validação inicial ocorreu com a b35 ainda instalada. A instalação dos indicadores e a abertura por padrão na bandeja estão registradas na seção da b37 acima.
+
+## Diagnóstico de travamento e custo de coleta — 01/01/2027
+
+1. **Incidente no Jupiter.** O usuário encontrou o aparelho travado e forçou o desligamento pelo botão de energia. Não foi possível verificar o que ainda respondia. A última amostra tinha 1.620 MHz, 58 °C, 5.109 RPM e contrato de 42,9 W. A janela recuperada cobre 890,1 s em 52 leituras, sem intervalo acima de 35 s. Nenhuma leitura estava na faixa de 400 MHz. A temperatura variou entre 52 e 74 °C. O intervalo até o próximo boot não mede a duração do travamento. A causa continua desconhecida.
+2. **P0.** O Fôlego reconhece sinais críticos do kernel sem copiar mensagens, separa o pstore do journal de cada boot e mantém a cópia curta mesmo quando a janela ampliada não pode ser criada. Quando o piso de 400 MHz coincide com um sinal da ventoinha ou de restrição da APU, o Fôlego pode guardar até duas leituras extras a cada dois minutos. A contagem não representa duração.
+3. **P1.** Em **Disco → Saúde do host**, a comparação por kernel sob demanda exclui a sessão atual. Os gráficos distinguem consultas ao sistema, ao KWin e aos sensores gráficos. Registros de pedido de encerramento não certificam conclusão. Falta de ponto ou resposta não identifica a causa do travamento.
+4. **Validação incremental.** A b34 foi uma candidata local. A busca inicial, limitada às 32 páginas mais recentes, não alcançava o boot anterior. A b35 percorre até 96 páginas e encerra a busca assim que cobre o intervalo. A regressão com 42 páginas novas passou. A cópia original e os arquivos do usuário foram preservados. A consulta de entrada no KWin identificou os mesmos 20 dispositivos pelos dois caminhos de leitura.
+5. **Testes.** Lotes locais de 192 e 110 testes na candidata e 85 na correção, com um processo de teste por vez pelo launcher participante. O limite de retenção local do wrapper já tinha sido atingido. As suítes completas rodaram no GitHub em ambientes isolados. A [CI da branch](https://github.com/Misael-art/Folego/actions/runs/53175666008) e a [CI do PR](https://github.com/Misael-art/Folego/actions/runs/53175668373) aprovaram 1.918 testes sem Qt e 2.423 com Qt, com dois pulados em cada perfil, além dos contratos da CLI e do pacote. As verificações do Windows também passaram.
+6. **Instalação e prévia.** A tag anotada da [v0.2.0b35](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b35), a instalação e `codex/audit-profile` apontam para [`39236b7d6f8dc766c8372376dc665680f6f8d951`](https://github.com/Misael-art/Folego/commit/39236b7d6f8dc766c8372376dc665680f6f8d951). A branch avançou por fast-forward. O [PR #17](https://github.com/Misael-art/Folego/pull/17) continua aberto. A [CI da tag](https://github.com/Misael-art/Folego/actions/runs/53176621552) confirmou as contagens. Foram verificados os 244 arquivos de execução do wheel, os 1.149 da fonte completa e os SHA-256 dos quatro anexos publicados.
+7. **BigLinux no Deck.** Python 3.14.7, Qt 6.12.0 e KDE Wayland. O botão de comparação e a navegação no gráfico com dados de teste foram exercitados em 744 × 520. A janela e o monitor de entrada estão na b35. O boot, o kernel `7.3.11-10-big`, os módulos `steamdeck` e `steamdeck_hwmon` e o GRUB foram preservados. Mantivemos as reservas de 4 GiB de RAM e 10 GiB de disco e o limite preventivo de 90 °C. Sem teste de estresse nem reinicialização.
+8. **Custo observado.** Somando os deltas de `CPUUsageNSec` das duas unidades de usuário, a b33 usou 14,07% de um núcleo em 263 s e a b35 usou 9,63% em 313 s. Os dois processos principais somaram 150,9–169,0 MiB de PSS na b33 e 157,5–163,6 MiB na b35. A leitura lógica caiu de 3.421 para 2.424 KiB/s. O volume lógico escrito subiu de 23,6 para 25,4 KiB/s. Esses contadores não medem o desgaste físico do disco. As janelas foram curtas e as cargas diferentes. Não há comprovação de economia de memória ou de estabilidade prolongada.
+9. **Continuidade.** O pstore EFI estava desativado, a leitura direta não foi confirmada e o arquivo do systemd estava vazio. O histórico rotativo está parcial. Em nova ocorrência, consultar **Disco → Saúde do host → Ver gráficos**, escolher o boot anterior e o período de 15 minutos. Comparar horários dos sinais com a última amostra, sem tomar um erro antigo do mesmo boot como evidência da causa. Manter o kernel atual e preservar os dados locais.
+
+## Reavaliação do host — 31/12/2026
+
+1. **Dois boots sem encerramento normal no kernel 7.3.** O journal parou em 30/12 às 15h35min00s e em 31/12 às 01h29min38s, sem sequência de desligamento nem mensagem do kernel. No primeiro, a última amostra tinha 86 °C, 2.800 MHz e bateria em 100%, depois de 64 °C 36 s antes. A causa é desconhecida. Falta o relato do usuário sobre tela congelada ou desligamento pelo botão.
+2. **O segundo ocorreu sem o Fôlego.** A unit da janela encerrou às 18h50min29s de 30/12, sem falha registrada e sem autor identificado. Não há telemetria nas 6h39 anteriores ao fim do boot. Somente admissões pela CLI continuaram na auditoria.
+3. **A fonte de 43 W não elimina o piso.** Entre 16h48 e 18h50, 111 das 317 amostras com 42,9 W confirmados estavam no piso. No mesmo período houve também contratos de 27 W e trechos na bateria.
+4. **O sinal da ventoinha continua coincidindo com o piso.** Nas 410 amostras desse período com leitura da ventoinha, as 177 no piso tinham o sinal e as 233 livres não tinham. No boot de 31/12, foram quatro no piso com sinal e uma livre com sinal.
+5. **Turbo ativo em 31/12.** O perfil está em `balanced`, com máximo de 3,5 GHz. Em 30/12, em `power-saver`, o máximo era 2,8 GHz. A origem da mudança não foi identificada, e a guarda do Fôlego não tem recibo pendente. A auditoria deste boot registrou picos de 91 °C e 95 °C. Em leitura a cada 2 s, o ACPI foi de 61 °C a 81 °C entre duas amostras, com a CPU em 3,5 GHz e a ventoinha a 3.700 RPM.
+6. A capacidade informada da bateria passou de 3.542 para 3.931 mAh, com 5.200 de projeto. O medidor não é estável o bastante para concluir desgaste. Somente leituras foram feitas nesta reavaliação.
+
+## Consulta após iniciar no kernel do Deck — 30/12/2026
+
+1. A b33 instalada repetia a instrução de reinício do recibo mesmo com o kernel em uso e o driver ativo. O [commit 44f54f4](https://github.com/Misael-art/Folego/commit/44f54f488497a758bcf99553596602153e66462e) corrige a orientação que a janela e a CLI exibem. O recibo continua histórico. Uma operação incerta mantém o aviso de segurança. O [PR #17](https://github.com/Misael-art/Folego/pull/17) continua aberto. Nenhuma nova prévia foi distribuída.
+2. A [CI do push](https://github.com/Misael-art/Folego/actions/runs/52817695605) passou com 1.888 testes sem Qt e 2.390 com Qt, dois pulados por perfil. A [CI do PR](https://github.com/Misael-art/Folego/actions/runs/52817706726) confirmou as contagens. Com as 20 áreas locais de QA ocupadas, as suítes completas usaram os wrappers na CI. Os seis casos novos cobrem instalação, seleção, outro kernel, falta de associação, boot desconhecido com proteção de operação pendente e retorno.
+3. No Jupiter, a CLI reproduziu o aviso antigo e confirmou a correção com o mesmo recibo, preservado por SHA-256. O diálogo aberto em processo separado com Qt Wayland e janela não exibida fez uma única consulta e ofereceu o retorno sem pedir instalação. Ensaio breve com o Python gerenciado, uma CPU lógica, 8.857 MiB disponíveis, 215.424 MiB em disco, sem atividade de swap e ACPI a 65 °C, passivo a 100 °C e crítico a 105 °C. O teste não certifica interação física com o compositor.
+4. A falha na revisão da b30 já havia sido resolvida pela b31. O Pacman confirma a instalação assinada de `linux-big73` 7.3.11-10 às 12h15. O arquivo em cache corresponde ao SHA-256 fixado. Os boots das 12h24 e 15h36 usaram a imagem nova. `steamdeck` e `steamdeck_hwmon` estão associados. O 6.18.63-3-MANJARO continua instalado. As duas imagens no boot conferem com os pacotes. Nenhum pacote foi reinstalado e nenhuma opção de inicialização foi alterada nesta conferência.
+5. O GRUB é a primeira opção da UEFI, sem BootNext. A seleção legível coincide com o recibo e a raiz real. O menu e os dois initramfs têm datas anteriores à confirmação da instalação. A leitura sem privilégios avisou que não abriu o dispositivo. No [Btrfs, o ambiente do GRUB pode ficar em um bloco reservado](https://www.gnu.org/software/grub/manual/grub/html_node/Environment-block.html). A autenticação do KDE expirou sem confirmação. Para atestar a seleção atual, aguardar o usuário diante do Deck e repetir somente a conferência de leitura pelo Polkit, incluindo menu, padrão efetivo, retorno e initramfs. Não repetir a instalação nem aplicar uma revisão de retorno para consultar.
+6. O registro anterior termina sem sequência normal de desligamento visível. A última amostra às 15h35min04s registrou ACPI a 86 °C, 3.730 RPM, fonte de 42,9 W e proteções da AMD sem sinal nesse quadro. A causa da interrupção não foi determinada. Os registros locais da verificação estão em `.scratch/verify-boot-Anjg1f/`.
+
+## Instalação e publicação da b33 — 30/12/2026
+
+1. A [prévia v0.2.0b33](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b33) foi publicada a pedido do usuário. Tag anotada, instalação e `codex/audit-profile` apontam para `cc13c75d7203d82b20b0e41aa681c1e5e16649b0`, por fast-forward. O [PR #17](https://github.com/Misael-art/Folego/pull/17) permanece aberto.
+2. A [CI da branch](https://github.com/Misael-art/Folego/actions/runs/52787910591) e a [CI do PR](https://github.com/Misael-art/Folego/actions/runs/52787918362) passaram, com 1.882 testes sem Qt e 2.384 com Qt na branch, dois pulados por perfil. Os 242 arquivos do wheel e do sdist, os 1.143 da fonte e os quatro anexos foram conferidos.
+3. A instalação esperou a fonte externa, reconhecida às 13h35 com a bateria em 30%. A janela da b33 registrou de 2.785 a 3.093 RPM sem acusar falha. O sinal do controlador não ficou ativo depois da ativação. O caso com sinal ativo foi visto no Jupiter com o código antes do empacotamento e nos testes. O monitor de entrada em execução ainda é o da b31 e passa à b33 no próximo início. Evidência privada em `.scratch/kernel-b33/`.
+4. **Sinal e piso coincidem por completo na janela de 12h54 a 13h40.** As 56 amostras no piso tinham o sinal, e as 134 fora do piso não tinham. A coincidência não mostra qual vem primeiro nem a causa.
+5. **Fonte de 42,9 W.** Desde 13h35, o contrato é de 15 V e 2,86 A, no lugar dos 27 W anteriores. Nas 18 amostras com fonte dessa janela, houve uma no piso. É pouco para concluir. Próximo passo: comparar alguns dias de histórico com essa fonte.
+6. A página pública da b32 foi corrigida a pedido do usuário. Ela não afirma mais que o sinal se apaga acima de 1.967 RPM e aponta para a b33. Tag e anexos não mudaram.
+
+## Sinal da ventoinha e piso de 400 MHz — 30/12/2026
+
+1. **Aviso corrigido e distribuído na b33.** A b32 tratava `fan1_fault=1` como falha e descartava o RPM. Agora o Fôlego mostra a rotação medida e registra `fan_flag` no histórico. O sinal vira falha após 60 s a 60 °C ou mais, de imediato a partir de 85 °C, ou sem temperatura ou RPM legível. Os limites vêm de meia hora de uso leve neste Deck, em que o sinal acima de 50 °C durou até 40 s. O uso sob carga prolongada não foi medido.
+2. **O sinal acompanha o piso da CPU.** No histórico de 12h25 a 12h56, as 30 amostras com a CPU no piso tinham o sinal ativo. Depois de 12h43, nenhuma das 27 amostras fora do piso o tinha. Em 52 leituras seguidas, de segundo em segundo, sinal e piso ocorreram juntos, com cerca de 2.200 RPM e 53 °C. Antes de 12h43, houve 58 amostras com o sinal ativo e a CPU livre, com a ventoinha em repouso ou acelerando. O sinal sozinho não indica o piso.
+3. **O piso ocorre também sem fonte.** Às 12h54 a alimentação externa foi desconectada, sem causa identificada, e o piso continuou na bateria. Isso enfraquece a hipótese da fonte de 27 W como causa única. A ligação com o controlador é a pista mais forte. A causa e a ordem dos eventos seguem em aberto.
+4. **Queda rápida da bateria.** Sem fonte, a carga informada foi de 88% às 12h54 a 67% às 13h02 e 59% às 13h05, com cerca de 2,2 A e 7,5 V. A corrente explicaria perto de 8 pontos nos primeiros 8 minutos. O medidor informa 3.542 mAh de capacidade para 5.200 mAh de projeto. Bateria gasta e medidor impreciso são hipóteses. Tratar como risco de desligamento antes de 0%.
+5. A [CI da branch](https://github.com/Misael-art/Folego/actions/runs/52786965417) e a [CI do PR](https://github.com/Misael-art/Folego/actions/runs/52786972764) aprovaram `e778eef`, com 1.882 testes sem Qt e 2.384 com Qt na branch, dois pulados por perfil. No host, com a CPU no piso, três testes de `test_ui_compact.py` falharam uma vez em execução cortada por tempo. As 65 funções passaram nas duas repetições. A mensagem das falhas não foi capturada.
+6. Próximo passo sugerido: com a correção instalada, comparar `fan_flag`, RPM e clock no histórico durante alguns dias. Um reinício completo do controlador, com o aparelho desligado, é uma verificação que só o usuário pode fazer.
+
+## Instalação e publicação da b32 — 30/12/2026
+
+1. A [prévia v0.2.0b32](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b32) foi publicada a pedido do usuário. Tag anotada, instalação e `codex/audit-profile` apontam para `a550d6adaf5cf711f9f0a2e2321dc0c841783617`, por fast-forward. O [PR #17](https://github.com/Misael-art/Folego/pull/17) permanece aberto. As notas foram atualizadas depois da tag com a medição da ventoinha, na página da prévia e nesta branch.
+2. A [CI da branch](https://github.com/Misael-art/Folego/actions/runs/52782785354) e a [CI do PR](https://github.com/Misael-art/Folego/actions/runs/52782797927) passaram. A da branch registrou 1.879 testes sem Qt e 2.381 com Qt, dois pulados por perfil. Os 242 arquivos do wheel e do sdist, os 1.142 da fonte e os quatro anexos foram conferidos. Só `core/sysfs.py` mudou no programa em relação à b31.
+3. Com a b32 instalada e o estado real, a janela voltou a registrar `acpitz` com limite de 100 °C, `folego session capacity` chegou a `ready` e `folego deck-kernel plan-restore` gerou a revisão do retorno, sem aplicar. O monitor de entrada em execução ainda é o da b31 e passa à b32 no próximo início. Evidência privada em `.scratch/kernel-b32/`.
+4. **A ventoinha gira.** Ela acelerou de 718 para 1.284 RPM entre 12h43 e 12h44 e passou de 2.300 RPM às 12h47. A leitura inicial, de que o sinal do controlador dependia só de rotação baixa, foi desmentida depois. Ver a seção acima.
+5. **Piso de 400 MHz continua neste kernel.** Houve três episódios em 20 minutos, sempre segundos após um pico curto a 2,8 GHz com 60 °C a 64 °C: 12h26, 12h37 e 12h43. Duraram de cerca de 20 s a 2min40s. Nos três, a fonte negociava 9 V e 3 A (27 W), e a bateria carregava. É uma correlação temporal. A causa segue em aberto. Próximo passo sugerido: repetir a observação com uma fonte de 45 W (15 V e 3 A).
+
+## Primeiro boot no kernel 7.3.11-10-big — 30/12/2026
+
+1. O Jupiter iniciou às 12h24 em `7.3.11-10-big` pela entrada padrão do GRUB, na raiz Btrfs do NVMe. `folego deck-kernel status` confirmou `steamdeck` e `steamdeck_hwmon` associados. O retorno 6.18.63-3-MANJARO continua disponível.
+2. **Ventoinha a verificar no hardware.** Nas 24 leituras diretas entre 12h28 e 12h30, `fan1_fault` foi 1 e `fan1_input` e `fan1_target` foram 0, com a CPU entre 29 °C e 31 °C. Todas as amostras do Fôlego neste boot, inclusive a de 63,5 °C, trazem `fan_status=fault`, que descarta o RPM. No [código do driver](https://github.com/neptune-mirror/linux-neptune/blob/1dfe9391e071f2fa87a4c0bc248b6ae53764a0d8/drivers/hwmon/steamdeck-hwmon.c), esse campo é o inverso de `FANC`, a checagem de ventoinha do controlador, em que 0 é anormal. O espelho consultado não é a fonte exata do pacote. O 6.18 não oferecia essa leitura, então não há base anterior de comparação. Às 12h36, a 46 °C, o RPM marcou 80 e às 12h37 chegou a 893, caindo a 0 com a CPU a 37 °C, sempre com `fan1_fault=1`. O motor e o tacômetro respondem, portanto o aviso do controlador não equivale a ventoinha parada. O ensaio da b32, acima, mostrou quando ele se apaga. Não se conhece relação com os cortes ou com o piso de 400 MHz.
+3. Contrato USB-C de 9 V e 3 A, temperatura da bateria e potência da APU são lidos. Wi-Fi, Bluetooth ligado, vídeo por RADV e radeonsi, alto-falante e microfone internos enumerados. Uma reprodução em silêncio terminou com código 0 e uma captura curta gravou dados. Controles, trackpads e tela de toque foram enumerados, sem toque físico.
+4. Sem unidades em falha nem coredumps. Os erros do kernel são os mesmos do boot anterior (opt3001, I2C e sondagem de `mmcblk0p4`), mais o aviso informativo de TDX ausente.
+5. GUI e monitor de entrada rodam pela b31, sem reinícios. A CI da passagem `59a6562`, da tag e de `codex/audit-profile` passou. Som audível, controles físicos, dock e suspensão não foram testados. Nenhuma carga foi gerada para aquecer o host.
+6. **Regressão da b31 neste kernel, corrigida no código.** O 7.3 também expõe `k10temp`. O Fôlego o preferia ao `acpitz`, único sensor com o limite passivo de 100 °C, e a proteção térmica ficava desconhecida. Com isso, a b31 recusa `session run`, não calcula o alívio térmico e bloqueia **Revisar retorno**. A entrada do 6.18 no GRUB segue disponível. No Jupiter, `read_temperature` passa a manter o `acpitz` quando ele tem limite passivo. Os dois sensores diferiram em menos de 1 °C em oito leituras em repouso. O teste novo falhou antes da mudança. Com o código corrigido, o Deck leu 100/105 °C e banda normal. A janela da b31 regrava a trava de recuperação compartilhada, por isso a admissão só foi conferida com uma cópia privada desse estado. A correção foi distribuída na b32.
+
+## Instalação e publicação da b31 — 30/12/2026
+
+1. A [prévia v0.2.0b31](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b31) foi publicada a pedido do usuário. Tag anotada, instalação e `codex/audit-profile` apontam para `0392f81337a025dc6aacf219664578e6518a2f61`. A continuidade avançou por fast-forward. O [PR #17](https://github.com/Misael-art/Folego/pull/17) permanece aberto. Esta passagem segue separada do commit distribuído.
+2. A [CI da branch](https://github.com/Misael-art/Folego/actions/runs/52779146239) e a [CI do PR](https://github.com/Misael-art/Folego/actions/runs/52779151319) aprovaram 1.878 testes com `./dev test-headless` e 2.380 com `./dev test`, dois pulados por perfil. Os 242 arquivos do wheel e do sdist, os 1.141 da fonte completa e os quatro anexos foram conferidos com o Git e por SHA-256, no rascunho e na publicação.
+3. Instalação offline ao lado da b30, com um job e estimativa de 192 MiB de RAM e 24 MiB em disco. Menu, atalho, início automático e unit do monitor apontam para a b31. O monitor em execução ainda é o da b30 e passa à b31 no próximo início. Recibo e cópias em `~/.local/share/folego/releases/0.2.0b31/`. Evidência privada em `.scratch/kernel-b31/`.
+4. O diálogo de revisão da b31 não foi percorrido no KDE/Wayland com a instalação já concluída. A janela não mudou de estrutura e os testes offscreen passaram. O próximo passo é o ensaio físico do kernel novo descrito abaixo.
+
+## Kernel do Deck instalado e fluxo corrigido — 30/12/2026
+
+1. O usuário não conseguia instalar o kernel pela b30. A revisão das 11h39 foi recusada antes de qualquer efeito. O plano exigia nenhuma atualização pendente (havia 611) e o índice local já em 7.3.11-10 (estava em 7.3.9-1, de 17/12). A instrução manual com `pacman -Sw` falhava pelo mesmo motivo. Se passasse, cada uma das cerca de vinte chamadas `pkexec` pediria senha própria, com prazo de 120 s. O driver do disco no initramfs não era conferido, e o NVMe é módulo nesse kernel.
+2. O Pacman agora recebe o arquivo fixado com `-U`, SHA-256 e assinatura conferidos, sem sincronizar índices. `adapters/deck_kernel_root.py` atende verbos fixos com uma autenticação. O driver do disco raiz precisa estar no initramfs antes da seleção. O esquema do recibo não mudou, e a b30 consegue lê-lo.
+3. O usuário autorizou o Fôlego a baixar o pacote após a confirmação da revisão, mesmo em rede sem exceção. Registro em `AGENTS.md`. Outros downloads seguem a regra por rede.
+4. Instalação real com o código da branch, operação `45e9ba682d674da7b219def7a0de8d07`, das 12h13 às 12h15min52s. Uma autenticação, quatro etapas confirmadas, temperatura ACPI máxima observada de 44 °C e pelo menos 9.792 MiB de RAM disponíveis. `linux-big73` 7.3.11-10 validado por assinatura. Padrão do GRUB em 7.3.11-10-big, retorno em 6.18.63-3-MANJARO, instantâneo do Timeshift das 08h com o `/boot` anterior.
+5. Conferência independente: imagem igual à do pacote, `steamdeck` com alias `acpi*:VLV0100:*`, `steamdeck_hwmon`, `leds_steamdeck` e `extcon_steamdeck` presentes. Dos 182 módulos em uso no 6.18, seis não existem como módulo no 7.3. `nfnetlink` e a criptografia foram embutidos, `bpf_preload` está desligado e `snd_rpl_pci_acp6x` é de outra APU.
+6. A inicialização no kernel novo foi conferida depois, no ensaio registrado acima. O estado da ventoinha e a suspensão continuam pendentes. A troca não garante o fim da limitação em 400 MHz. A correção foi distribuída na b31.
+7. Testes locais focados com Python gerenciado e HOME/XDG privados, fora do wrapper porque a cota de 20 áreas de QA está cheia. Três casos de `test_ui_options.py` e os de `test_job_layout.py` falham nesse ambiente improvisado. Os três primeiros falham igual no HEAD anterior, e todos passam na CI do commit `a7334e4`, aprovada na branch e no PR. As 15 edições locais anteriores seguem separadas.
+
+## Instalação e publicação da b30 — 30/12/2026
+
+1. A [prévia v0.2.0b30](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b30) foi publicada às 11h32min03s de Brasília. A tag anotada `954303e663e7871bed0201e3cf578700cb296eba`, a instalação e a branch `codex/audit-profile` apontam para `948897e00c0e758d8579169f2fd497f05787746b`. A continuidade avançou por fast-forward. O [PR #17](https://github.com/Misael-art/Folego/pull/17) permanece aberto. Esta passagem segue separada do commit distribuído.
+2. A [CI da branch](https://github.com/Misael-art/Folego/actions/runs/52764429636) aprovou 1.869 testes com `./dev test-headless` em 43,03 s e 2.371 com `./dev test` em 138,41 s, dois pulados por perfil. A [CI do PR](https://github.com/Misael-art/Folego/actions/runs/52764438443) confirmou as contagens. As execuções na [continuidade](https://github.com/Misael-art/Folego/actions/runs/52769551110) e na [tag](https://github.com/Misael-art/Folego/actions/runs/52769589436) também passaram. O GitHub Actions concluiu 25 verificações com sucesso em dez execuções. CodeRabbit e Sourcery foram pulados. A troca do padrão do GRUB por outro programa provocava uma recusa classificada como incerta na simulação. O teste de regressão agora verifica que o Fôlego preserva a escolha externa e recusa a operação antes de escrever no GRUB.
+3. As [notas da b30](RELEASE-0.2.0b30.md) descrevem o diagnóstico da APU, CPPC, KWin, o adiamento de inventários e a manutenção opcional do Deck. A verificação cobriu o SHA-256 do ZIP da CI, os 241 arquivos de execução do wheel e do sdist, os 1.138 arquivos da fonte completa e os quatro anexos por tamanho e SHA-256 no rascunho e na publicação. As 15 edições locais anteriores ficaram separadas, conferidas por hash e, para a CLI, pelas linhas alteradas no diff anterior.
+4. O build e as suítes completas ficaram na CI. No Deck, os testes focados com Python gerenciado incluíram 22 casos de reconhecimento do driver e do menu sintético. Cada etapa usou um único job, sem testes de estresse. A instalação offline em diretório isolado usou uv, Python 3.14.7, Qt 6.12.0 e o wheel de 822.915 bytes. No início da instalação havia 7.395 MiB disponíveis, 218.157 MiB livres, delta de swap zero e ACPI a 71 °C, passivo 100 °C e crítico 105 °C. Estimativa de 192 MiB de RAM e 24 MiB em disco. Havia atividade Gradle. A instalação usou uma CPU lógica em prioridade ociosa. A ativação aguardou o fim da compilação.
+5. O ensaio de usuário em KDE/Wayland começou sem compilação concorrente identificada. Uma nova compilação do Gradle começou durante a observação. A janela manteve 744 × 524 nas quatro visões de sensores e resposta. O ensaio incluiu dados sintéticos, troca de visão, marcador, teclado, pausa, Central, Disco, Auditoria, Opções e revisão do kernel sem autorizar a operação. Abertura em 7.589 ms, atraso máximo observado de 1.377,1 ms, RSS máximo de 156.632 KiB. O ensaio breve não comprova fluidez ou estabilidade prolongada.
+6. A interface b30 ficou ativa às 11h23min28s. A troca ocorreu após o encerramento da compilação concorrente, com 8.006 MiB disponíveis, sem movimentação de swap na amostra e temperatura ACPI de 69 °C. As 21 identidades de processos observadas foram preservadas. O menu, o atalho, o início automático e a unidade de entrada apontam para a b30. O monitor da b27 continuou ativo com o mesmo PID e passará à b30 no próximo início normal. Recibo em `~/.local/share/folego/releases/0.2.0b30/receipt.json` e cópias das quatro entradas em `before/`. A b29 foi preservada. Evidência privada em `.scratch/apu-b30-9yC0on/`.
+7. A consulta real `folego deck-kernel status --json` identificou o Jupiter, o kernel 6.18.63-3-MANJARO, suporte ausente a VLV0100 e catálogo local 7.3.9-1. O único candidato conferido é `linux-big73` 7.3.11-10 do repositório estável. Com a bateria em 40%, a consulta voltou a apontar a proteção da CPU e a divergência do catálogo. Nada foi baixado ou instalado para o kernel, não houve autenticação administrativa nem alteração do GRUB. Transações, falhas, recibos e retorno foram validados por simulação. A inicialização alternativa, a leitura física da ventoinha e a negociação USB-C dependem de uma solicitação futura, quando o host tiver margem e os pré-requisitos forem atendidos.
+8. Às 11h07, com alimentação externa, a leitura real da b30 confirmou quatro núcleos a 400 MHz, GPU a 200 MHz, entrega CPPC de 14,3% do nominal e APU a 3,06–3,08 W. As duas máscaras estavam zeradas nessas leituras. A causa da limitação da CPU continua em aberto. Duas consultas excederam o prazo e uma foi adiada. A interface registrou a primeira leitura válida da APU às 11h24min16s, com 2,965 W, pico de 69,25 °C e CPPC de 14,28%. No teste offscreen com o histórico real, 737 pontos foram lidos em 1,85 s. As quatro visões e o marcador de desconexão da fonte das 10h23min35s foram conferidos. Os dados de RPM e USB-C permaneceram indisponíveis com o controlador sem driver. O painel exibiu a cobertura parcial da linha do tempo e da auditoria.
+9. A CLI da versão instalada leu 31 amostras entre 11h23min34s e 11h31min21s. Das 28 medições válidas da APU, todas indicaram 400 MHz nos quatro núcleos, potência entre 2,649 e 3,022 W e nenhum sinal de restrição da AMD. A entrega CPPC foi de 14,28 a 14,29% em 26 delas. A ausência de sinais nas amostras não descarta uma proteção externa ou um evento entre coletas. Acompanhar a próxima transição natural de frequência, a versão do monitor de entrada após login normal e a estabilidade prolongada sem induzir carga.
+
+## Instalação e publicação da b29 — 30/12/2026
+
+1. A [prévia v0.2.0b29](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b29) foi publicada às 09h35 de Brasília. A tag anotada `d314e257c4ad4f056872ae7dc5837a57dd0d716d`, a instalação e `codex/audit-profile` têm por alvo `0b7a568cacffb14de647284970f9729d4881582d`. A branch de continuidade avançou por fast-forward. O [PR #17](https://github.com/Misael-art/Folego/pull/17) continua aberto. O registro de entrega segue na branch do PR, separado do commit distribuído.
+2. A [CI da branch](https://github.com/Misael-art/Folego/actions/runs/52749178586) aprovou 1.816 testes em 34,09 s com `./dev test-headless` e 2.314 em 111,32 s com `./dev test`, dois pulados por perfil. A [CI do PR](https://github.com/Misael-art/Folego/actions/runs/52749187445) confirmou as contagens. A [continuidade](https://github.com/Misael-art/Folego/actions/runs/52750162820) e a [tag](https://github.com/Misael-art/Folego/actions/runs/52750242169) também passaram. As 25 verificações das dez execuções do GitHub Actions passaram. CodeRabbit e Sourcery foram pulados.
+3. A [documentação da b29](RELEASE-0.2.0b29.md) descreve os sinais, a confirmação do contrato USB-C, a preservação das amostras e o recuo após demora do controlador. A conferência de integridade incluiu o digest do artefato do push, os 235 arquivos da aplicação no wheel, no sdist e na instalação, os 1.126 arquivos da fonte completa e os quatro anexos por tamanho e SHA-256 no rascunho e na publicação. As 15 edições locais anteriores ficaram separadas e conferidas por hash, inclusive `pyproject.toml`, `uv.lock` e a CLI.
+4. As suítes completas e o build ficaram na CI. No host houve verificações focadas com Python gerenciado, sensores e estados descartáveis e instalação de usuário com uv offline, Python 3.14.7 e Qt 6.12.0. Cada etapa local usou um único job. Para instalar o wheel de 796.087 bytes foram estimados 192 MiB de RAM e 24 MiB de disco. Havia 7.991 MiB de RAM disponíveis, 218.269 MiB de disco, delta de swap zero, sem build concorrente identificado e ACPI a 58 °C com limites passivo e crítico de 100 e 105 °C.
+5. A primeira candidata cresceu até 580 px com legendas longas e foi preservada sem ativação. Após corrigir a altura pelo espaço disponível e repetir os gates, o ensaio no KDE/Wayland em uma CPU lógica manteve 744 × 524 nas duas visões. Central, Disco, Opções, Auditoria, seleção, teclado, pausa e retomada passaram com dados sintéticos. A abertura da janela de teste levou 5.146 ms e o pico de atraso observado foi 672 ms com a CPU perto de 400 MHz. RSS máximo de 150.312 KiB. Esse ensaio breve não certifica desempenho prolongado.
+6. A GUI da b29 está ativa desde 09h28. A troca preservou as 20 identidades de trabalho e desktop acompanhadas. O menu, o atalho do desktop, o início automático e a unit de entrada apontam para a b29. O monitor já ativo da b27 foi preservado e passará à b29 no próximo início normal. A b28 continua disponível para retorno. Recibo e cópias verificadas em `~/.local/share/folego/releases/0.2.0b29/`, registros privados em `.scratch/sensores-b29/final/`.
+7. A janela instalada leu 447 pontos reais com cobertura parcial e encontrou uma desconexão registrada antes da atualização. `folego disk timeline --samples 8 --json` confirmou a janela rotativa, o estado de alimentação e a ausência de RPM. A frequência da CPU já estava na faixa de 400 MHz antes da desconexão intencional e continuou nessa faixa depois dela. A causa permanece indeterminada. O kernel permaneceu inalterado e o dispositivo VLV0100 sem driver associado. RPM positivos e contratos PD foram exercitados com sensores simulados. Para manutenção futura, validar a transição do monitor após login normal, fazer observação prolongada com os gráficos e, somente após uma decisão separada sobre o kernel, verificar os canais físicos. Preservar o arquivo histórico existente.
+
+## Instalação e publicação da b28 — 30/12/2026
+
+1. A [prévia v0.2.0b28](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b28) foi publicada às 07h55 de Brasília com o commit `453fddefcb7af5dea434a8b69851df49abfd4867`. A branch `codex/audit-profile` avançou por fast-forward até esse commit. A tag anotada `3cc2b81f1a7230871354b9296d1ad255eec4d73e` aponta para ele. O [PR #17](https://github.com/Misael-art/Folego/pull/17) continua aberto. O commit posterior de passagem mantém a versão distribuída no SHA testado.
+2. Na [CI da branch](https://github.com/Misael-art/Folego/actions/runs/52733520475), `./dev test-headless` aprovou 1.799 testes em 39,70 s e `./dev test` aprovou 2.293 em 143,29 s. Dois testes pulados por perfil. A [CI do PR](https://github.com/Misael-art/Folego/actions/runs/52733528880), a [continuidade](https://github.com/Misael-art/Folego/actions/runs/52734701478) e a [tag](https://github.com/Misael-art/Folego/actions/runs/52734786697) passaram. No SHA publicado, 25 verificações aprovadas. CodeRabbit e Sourcery foram pulados.
+3. O artefato do push passou pela conferência do SHA-256. O wheel e o sdist contêm os 234 arquivos da aplicação conferidos com o Git. Os 1.123 arquivos da fonte completa correspondem ao commit. Tamanhos e SHA-256 dos quatro anexos conferidos no rascunho e na prévia pública. Os 15 arquivos de trabalho anterior foram verificados por hash e continuam separados, incluindo a edição local da versão em `pyproject.toml` e `uv.lock`.
+4. Instalação de usuário em `~/.local/share/folego/releases/0.2.0b28/`. Python 3.14.7 e Qt 6.12.0 do ambiente gerenciado, uv offline com o wheel pronto, sem compilação local nem dependências globais. Um job, estimativas de 192 MiB de RAM e 24 MiB em disco para instalar, 270 MiB e 6 MiB para a janela de teste. Havia 9.747 MiB de RAM disponíveis, 218.363 MiB em disco, sem atividade de swap e com ACPI a 55 °C, limites passivo e crítico de 100 e 105 °C. Conferidos os 234 arquivos instalados. A b27 foi conservada. As cópias de retorno ficam em `before/` e `autostart-before.desktop` na pasta da b28, junto de `receipt.json`.
+5. Na janela isolada de 744 × 524 no KDE/Wayland, a navegação com dados sintéticos passou pela Central, Disco, Opções e Auditoria, incluindo pico térmico, fixação, leitura nova, pausa e retomada. A abertura de teste levou 1.484 ms, com pico de atraso observado de 125,9 ms. A ativação reiniciou apenas a interface do Fôlego. Permaneceram as 18 identidades de trabalho e desktop acompanhadas e o processo do monitor de entrada da b27. Menu, área de trabalho, início automático e unit do monitor apontam para a b28. O monitor passará ao novo executável no próximo início normal.
+6. A janela da versão instalada conseguiu abrir um episódio real da própria b28, com cobertura parcial. A queda de frequência reapareceu e a recuperação continua intermitente. Evidência privada em `.scratch/graficos-b28/`. Preservar os registros e verificar a transição do monitor no próximo login. Segue pendente a observação de duas horas em condições normais, com o orçamento original.
+
+## Gráficos do diagnóstico para Linux e KDE — 30/12/2026
+
+1. O [PR #17](https://github.com/Misael-art/Folego/pull/17) continua aberto em `codex/thermal-relief-20261126`. Em `d6a6eb2`, o gravador antecipa a entrada na margem térmica com os limites de armazenamento existentes e no máximo uma antecipação térmica por minuto. Em `29e680b`, o leitor separa as inicializações, cruza a auditoria com a linha do tempo e omite da projeção as amostras sem identidade ou sem informação de qualidade. A interface e a documentação estão em `8a7ea8bf4d1c72fdd69beef9be6f3eb81045e47f`.
+2. A janela abre por Opções → Diagnóstico, Disco → Saúde do host ou pela linha selecionada na Auditoria. A série ao vivo usa a leitura da Central. Fixar o gráfico não pausa o monitoramento. Selecionar um incidente mostra cinco minutos antes e depois dele. A janela indica cobertura parcial e omite valores antigos da APU. Novas entradas do journal são consultadas ao reabrir ou atualizar. Os dados ficam no host.
+3. Reprodução inicial com `./dev test-headless tests/test_host_timeline.py::test_short_thermal_spike_reaches_history_between_pulses`. Perdiam-se duas entradas na margem térmica. O ambiente atingiu a cota de 20 execuções locais. Preservamos os resultados. Com a CPU do Jupiter limitada, os testes completos ficaram no GitHub. Em Python 3.14.7 dos ambientes gerenciados, chamadas diretas isoladas e sequenciais passaram em quatro casos da linha do tempo, cinco de dados, quatro da interface e dois de layout. Qt offscreen e verificação da navegação em janela própria no KDE/Wayland, incluindo as três entradas, pausa e retomada. As verificações de navegação usaram dados sintéticos. Leituras históricas reais apenas para conferência visual, com cobertura parcial em dois boots. Evidência privada em `.scratch/graficos-20261230/`.
+4. Para `8a7ea8b`, a [CI da branch](https://github.com/Misael-art/Folego/actions/runs/52728764488) e a [CI do PR](https://github.com/Misael-art/Folego/actions/runs/52728772025) passaram, incluindo pacote e CLI. No push, `./dev test-headless` aprovou 1.799 casos em 42,69 s e `./dev test` aprovou 2.293 em 107,85 s. Dois testes pulados por perfil. A verificação da prévia Windows também passou na [branch](https://github.com/Misael-art/Folego/actions/runs/52728764529) e no [PR](https://github.com/Misael-art/Folego/actions/runs/52728772053). A nova interface é a aplicação Qt do Linux.
+5. A b27 permanece instalada. Este incremento não alterou o perfil de energia, a ventoinha, o início automático, a branch de continuidade nem a versão distribuída. Os 15 arquivos locais anteriores de acessibilidade e empacotamento continuam separados e conferidos por hash. Ficam para acompanhamento o uso prolongado com a janela aberta em condições normais e a revisão da retenção dos testes locais. A verificação curta não certifica duas horas de uso.
+
+## Distribuição e verificação da b27 — 30/12/2026
+
+1. A [prévia v0.2.0b27](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b27) usa o commit `285661624b14e4779047068410e0d0efd2aff861`. O [push](https://github.com/Misael-art/Folego/actions/runs/52712758487) executou `./dev test-headless` com 1.792 aprovados em 35,24 s e `./dev test` com 2.282 aprovados em 110,28 s. Dois testes pulados por perfil. O [PR #17](https://github.com/Misael-art/Folego/pull/17) continua aberto. Após o fast-forward de `codex/audit-profile` e a tag anotada `3906ab6a8aa39ce47104fe8c2190768c2e453dca`, o mesmo SHA registrou 25 verificações aprovadas. CodeRabbit e Sourcery foram pulados.
+2. Verificação local de baixo custo na raiz registrada. `git diff --check 1299a95..2856616`, revisão das mudanças e conferência por conteúdo dos 15 arquivos com trabalho anterior. No Python gerenciado, chamadas diretas em ambientes descartáveis cobriram 6 casos de frequência, 23 de admissão e recuperação, 7 de sensores, 4 de vídeo e 4 da janela e CLI. Os testes completos ficaram no GitHub devido à limitação contínua do processador.
+3. O artefato do push passou pela conferência de SHA-256. O wheel e o sdist correspondem aos 230 arquivos da aplicação. A fonte compactada do GitHub corresponde aos 1.116 arquivos do commit. Os quatro anexos da publicação conferem por tamanho e SHA-256. Versão anterior e arquivos de retorno preservados. As evidências locais ficaram em `.scratch/release-b27/` com cerca de 26 MiB, separadas dos arquivos distribuídos.
+4. Instalação de usuário em `~/.local/share/folego/releases/0.2.0b27/` com Python 3.14.7 e Qt 6.12.0. Um wheel já construído, uv offline sem compilação e sem instalar dependências globais, um job. Antes da instalação havia 8.672 MiB disponíveis, 218.456 MiB livres em disco, sem atividade de swap, ACPI a 66 °C e limites passivo e crítico de 100 e 105 °C. Estimativas de 192 MiB de RAM e 24 MiB de disco para instalar e 270 MiB de RAM e 6 MiB de disco para a navegação privada. A GUI foi a única unidade reiniciada. Os 17 processos de trabalho e de desktop acompanhados permaneceram. O monitor de entrada conserva o processo b26 e passa à b27 na próxima inicialização normal. Atalhos, autostart, monitor e identidade das unidades conferidos.
+5. `folego disk health --json` confirmou a ausência de driver associado ao controlador de RPM. `folego session capacity --ram-mib 512 --disk-mib 128 --destination . --rechecks 0 --json` devolveu `wait` pelo piso de 400 MHz, sem consultar a raiz de temporários e sem lançar carga. Em janela Wayland isolada, Central → Disco mostrou os dados e o aviso foi testado com destino local. Primeira pintura em 6.062,4 ms, atraso máximo de 890,1 ms, acima da referência de 500 ms. A navegação funcional não certifica o ensaio prolongado.
+6. No monitor instalado, a sequência das 05h40min42s às 05h41min07s foi `floor`, `observing`, `low`. O agente recebeu o pedido de alívio. Às 05h46, `disk timeline --boot-id ID --samples 60 --json` retornou 28 leituras em ordem sem duplicação, com quatro páginas na janela rotativa e cota principal saturada. Das 23 leituras da b27, uma teve timeout inicial de vídeo e 22 trouxeram GPU a 200 MHz e APU entre 2,652 e 3,839 W. A temperatura ACPI variou de 66 a 68 °C e a proteção permaneceu em espera. Os campos incompletos do DRM continuam identificados como parciais.
+7. Próxima validação em uso normal após recuperação física. Conferir a primeira retomada real e a transição do monitor no próximo login. O teste contínuo de duas horas continua pendente com o orçamento original. Preservar o trabalho separado de microfone, as evidências de incidente e os limites de armazenamento.
+
+## Proteção do Jupiter e histórico b27 — 30/12/2026
+
+1. Os P0 estão em `3488638` (piso desde o primeiro boot), `5156185` (admissão), `a0f5200` (telemetria da APU) e `9cdda2c` (tacômetro). Os P1 estão em `c3c92c9` (margens térmicas), `a9c0ecc` (recuperação compartilhada) e `6b58702` (janela rotativa). O aviso da bandeja está em `fee51c2`. O [push](https://github.com/Misael-art/Folego/actions/runs/52712097991) e o [PR](https://github.com/Misael-art/Folego/actions/runs/52712104656) de `b4fe4ae` passaram em dez verificações, com duas revisões externas puladas.
+2. A amostra das 05h30min36s motivou a correção `54570e2`. A segunda maior frequência de oito CPUs evita considerar um pico isolado como recuperação. Consulte o [diagnóstico](ROADMAP-RESILIENCIA-HOST.md) e os [limites da prévia](RELEASE-0.2.0b27.md). A origem da restrição física permanece desconhecida.
+3. O host operava perto de 400 MHz. Mantive builds e suítes completas nos runners do GitHub. No ambiente gerenciado, executei em série funções de teste isoladas de frequência, admissão, vídeo, ventoinha e rotação, com estados privados e sem carga sintética. As alterações anteriores de microfone e as versões locais em 15 arquivos ficam fora dos commits. Não usar o checkout com essas mudanças para criar o pacote.
+
+## Validação e distribuição da b26 — 28 e 29/12/2026
+
+1. O commit de distribuição `3a695d74003c5028cbff72d6b6458ea2b43d39ae` passou nas dez verificações do [push](https://github.com/Misael-art/Folego/actions/runs/52432229525) e do [PR #17](https://github.com/Misael-art/Folego/actions/runs/52432235386). CodeRabbit e Sourcery foram pulados.
+2. O primeiro `./dev check` que obteve reserva no checkout com as alterações locais da b25 parou na etapa sem Qt. Foram 11 falhas nos testes novos de ganho do microfone e uma de prazo no teste de backup (419,82 ms na primeira tentativa e 13,29 ms na repetição para limite de 200 ms). Esse resultado permanece em `.scratch/release-b26/full2.log`. Não incluí a b25 na distribuição nem alterei os limites.
+3. No Deck, a fonte completa extraída para QA privada passou em `./dev check` com os mesmos resultados do GitHub. Foram 1.756 testes sem Qt em 72,17 s e 2.244 com Qt offscreen em 233,38 s, dois pulados por perfil. `git diff --check 8922e3e 3a695d7` conferido no checkout. Python 3.14.7, PySide6 6.12.0, um job offline com `folego session run`, estimativa de 1.750 MiB de RAM e 3.300 MiB em disco. Na admissão havia 7.887 MiB de RAM disponível, 231.136 MiB livres em disco e 58 °C, passivo a 100 °C. Na telemetria a cada 18 s, mínimo de 7.476 MiB e máximo de 78 °C. O checkpoint liberou a etapa gráfica e o launcher avisou sobre paginação e recuperação. Prova em `.scratch/release-b26/clean.log`.
+4. A fonte completa confere com 1.113 arquivos do commit. O wheel e o sdist conferem com os 228 arquivos da aplicação. A instalação usa um ambiente de usuário exclusivo e as dependências Qt gerenciadas.
+5. No KDE/Wayland com monitor externo ligado, o pacote instalado abriu uma janela isolada sem pedir foco. A navegação do painel para a saúde do host mostrou corretamente os 6,5 s após o journal. A primeira pintura ocorreu em 1.398,3 ms e o primeiro pulso em 2.024,7 ms. A abertura real pela bandeja registrou o primeiro pulso em 2.093 ms. São observações pontuais. A tentativa de ativação que encontrou uma consulta em curso parou antes de alterar o início automático. Verificados o processo anterior, o recibo e o backup, a troca reiniciou apenas a interface do Fôlego. O monitor de entrada manteve o PID e as 33 identidades acompanhadas foram preservadas. A b24 e o backup do início automático continuam disponíveis. Conferidos os 228 arquivos instalados contra o wheel.
+6. A b26 salvou seis amostras do incidente em diretório privado. Após conferir o plano de um único boot encerrado, `disk timeline-archive` arquivou 4.193.186 bytes sem perda. Hash e consulta histórica conferidos. A linha do tempo ativa voltou a gravar a cada 15 s com qualidade `ok` e cerca de 4 MiB de margem. A cota segue em atenção. A GPU AMD e a resposta do KWin foram observadas. O diagnóstico de vídeo indica cobertura parcial por falta de estado de conexão no conector Writeback. A saída externa estava conectada e habilitada. As evidências continuam insuficientes para atribuir a origem do travamento.
+7. Avanço por fast-forward da branch `codex/audit-profile` para o commit testado. A tag anotada `c8bd0ab6b124aac6982141ab1d211ae18845a5bf` aponta para esse commit. A [prévia v0.2.0b26](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b26) foi publicada em 29/12 às 00h05 de Brasília. Os quatro anexos conferem em tamanho e SHA-256 no rascunho e após a publicação. Foram 25 verificações aprovadas no total, incluindo [tag](https://github.com/Misael-art/Folego/actions/runs/52437344329) e [branch de continuidade](https://github.com/Misael-art/Folego/actions/runs/52437308798). O PR #17 continua aberto. O commit posterior de passagem mantém a tag no SHA testado.
+8. Próximos passos incluem revisar a cota em uso normal, separar a conclusão das alterações locais de microfone e avaliar a estabilidade por duas horas com o orçamento original. Os arquivos privados de QA da fonte distribuída ficam em `.scratch/q26/.scratch/dev-tests/`. O instalador manteve a versão anterior. Nenhum teste forçou o travamento.
+
+## Resiliência do host e diagnóstico de vídeo b26 — 28/12/2026
+
+1. PR #17 aberto. O diagnóstico do congelamento com perda de sinal no monitor externo e desligamento pelo botão permanece inconclusivo. A amostra das 22h00min45s ficou 6,543 s depois do último evento retido do journal no mesmo boot. Essa diferença não mede a duração do congelamento. A linha do tempo tinha apenas 47 bytes livres na cota interna e operava em contingência.
+2. Começamos pela cota e pela preservação das últimas amostras em 77a220b e df6cb82. A ordem dos eventos e os sinais de vídeo estão em 71e8408 e 510405e. Atribuição de CPU, paginação, medição de concorrência e reavaliação entre lotes estão em 979c0cd e 1722ceb. A coleta retoma após o arquivamento em a256fe1. A abertura escalonada e os tempos da interface estão em acf8147. O último commit de código 7f93e0f exige identidade do boot e recupera a janela mesmo quando restou um JSONL mais antigo. Consulte as [notas da b26](RELEASE-0.2.0b26.md).
+3. O trabalho local anterior da b25 em acessibilidade foi preservado separado. A origem para distribuição é o commit limpo da b26. Os primeiros testes remotos detectaram dez falhas no perfil sem Qt. Após as correções, [push](https://github.com/Misael-art/Folego/actions/runs/52430575121) e [PR](https://github.com/Misael-art/Folego/actions/runs/52430580716) passaram em 09ad5f9, com 1.754 testes sem Qt e 2.242 com Qt, dois pulados por perfil. A validação da regressão de rotação está registrada acima.
+4. No Deck, 107 testes direcionados passaram em 7,78 s com Python 3.14.7 e Qt offscreen. Comando `./dev test tests/test_host_timeline.py tests/test_host_guard.py tests/test_host_audit.py tests/test_display_health.py tests/test_workload_capacity.py tests/test_ui_host_guard.py tests/test_ui_history.py`. Um job lançado por `folego session run`, estimativas de 930 MiB de RAM e 600 MiB em disco. Disponíveis 8.162 MiB, 231.225 MiB em disco e 59 °C com passivo a 100 °C. A checagem integral local foi inicialmente adiada para preservar outro trabalho participante. Provas privadas em `.scratch/release-b26/`.
+5. Manter o monitor de entrada e a sessão de trabalho. Acompanhar a cota, a resposta do KWin e o pulso da interface. Ainda falta um ensaio contínuo de duas horas na b26 segundo o orçamento original. O ensaio da b24 abaixo continua reprovado.
+
+## Release Linux b24 — 27/12/2026
+
+1. Retomada com checkout limpo em `f2269fddf83023155e94ca46be04829f4aa81d47`, mesmo SHA da branch do PR 17. Só o documento de passagem difere do commit de produto `13c1606`. A prévia b23 ficou como rascunho independente. Scripts e provas privadas ficam em `.scratch/release-b24/`.
+2. `bash .scratch/release-b24/wait.sh live ~/.local/share/folego/releases/0.2.0b24/venv/bin/python -I .scratch/release-b24/live.py`. PID instalado 1947156, menu do Plasma identificado por PID e serviço SNI. Ações reais Copiar e Colar enviadas via D-Bus ao menu, recebidas pelo campo Qt descartável em foco com memória própria, texto conferido. Teclado abriu sem roubar foco, sem mudança no hash das regras do KWin e fechou. A área de transferência pessoal continha conteúdo formatado e foi preservada. Prova em live.log.
+3. `bash .scratch/release-b24/wait.sh releasecheck bash .scratch/release-b24/check.sh`. No clipboard offscreen privado, os 16 modelos coincidiram integralmente e o texto Custom de exemplo retornou 123. Instância nativa isolada com saída ativa, abertura em bandeja e entrega via D-Bus. Conferi um modelo, o worker Custom, abertura de Reparo e alfa zero sob os atalhos da mini ao alternar snes-us, ps2 e snes-us. Nenhum reparo ou macro pessoal executado. Provas em releasecheck.log, clipboard1 e native2. Mesmo launcher, 480 MiB RAM e 512 MiB em disco, um job e telemetria de 18 s.
+4. Wheel idêntico ao instalado. Conferi o runtime e o sdist contra o commit de publicação. Gerei nova fonte completa para incluir a passagem, conferi 1108 arquivos e validei SHA256SUMS. Arquivos finais em dist, distintos da fonte anterior em packages. Rascunho b24 499401797 com quatro tamanhos e SHA-256 conferidos contra o GitHub.
+5. Ensaio contínuo da b24 no pacote instalado, unidade transitória folego-qa-b24-endurance.service, início às 06h58, PID 1964408. Comando na raiz `bash .scratch/release-b24/wait.sh soak bash .scratch/release-b24/soak.sh endurance 7200 60`, política original em docs/reviews/2026-10-18/desktop-validation/soak-budget.json. Offscreen, estado privado e coletor sintético. No início, 5580 MiB disponíveis, 241946 MiB livres em disco, 64 °C, passivo a 100 °C. Aos 11,06 s já houve um atraso máximo de 602,2 ms para limite de 500 ms. Não somar execuções nem ocultar o pico. Resultado final abaixo.
+6. Às 08h58, execução concluída em 7200,041 s. **Reprovada em um dos 27 critérios**, o máximo de 602,2 ms já observado nos primeiros 11 s. Um único atraso acima de 500 ms. Percentil 99 até 5 ms. CPU 2,31% de um núcleo, crescimento de pico de RSS 1,26 MiB, 120 trabalhos, 20 cancelamentos, 80 resultados para 80 intenções, 40 manifestos e 140 execuções privadas. Evidências em endurance/report.json e endurance/analysis.json. Próximo diagnóstico sugerido é separar o tempo de construção da janela, primeira pintura e primeiro pulso sem mudar o orçamento. A prévia não certifica estabilidade prolongada nem retomada após repouso.
+7. Dez verificações do SHA passaram, CodeRabbit e Sourcery pulados. [CI do push](https://github.com/Misael-art/Folego/actions/runs/52090120683) e [CI do PR](https://github.com/Misael-art/Folego/actions/runs/52090127599). O guard recusou usar a referência da branch de revisão como origem para outra branch. O envio normal com SHA explícito avançou codex/audit-profile por fast-forward desde 648cc2e. Registrei a autorização da tag no registro Projects e confirmei a tag anotada `4eb841b7e14f672efeedf1e8d6928e06040b0ba1` apontando para o SHA acima. Sem force ou merge.
+8. [Prévia v0.2.0b24](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b24) publicada às 08h59 de Brasília, ID 499401797. Notas com a limitação do ensaio e os [passos de instalação](RELEASE-0.2.0b24.md). Quatro arquivos com tamanho e SHA-256 conferidos no rascunho e após a publicação. O commit documental posterior não altera a tag.
+
+## Atalhos da bandeja — 27/12/2026
+
+1. Pedido de seis atalhos. Menu nativo com Copiar, Colar, Teclado e Reparo na primeira seção. Prompts por categoria e Custom por tipo na segunda. Reparo abre Acessibilidade, sem aplicar efeitos. Teclas e teclado usam o controlador do widget. Personalizações usam a revisão salva e o ID, sem enviar o conteúdo do texto para o menu do Plasma. O editor atualiza a lista e há recarga explícita para alterações externas.
+2. Preparação para QA. Sob .dev/test.lock, verifiquei dono, caminho, término e ausência dos PIDs dos três ensaios anteriores desta sessão. Mudei run-43zvhrqp, run-uoxap6b0 e run-uxs9gibe para .scratch/dev-tests-reviewed/20261227-b23 preservando os inodes 22496446, 23168167 e 23168988. Nenhum descarte. Mantidos os limites do wrapper.
+3. Commit de produto `13c1606bfa6af2883323aebd3db3e5213e5733d8`. Launcher participante, um job, 480 MiB RAM e 512 MiB disco, telemetria a cada 18 s. Adiado por carga concorrente e paginação. Na execução local, `./dev test tests/test_ui_tray.py tests/test_ui_main_window_tabs.py tests/test_ui_custom_prompts.py tests/test_ui_desktop_shortcuts.py` passou 91 testes em 18,14 s (run-yhsczy1a).
+4. Artefatos privados em .scratch/release-b24, build offline, verificação de 1108 arquivos da fonte e conteúdo do runtime com Git. SHA-256 do wheel `956572881aa034d121b2d2dcc75e126e0ab8ff49497808231f9df28dcb73683f`. Python 3.14.7 e Qt 6.12 gerenciado por .dev. Em sessão Plasma Wayland com saída ativa, inicialização em bandeja em HOME isolado, eventos do menu D-Bus do processo de teste, verificação da seleção de modelo e texto, entrada em Acessibilidade. Instrumentei o destino das teclas, teclado e área de transferência sem enviar a aplicações reais. Evidência em package.log e native1/tray-quick.png.
+5. Ativa às 06h45 no PID 1947156, zero reinícios, PID do monitor de entrada e 41 identidades preservados. A mini estava ativa antes da atualização e continuou visível. Conferi as seis ações no menu exportado pelo PID instalado (sni.log) e as três entradas de inicialização. Recibo e backup sob ~/.local/share/folego/releases/0.2.0b24. Seguir a revalidação de reversão descrita abaixo.
+6. O PR 17 passa a incluir os atalhos. Antes da atualização da branch, o SHA da b23 tinha três sucessos, sete jobs na fila e duas revisões puladas. O workflow cancela execuções substituídas. A b23 segue em rascunho, não confundir os checks dos dois SHAs nem publicar por conta do avanço da branch. Conferir os checks do incremento no PR antes de qualquer publicação.
+
+## Mini e somente bandeja — 27/12/2026
+
+1. O PR 17 em `fc69fe8` teve dez checks aprovados e dois pulados. A unidade b22 iniciou em 26/12 às 23h20 após liberação do launcher. Resultado em `.scratch/release-b22/endurance/analysis.json`. **Reprovado** em um critério. Em 7200,057 s, Qt offscreen, coletor sintético, 120 trabalhos e 20 cancelamentos concluídos, 80 resultados para 80 intenções, CPU 2,27% de um núcleo, crescimento de pico de RSS 1,17 MiB, p99 até 5 ms, um atraso de 596,1 ms para limite de 500 ms. Esse pico já aparecia na amostra de 10,49 s. O relógio inclui a criação da janela antes do primeiro pulso. Não há evidência suficiente para atribuir a causa a um componente. Não excluir inicialização nem ampliar o limite.
+2. O usuário mostrou o fundo opaco sob a mini e pediu uso apenas pela bandeja. Na b23 a faixa de atalhos da mini preserva apenas os fundos dos controles. A escolha imediata está nos três menus. A preferência de abertura é opcional. A falta de bandeja ao selecionar preserva a Central. Versão anterior preservada e sem novas permissões de automação.
+3. `fd8e1ca` enviado à branch de revisão. Em `run-uoxap6b0`, 157 testes passaram e um falhou pela lista antiga de opções. O log também mostrou callbacks de controladores já destruídos. O commit `921f9536bd9d3698dc5ec8adac986ce6763a1c04` ajustou a expectativa exata e vinculou os timers ao ciclo da Central. No launcher com 480 MiB de RAM e 512 MiB de disco, um job e telemetria a cada 18 s, `./dev test tests/test_ui_compact.py tests/test_ui_main_window_tabs.py tests/test_ui_tray.py tests/test_ui_console_themes.py` passou 158 em 78,88 s sem RuntimeError (`run-uxs9gibe`). Os 20 espaços de QA precisam de revisão antes de outra suíte. Não descartar históricos.
+4. Artefatos locais em `.scratch/release-b23/packages`, build offline com uv gerenciado e Python 3.14.7. `package.log` e `package-proof.json` identificam a origem local (actions_run 0), SHA-256 do wheel `524aed1c7c6c77e0a8936b7f502eda452a57c2f85249effc2a0e4811398e935a`. Comparei 226 arquivos de runtime com o Git, o sdist e os 1108 arquivos da fonte completa. O pacote instalado usa Qt 6.12 do ambiente .dev, que deve ser preservado.
+5. No Plasma Wayland com saída ativa, a janela privada do pacote instalado confirmou alfa zero no espaço sob a mini e retorno por StatusNotifierItem após uso exclusivo da bandeja desde mini, barra e Central. KWin sem janela nesses três casos. Encaixes, pausa e expiração conferidos. Capturas em `native1/` sob a pasta privada da b23. Dados sintéticos.
+6. Ativação às 06h11. A GUI passou de 1313345 para 1902472, com as 40 identidades observadas preservadas, inclusive o monitor de entrada. Menu, desktop e autostart apontam para b23. Cópia anterior e receipt.json em `~/.local/share/folego/releases/0.2.0b23/`. Para reverter, seguir a revalidação da b22 descrita abaixo. Uma consulta GetProperty do menu expirou sem efeito. GetLayout confirmou o item Somente bandeja do PID instalado. Acionei esse item uma vez e confirmei ícone ativo, nenhuma janela e zero reinícios às 06h12. Preferência de abertura preservada.
+7. [PR 17](https://github.com/Misael-art/Folego/pull/17) atualizado. Rascunho GitHub 499366710 para `v0.2.0b23`, target `921f9536bd9d3698dc5ec8adac986ce6763a1c04`, com quatro tamanhos e hashes conferidos. Às 06h18, dez jobs do GitHub ainda em fila e dois checks pulados. [CI do push](https://github.com/Misael-art/Folego/actions/runs/52085828318) e [CI do PR](https://github.com/Misael-art/Folego/actions/runs/52085830816). Não criar outro rascunho. Não mover a tag b22. A prova extra de abertura direta no compositor e alternância claro/escuro foi adiada duas vezes por concorrência e depois DP-1 entrou em repouso. Abertura na bandeja testada offscreen. Com saída ativa e capacidade, usar `bash .scratch/release-b23/wait.sh start3 ~/.local/share/folego/releases/0.2.0b23/venv/bin/python -I .scratch/release-b23/start.py light native`. Não despertar a sessão para QA.
+8. Retomada da publicação após confirmar gates do SHA acima e os hashes no rascunho. Conferir referências e autorização no registro Projects, avançar a continuidade por fast-forward, criar tag anotada no SHA validado, conferir o destino remoto e publicar o rascunho como prévia. Comparar os hashes publicados com SHA256SUMS. Não usar o HEAD de documentação como alvo. Nenhum merge.
+
+## Prévia Linux 0.2.0b22 — 26/12/2026
+
+1. O usuário autorizou instalação, execução, validações, commit e release. Base instalada da GUI b21+entrada.e2a2e0c085. Preservar a unidade de entrada b21+historico.3ed27db00a e as opções do usuário. Não mesclar o PR.
+2. Versão, lockfile, guia de instalação e notas em `6a2a507a0d66016e062a17633f28b3905e3f9bf1`. O hook recusou o nome abreviado HEAD. O push com as referências completas cadastradas foi aceito e conferido na branch do PR 17.
+3. Pacote da execução [52040658087](https://github.com/Misael-art/Folego/actions/runs/52040658087), artefato 17947921951, ZIP conferido por SHA-256 `3f81f54cc71d2c7affe847dc9a5fdfe729c2a4d39e475c02786d2c39805229ad`. Recibos privados e scripts de preparação em .scratch/release-b22. A carga usa o launcher headless com o XDG de estado do host, um job, estimativa de 480 MiB de RAM e 512 MiB de disco. Primeira tentativa adiada pela suíte concorrente.
+4. Rejeitei o pacote de 6a2a507 antes da instalação. Ambos os jobs gráficos do CI encontraram uma segunda consulta de geometria para leituras iguais. As duas tentativas seguintes do launcher aguardaram paginação e outra suíte. Ajustei a altura no evento de layout e separei o fim da animação da gaveta de uma troca de tela. Nenhuma asserção do teste original mudou. Correção `648cc2e`. Para reservar espaço no limite de QA, conferi os recibos de três execuções finalizadas e superadas do lote anterior e preservei as árvores completas sob trava, mesmo dispositivo e inodes, atualizando os caminhos no registro da interface.
+5. A [execução corrigida](https://github.com/Misael-art/Folego/actions/runs/52041267128) passou pacote, CLI, suíte headless e Qt. O [PR 17](https://github.com/Misael-art/Folego/pull/17) exibiu dez sucessos e duas revisões puladas no SHA `648cc2e2f21cf2cb727e037172c0da5b6152811d`. Artefato 17947219791 conferido com SHA-256 `7dfb21f470395d306b79fe8fc2ce4e4e97eb301737342f6bcc09afa36eabf024`.
+6. O launcher adiou o recorte local por paginação e concorrência. Quando autorizou a carga, comparei 226 arquivos de execução no wheel e as fontes do sdist com o commit, além dos 1107 arquivos da fonte completa. SHA-256 do wheel `5a23c60f46c1062a3d697e038bb061e66688fd091b443c738438ff3c8dea4d3d`. Instalação offline em `~/.local/share/folego/releases/0.2.0b22`, venv próprio com Python 3.14.7 e vínculos ao Qt 6.12.0 gerenciado em .dev. Manter esse ambiente. `./dev test tests/test_ui_compact.py tests/test_ui_main_window_tabs.py tests/test_ui_console_themes.py` passou 138 testes em 78,08 s (run-43zvhrqp).
+7. Primeira ativação revertida por um auxiliar ainda em execução na checagem após dois segundos. Conferi a identidade da GUI restaurada e o hash da entrada anterior. Segunda ativação com espera limitada pelo término dos auxiliares e validação da mesma identidade. Ativa às 23h08 de 26/12, PID 1313345, zero reinícios, mini 625 × 46 observado no KWin. Atalhos de sessão, menu e desktop apontam para b22. Monitor de entrada mantido no PID 410082. Recibos receipt-attempt1.json, receipt.json e cópias autostart-before*.desktop na nova versão. Para reverter, validar a unit e os processos atuais, conferir se a entrada gerenciada não teve alterações e restaurar a entrada comprovada antes de recarregar somente a GUI.
+8. Avancei codex/audit-profile de 062dfc5 até 648cc2e por fast-forward. Tag anotada `4cf04bdc279d4ef731f4eea8d114ccd23c4e192b` autorizada para esse SHA no registro de Projects. [Prévia v0.2.0b22](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b22) publicada às 23h09, ID 499082342. Os tamanhos e SHA-256 dos quatro arquivos conferem no rascunho e após a publicação. Nenhum merge.
+9. O SHA de passagem `408e927` recebeu dez sucessos e dois checks pulados no PR 17. No pacote instalado, a janela isolada com dados sintéticos (Python 3.14.7, Qt 6.12, Wayland, DP-1 ativo em 2560×1080) passou por Central, compacto, mini, laterais, topo, pausa, retomada, expiração e restauração pela bandeja e pela barra. Evidência privada em `.scratch/release-b22/probe.log` e `native1/`.
+10. Ensaio isolado de 25,046 s com três trabalhos concluídos. Antes de 120 s faltava a contagem inicial de widgets e o analisador falhou com KeyError. Corrigi a ferramenta para registrar crescimento desconhecido e reprovar a medição. Reanálise com a política original em `trial/analysis.json` recusada por duração, aquecimento, CPU, tendência de RAM, widgets, pico de atraso (636 ms) e escrita. Não somar à prova longa.
+11. A pedido do usuário, movi a janela instalada pelo centro da alça com mouse temporário uinput. Primeiro movimento confirmado, mas a comparação textual de 624,9999999999998 com 625 interrompeu a prova. Repetição comparando pixels lógicos no KWin em `drag2.log` confirmou (1573,323) → (1476,383) → (1668,264), a um pixel por eixo da origem (1669,263). Mesma janela de 625×46 sem abrir outra janela do Fôlego. Mouse virtual removido. Não certifica hardware físico nem retomada com a tela desligada.
+12. Às 23h16 enfileirei a unidade temporária `folego-qa-b22-endurance.service` atrás de outra suíte. Comando privado na raiz do projeto `bash .scratch/release-b22/wait.sh soak bash .scratch/release-b22/soak.sh endurance 7200 60`. Consultar a unidade com systemctl --user e conferir `soak-host.log`, `soak.log`, `endurance/report.json` e `endurance/analysis.json` sob `.scratch/release-b22/`. Não duplicar a carga. Aceite exige execução contínua completa e análise aprovada com `docs/reviews/2026-10-18/desktop-validation/soak-budget.json`.
+
+## Interface validada localmente — 26/12/2026
+
+Código `db74125` e `3ea2348`. O `./dev check` passou nos dois perfis e o KWin confirmou o fluxo com DP-1 ativo. A instalação e a publicação posteriores estão registradas acima. [Etapas, evidências e limites](INTERFACE-2026-12-26.md).
+
+## Espera automática por concorrência — 26/12/2026
+
+Código `7849e9f6e15992480a3b500378fe2b729a768a2c` no
+[PR 17](https://github.com/Misael-art/Folego/pull/17). Nesse SHA, dez verificações passaram
+e duas revisões foram puladas.
+
+Substitui o padrão da seção anterior sobre admissão. Em 199 sessões
+concluídas, 82 duraram mais de um minuto e o percentil 95 foi de 269 s.
+Sem a opção `--rechecks`, a concorrência na primeira medição ativa até
+15 pausas de 20 s fora da trava. Até três dessas pausas podem absorver
+pressão transitória após a liberação. As opções explícitas continuam
+válidas. Sem espera automática pela própria sessão, fontes incertas ou
+limites de temporários que exijam revisão. A espera não cria fila durável
+nem garante a ordem de início.
+
+No Jupiter, KDE, Btrfs com 241 GiB livres e limite passivo de 100 °C,
+usei a CLI editável `.dev/venv-headless/bin/folego` com o mesmo estado
+da sessão do KDE, um job de cada vez. As duas compilações passaram por
+`session capacity` e `session run` sem `--rechecks`, com a mesma estimativa
+na consulta e no lançamento. Nenhum perfil foi reconfigurado.
+
+- SteamZero, 512/160 MiB, 6042 MiB disponíveis, pico recente de 80 °C.
+  Após nove pausas, `.venv/bin/python -m compileall -q -j 1 src/steamzero`
+  produziu bytecode para os 368 módulos em cache privado, 11 MiB.
+  Sem wheel, instalação ou publicação.
+- RetroDevStudio, 1680/500 MiB, 6033 MiB disponíveis, pico recente de
+  80 °C. Com o PATH do atalho, ambiente READY. A execução de
+  `bash scripts/new-host.sh --run npm run build -- --outDir DESTINO`
+  passou com o aviso de tamanho do Vite. Duas entradas HTML verificadas,
+  3,4 MiB em área privada. Recibo na sessão
+  `2026-12-27T01-18-05-574Z-1235441` do projeto. O build nativo de desenvolvimento
+  (2800/6000 MiB) continuou aguardando. Após a suíte, a leitura encontrou
+  6228 dos 6896 MiB necessários e uma página de swap lida. Próxima prova
+  quando houver margem, pelo atalho de desenvolvimento do projeto.
+
+Após 13 pausas automáticas, a execução com 450/80 MiB, Python 3.14.7,
+6148 MiB disponíveis e pico recente de 81 °C passou 158 testes em 9,99 s
+no `run-r9k2l8bu`. Comando `./dev test-headless tests/test_{workload_capacity,job_layout,runtime_protection,host_audit,cli_sessions,session_resilience,accessibility}.py`.
+QA anterior superado `run-xjxeefun` preservado sob trava em
+`.scratch/dev-tests-reviewed/20261226-admission`. A execução local de
+`./dev check` da frente de interface, com mudanças locais fora do commit,
+registrou 1742 aprovados e dois pulados no headless. No Qt, 2222 passaram,
+dois foram pulados e três falharam em tema, histórico de /tmp e título da
+janela. Preservar a edição de interface e seu acompanhamento separado.
+
+## Início de tarefas no SteamZero e RetroDevStudio — 26/12/2026
+
+Código `27c94f930931b5ae8a750027ff910d5366dcab04` confirmado em
+[PR 17](https://github.com/Misael-art/Folego/pull/17), incluindo os seis
+commits locais anteriores de temporários e verificação de referências.
+Na conferência desse SHA, oito checks passaram, os dois de Qt offscreen
+estavam em andamento e duas revisões foram puladas. A etapa privilegiada
+do monitor continua pendente.
+
+Nos registros de capacidade da sessão examinada do SteamZero, 21 esperas
+somente por swap, 11 delas por uma ou duas páginas, além de recusas por
+RAM e concorrência. Na amostra de 40 consultas do RetroDevStudio, sete
+esperas só por paginação e 16 com sessão ocupada. A CLI agora confirma
+uma leitura isolada de até 1 MiB com mais dois segundos sem paginação e
+nova medição de todas as condições. Em `session capacity` e `session run`,
+a opção `--rechecks 3` permite até três pausas de 20 s sem segurar a
+trava, antes do primeiro efeito. Detalhes e limites no [README](../README.md).
+
+Com 16/16 cadastros no KDE, um TMPDIR de sessão novo deixou de exigir
+outro registro. A operação usou a raiz padrão privada já migrada e manteve
+os 16 registros. O script do RetroDevStudio exige `grep -qx ready`, validado
+com 1820/245 MiB. Três tarefas do próprio projeto terminaram com código
+zero durante a verificação. A abertura com recompilação de 2800/6000 MiB
+exige 6896 MiB disponíveis e continuou aguardando RAM. A consulta do SteamZero
+com 1536/512 MiB passou com margem. Ambos também detectaram outro pytest.
+O perfil XDG privado do SteamZero tem reserva separada e não vê a janela
+térmica do KDE. Para exclusividade entre perfis, os participantes precisam
+usar o mesmo estado do host. Nenhum perfil ou projeto externo alterado.
+
+Jupiter, KDE, Python gerenciado 3.14.7, 6391 MiB disponíveis na admissão,
+241 GiB livres em disco, trip passivo de 100 °C, pico recente de 79 °C,
+sem paginação na medição final. Um job com TMPDIR privado em disco e
+`.dev/venv-headless/bin/folego session capacity` seguido de `session run`,
+ambos com `--rechecks 3 --ram-mib 450 --disk-mib 80 --destination "$PWD"`.
+Após três pausas pela suíte concorrente, `./dev test-headless tests/test_{workload_capacity,job_layout,runtime_protection,host_audit,cli_sessions,session_resilience,accessibility}.py`
+passou 149 testes em 9,11 s no `run-azbkrj1x`. Cinco resultados superados
+preservados em `.scratch/dev-tests-reviewed/20261226-admission` sob trava,
+mesmo dispositivo e inodes conferidos. Sem suíte integral, builds externos
+ou reinício da interface e do monitor. A CLI editável já usa a correção.
+Conferir CI e a admissão da recompilação quando houver margem.
+
+## Monitor e prova de referências — 26/12/2026
+
+`3ed27db00aae1f1041e6b28891fad7af7ff5875a` instalado offline no Deck
+como `0.2.0b21+historico.3ed27db00a` para o monitor, 225 arquivos do
+wheel conferidos, Python 3.14.7 e Qt 6.12.0. O instalador recusou o destino
+XDG privado do Codex. O arquivo criado e não carregado ficou guardado com
+o recibo. A unidade gerenciada da sessão KDE foi atualizada após conferir
+o caminho efetivo, a versão anterior e a ausência de filhos. Monitor ativo
+com PID 410082, perfil Steam, NRestarts 0. GUI anterior preservada, sem
+reiniciar a sessão. A sincronização da GUI pode regravar a unidade, conferir
+ExecStart no próximo login. Preimagem em `monitor-before.service` e operação
+em `monitor-receipt.json` na pasta da nova versão em ~/.local/share/folego/releases.
+
+Oito processos do UID recusaram a leitura. Na área encerrada, 718 dos
+1.024 recibos passaram na triagem antes da prova de referências. A recusa
+foi confirmada na versão instalada. Nenhuma exclusão comprovada no host.
+A etapa privilegiada está **pendente**. O ambiente do agente tem
+NoNewPrivs=1. Após revisão e aprovação administrativa no terminal KDE,
+usar [o procedimento do verificador](../packaging/job-references/README.md)
+com o build já verificado em `.scratch/references-build`. Nenhuma mudança
+em Yama, nenhuma capacidade atribuída ao Python. Validar o socket e o
+campo cleanup da raiz ~/.local/share/folego/job-tmp ao longo de pelo menos
+uma volta da manutenção. São 16 raízes e duas áreas nessa raiz. Quando
+iniciado pelo Codex, o diretório de estado XDG pode diferir do KDE.
+
+Comandos em série pelo launcher gerenciado, estimativas 500/100 MiB e
+750/120 MiB para o pacote. Build C com -Werror, teste sintético, verificação
+das units de staging e `./dev test-headless tests/test_{job_layout,accessibility,cli_sessions,runtime_protection,workload_capacity,session_resilience}.py`
+passaram, 120 testes em 8,98 s no run-j9y4ni81. Pacote a 58 °C com trip de
+105 °C, 7,4 GiB disponíveis, 242 GiB livres e sem paginação na amostra.
+Sem suíte integral ou prova privilegiada. QA superado run-ceavwsp7 preservado
+em .scratch/dev-tests-reviewed/20261226-history. Push recusado sem credencial
+HTTPS. Remoto ainda em 5536211, CI pendente. Bundle local em
+`.scratch/references-20261226.bundle` depende de 5536211.
+
+## Automanutenção do histórico — 26/12/2026
+
+`8c2681e91edfa8213ed1bb79a3de21dde5e7a900` substitui o teto de histórico
+da seção anterior de rotação. Quatro áreas continuam sendo o limite para
+pendências simultâneas. Áreas encerradas saem da janela com um resumo das
+identidades Btrfs. O launcher gerenciado e o código do monitor usam coleta
+de até 16 recibos vazios por lote, com sete dias de retenção mínima,
+duas consultas de consumidores, intenção e revalidação. Ver README.
+No Deck a leitura de /proc é parcial, então nenhum dos 1.024 recibos
+originais foi apagado. Hash agregado idêntico e capacidade final ready.
+O monitor instalado continua na versão anterior. Atualizá-lo pelo fluxo
+de instalação após os gates. Não reiniciamos a supervisão de entrada.
+
+Python 3.14.7, Jupiter Btrfs, 7,4 GiB disponíveis, 242 GiB livres,
+65 °C com trip de 105 °C, sem paginação na amostra após o build concorrente.
+`.dev/venv-headless/bin/folego session run --ram-mib 400 --disk-mib 80 --destination "$PWD" -- ./dev test-headless tests/test_{job_layout,workload_capacity,runtime_protection,session_resilience,cli_sessions,accessibility}.py`
+passou 114 testes em 8,32 s em `run-zxk5wiw1`. Efeitos de remoção somente
+em árvores descartáveis. O teste de 12 ciclos usa capacidade reduzida.
+Sem suíte integral. Após o limite de 20 áreas, três execuções próprias
+superadas foram preservadas em `.scratch/dev-tests-reviewed/20261226-history`.
+Diff e hook passaram. Push recusado por ausência de autenticação HTTPS.
+Remoto ainda em 5536211 no PR 17, sem CI do novo código. Publicar e
+conferir os checks após autenticação. Bundle local verificado em
+`.scratch/history-20261226.bundle` a partir de 5536211.
+
+## Rotação de temporários no Deck — 26/12/2026
+
+Código em `41c4f58c5254306b2d976a035dc834222673ba0d`. A raiz padrão
+Btrfs chegou a 1.024 recibos, 1.016 concluídos e oito de boots anteriores.
+A leitura de consumidores em /proc foi recusada. Mantivemos a proteção
+contra mover árvores sem prova e reutilizamos a migração com intenção,
+trava e validação de identidade. Em raízes já migradas, a consulta é
+somente leitura e o lançamento abre outra área ao lotar, até quatro áreas
+de 1.024 por raiz. As vagas ativas ou incertas são contadas entre áreas.
+O teto final exige revisão. Em caso de intenção interrompida, retomar com
+`jobs migrate --root CAMINHO --confirmar`. Usar o launcher atualizado.
+
+No Jupiter, Python 3.14.7, 7,4 GiB disponíveis, 242 GiB livres, 59 °C
+com trip de 105 °C, sem paginação na amostra. Um job via
+`.dev/venv-headless/bin/folego session run --ram-mib 400 --disk-mib 80 --destination "$PWD" -- ./dev test-headless tests/test_{job_layout,workload_capacity,runtime_protection,session_resilience,cli_sessions}.py`
+passou 61 testes. A consulta de capacidade passou de wait para ready.
+Após o lançamento, duas áreas, um recibo novo e zero ativos. SHA-256
+agregado dos caminhos e hashes dos 1.024 recibos anteriores idêntico.
+Sem suíte integral ou atualização do pacote gráfico.
+
+PR 17 aberto em 5536211, dez checks passaram e dois foram pulados.
+Push bloqueado por falta de autenticação HTTPS/gh nesta sessão.
+Próximo passo é publicar os commits e conferir CI após autenticação.
+
+## Interface atualizada no Deck — 16/12/2026
+
+- Ativada a versão local `0.2.0b21+entrada.e2a2e0c085` do commit
+  `e2a2e0c085ecef3dd1518f6b8cc7d891734c4136` no [PR 17](https://github.com/Misael-art/Folego/pull/17).
+  Nesse SHA passaram pacote, núcleo, CLI, Qt e Windows nos dois fluxos.
+  O teste e a prova Wayland de saúde do host agora consultam a seção visível
+  de Disco. O teste anterior ainda usava o atributo removido. Passaram 19
+  testes em `./dev test tests/test_ui_host_guard.py tests/test_ui_layout.py`
+  no `run-pw2nv3c4`. Python 3.14.7 e Qt 6.12.0. Build offline, um job,
+  launcher com 750 MiB de RAM e 120 MiB de disco, 223 arquivos conferidos.
+- Só a interface foi reiniciada. As 58 identidades acompanhadas na troca
+  foram preservadas. Monitor ativo sem reinício, mesmo PID, início e hash de
+  unit. A sincronização da GUI pode regravar a unit gerenciada. O procedimento
+  confere a identidade e repõe a definição anterior se for a gerada pelo
+  pacote novo. Menu, área de trabalho e autostart verificados. Para reversão,
+  conferir `receipt.json` e os três `*-before.desktop` na pasta da versão em
+  `~/.local/share/folego/releases/`. Preservar a versão anterior b21+agentes
+  e a unit do monitor. Evidência local em `.scratch/input-e2a2e0c085/`.
+- Em Wayland, o teclado instalado enviou a sequência esperada de três letras
+  ao campo descartável, com posição e foco confirmados e a regra existente.
+  O KWin informou modo automático, ativo e invisível. A prova de abertura
+  nativa foi adiada para preservar o cliente ativo. Falta toque físico.
+- A captura Pulse pediu a fonte física e foi roteada para mic-biglinux.
+  Em blocos de 8 s houve silêncio digital após o segundo bloco. Em duas
+  repetições de 5 s houve sinal até o final. No PipeWire direto, cinco blocos
+  de 48 mil amostras por canal em cada fonte. Dois canais físicos e Echo com
+  sinal contínuo. Saída BigLinux perto de −100 dBFS no ensaio direto.
+  Sem gravações salvas nem fala controlada. Ganhos preservados em 85%, 88% e
+  100%. Próximo teste com fala contínua no aplicativo deve comparar a rota
+  efetiva com a solicitada. Não atribuir o corte ao ganho sem essa evidência.
+
+## Entrada e microfone no Jupiter — 16/12/2026
+
+Código `6e76299c82d1d1f4418f79a40b02db59ba67899a` confirmado no
+[PR 17](https://github.com/Misael-art/Folego/pull/17), incluindo a correção
+de Opções em `71cd96e` e os três commits locais de interface anteriores.
+Na consulta desse SHA, Windows, Qt e CLI estavam em andamento, havia jobs
+em fila e o Sourcery foi pulado. Sem merge ou publicação de versão.
+
+- KWin 6.8.2 em Wayland, modo 1, provedor disponível e tela de toque
+  enumerada. A janela do widget chegou a deter o foco. O teste de abertura
+  reproduziu erro de inventário em desktop-placement antes do posicionamento.
+  O script privado agora dura só durante a operação. A lista Order do KWin
+  é preservada. Sem ydotool e ydotoold neste host, a entrada privada usa
+  uinput com confirmação do KWin. Nenhum dispositivo físico capturado.
+- Na sessão real, o campo Qt descartável manteve o foco e recebeu a tecla A
+  minúscula pelo botão do teclado do Fôlego a 135%. A prova final leu a regra
+  existente, vetou gravações e simulou apenas a recarga da configuração.
+  Um ensaio intermediário bloqueou o próprio D-Bus no adaptador de teste.
+  Evidência local em `.scratch/qa-keyboard.py`. Faltam toque físico, painel
+  nativo, Codex e barra do navegador. Ver [Acessibilidade](ACESSIBILIDADE.md).
+- A fonte física padrão estava em 85%, Echo em 88% e mic-biglinux em 100%.
+  O filtro de voz estava configurado e o histórico mostrava ciclos do AEC.
+  Sem gravação ou prova causal do corte. O cartão Microfone pode oferecer
+  ajuste manual do Echo para 85% com confirmação, diário e releitura. Ganhos
+  atuais preservados. Testar frase longa pela entrada do aplicativo. Não se
+  ampliaram os efeitos do monitor automático.
+- Python 3.14.7, Qt offscreen, launcher participante com um job, até 750 MiB
+  de RAM e 120 MiB de disco estimados, reserva de 4 GiB e 10 GiB. Temperatura
+  observada até 79 °C, limite preventivo 90 °C. Houve paginação e adiamentos.
+  Cinco execuções aprovadas e superadas foram preservadas no mesmo volume
+  em `.scratch/dev-tests-reviewed/20261216-input`.
+- `./dev test` em acessibilidade, áudio, perfis, mapa, teclado, atalhos,
+  regras do KWin, janela, opções, layout, auditoria, Central e compacto.
+  A primeira falha em Opções após 264 aprovações revelou a importação ausente
+  de QLayout. No lote ampliado `run-wweovdhb`, 404 aprovações e uma falha
+  por chamada de método inexistente no teste. Corrigida a chamada para
+  `jump_to`, sem retirar as verificações. `./dev test tests/test_ui_layout.py`
+  passou os 10 testes no `run-399ychfx`. `git diff --check` passou.
+- Ativação posterior autorizada e registrada acima.
+
+## Navegação, Opções, Auditoria e Disco — 15/12/2026
+
+- A barra lateral destaca a aba ativa e mantém a explicação de itens
+  bloqueados pelo Modo Auditor. O aviso abre Opções diretamente em Diagnóstico.
+- Opções reúne as preferências em Aparência, Sessão, Agentes, Energia e
+  Diagnóstico. Cada seção tem sua própria rolagem.
+- Auditoria oferece espaço ajustável entre a linha do tempo e os detalhes do
+  registro. Disco organiza saúde do host, análise e quarentena em seções
+  próprias. Os atalhos da Central abrem a seção correspondente.
+- A sintaxe Python e `git diff --check` passaram no Deck. O launcher adiou o
+  lote de interface e o lote de dois testes focados por falta de reserva de RAM
+  após o pico estimado e paginação ativa. Ficam pendentes os testes de
+  geometria, navegação, Modo Auditor e Disco, seguidos de inspeção em
+  KDE/Wayland. A validação anterior da Central consta abaixo.
+- O remoto do PR #17 segue em `5a20c4919f2ca4d7e031c6f4fafb295dbda56798`.
+  A publicação depende de uma sessão GitHub com acesso de escrita. Consumo por
+  agente segue como próximo assunto após a verificação deste lote.
+
+## Refinamento visual da Central — 15/12/2026
+
+Código `4667c51ad43580e059ce9f502b21457871bb343c` na branch
+`codex/thermal-relief-20261126` do [PR 17](https://github.com/Misael-art/Folego/pull/17).
+
+- A Central mostra sensor, leitura e limite térmico junto à ação **Ver processos
+  ativos**. A recomendação usa o mesmo texto do relatório de saúde. A ação
+  navega para Desempenho. A barra de cada cartão acompanha a gravidade, e o
+  medidor de folga usa a cor de destaque do tema.
+- O mini e o compacto compartilham o aviso térmico ou de bateria. Pausa, erro
+  de coleta e amostra antiga têm estados próprios. A Central retira as
+  sugestões quando a amostra perde a validade.
+- O lote de `./dev test` cobriu Central, janela principal, layout, mini,
+  compacto e temas em Qt offscreen. Resultado de 173 testes aprovados e
+  dois fora do filtro, em 99,31 s, no Python 3.14.7. Log em
+  `.scratch/dev-tests-reviewed/20261215-central.xuiaV5Qz/run-06tds1mb/pytest.log`.
+  A suíte integral do projeto
+  ficou pendente. O launcher sinalizou paginação ativa durante a admissão.
+- Em KDE/Wayland no Jupiter, Qt 6.12.0 e escala de 135%, o KWin ajustou a
+  janela pedida de 800 × 600 para 800 × 553. Com amostras simuladas, o botão
+  ficou visível, abriu Desempenho com clique simulado e foi desabilitado na
+  leitura antiga. A captura da barra confirmou normal, atenção, crítico e
+  retorno a normal. Capturas em `.scratch/central-visual.6towhYBU/`.
+  Os testes offscreen também cobriram a geometria solicitada de 800 × 600.
+- A próxima etapa do refinamento visual abrange navegação, Opções, Auditoria
+  e Disco. Consumo por agente fica para o lote seguinte.
+
+## Consumo por agente no Fôlego — 14/12/2026
+
+Código `f995178699bb6db45a04c21204b77306e0c78173` confirmado no
+[PR 17](https://github.com/Misael-art/Folego/pull/17). Na consulta do SHA de código, dois checks passaram,
+dois estavam em execução, seis na fila e dois opcionais foram pulados.
+Sem merge ou nova release. Checkout Folego sem escopo próprio do ai-memory.
+Continuidade neste arquivo. RTK ausente no PATH.
+
+- No mini, **Codex** ou **Web** → **Consumo por agente**. O menu **Contas e
+  cotas de IA** também abre a comparação. Cada tabela respeita a conta
+  selecionada no inventário existente. A leitura local em segundo plano usa
+  índice SQLite e eventos `token_count`. Não reler históricos inteiros ou
+  usar o título bruto da primeira mensagem. Ver limites e tarifas no README.
+- `cached_input_tokens` já integra a entrada. A saída já inclui raciocínio.
+  O túnel 6.2.2 pode emitir estimativas sem cache discriminado, que aparecem
+  com zero no registro. Nesse caso, usar faixa com a entrada inteira em cache
+  ou toda nova. Excluir da soma as rotas divergentes do perfil.
+  A parcela compara apenas linhas precificadas sem faixas da mesma tabela.
+  O saldo do plano não informa o débito exato de cada conversa.
+- Jupiter, Linux, Python 3.14.7, Qt 6.12.0. Execuções sequenciais com o
+  launcher participante do Fôlego, reserva de 460 MiB de RAM e 180 MiB de disco
+  para cada operação. Adiados os lotes durante paginação e cargas concorrentes.
+  Registro de raízes cheio, reutilizada a raiz do projeto em
+  `.dev/runtime/general/folego-jobs`. Três execuções antigas aprovadas e
+  superadas, sem consumidores ou locks ativos, preservadas por movimentação
+  para `.scratch/dev-tests-reviewed/20261214-agents`.
+- `./dev test-headless tests/test_agent_usage.py tests/test_ai_accounts.py tests/test_ai_sessions.py`
+  com 77 aprovados em 0,67 s (`run-fpuigy0o`).
+  `./dev test tests/test_ui_agent_usage.py tests/test_ui_ai_account_panel.py tests/test_ui_mini_ai_strip.py tests/test_ui_compact.py tests/test_ui_ai_quota_rings.py tests/test_agent_usage.py`
+  com 89 aprovados em 28,45 s (`run-fvrh83kx`). Suíte completa local não repetida.
+- Qt offscreen em 762 × 560. Na primeira simulação Wayland o menu fechou
+  antes do segundo clique. Repetição com os componentes no mesmo pai,
+  como no compacto, e eventos Qt no botão do mini e no botão de consumo.
+  Janela exposta em KDE Wayland a 1180 × 740 com pacote instalado, controles
+  de conta alimentados pelo inventário local e disponibilidade do mini simulada.
+  Leitura real dos dois perfis, três períodos, reinício e reabertura pelo Web.
+  Amostra de 30 s com quatro conversas nativas ativas e nenhuma variação Web
+  observada. Sem envio de mensagem. Não mede cobrança, autenticação ou tráfego
+  do túnel. Capturas e dados de uso permanecem fora do Git.
+- Pacote local `0.2.0b21+agentes.f995178699`, criado offline a partir do
+  commit acima, 223 arquivos de execução conferidos. A primeira ativação
+  reverteu para b21 por processos auxiliares no instante da inspeção de 2 s.
+  Recibo da tentativa preservado. Na repetição, a ativação aguardou os auxiliares
+  terminarem antes de aplicar a mesma verificação de identidade e cgroup.
+  Interface ativa com recibo confirmado, atalhos da área de trabalho, menu
+  e autostart apontando para o pacote. Monitor de entrada com mesmo PID e
+  instante de início, 33 de 33 processos acompanhados preservados na troca.
+  Para reversão, verificar o recibo e os três arquivos `*-before.desktop` na
+  pasta da versão em `~/.local/share/folego/releases/`. Restaurar somente as
+  entradas gerenciadas correspondentes à versão ativa, recarregar as units
+  do usuário e reiniciar apenas `app-folego@autostart.service`. Manter o
+  ambiente anterior da b21. Rever os checks do PR antes de qualquer marco de
+  distribuição e revalidar as tarifas se houver mudança.
+
+## Prévia 0.2.0b21 ativa no Jupiter — 13/12/2026
+
+O [PR 17](https://github.com/Misael-art/Folego/pull/17) reúne seis incrementos
+separados. A candidata publicada para revisão é
+`062dfc57f7a94ecd83652a6953cd960c3fb844a3`. Os [checks Linux e de
+empacotamento](https://github.com/Misael-art/Folego/actions/runs/49179773088)
+e o [check Windows](https://github.com/Misael-art/Folego/actions/runs/49179772965)
+passaram. As revisões opcionais foram puladas.
+
+- `./dev check` com Python 3.14.7, um núcleo, cota de 80%, teto de
+  2.048 MiB e estimativa de disco de 512 MiB. Núcleo com 1.674 aprovados
+  em 78,93 s (`run-h6ymqdup`) e Qt com 2.126 aprovados em 320,51 s
+  (`run-kbygiw4k`), dois pulados em cada perfil. Atividade de swap zerada
+  nas amostras desta validação. Uma execução anterior falhou por
+  respostas ausentes no journal simulado. Outra foi interrompida antes
+  de preservar os deltas entre inventários adaptativos. Ambas mantidas
+  como evidência, sem entrar no aceite. Cinco execuções aprovadas e
+  superadas foram realocadas no mesmo volume.
+- O wheel do CI teve 221 arquivos de execução comparados ao Git.
+  SHA-256 `1948a91d20db1f6a355ea5e82e9f406b66f513ada8afbc3d16241addbce4f1ee`.
+  A fonte completa teve 1.091 arquivos comparados ao mesmo commit.
+  Artefatos, hashes e verificações em `.scratch/release-b21/`.
+- A GUI instalada iniciou no KDE com `NRestarts=0`. O monitor de entrada
+  conservou a instância anterior. O ambiente b20 e a cópia do autostart
+  estão preservados para reversão. O recibo está em
+  `~/.local/share/folego/releases/0.2.0b21/receipt.json`.
+  Uma janela própria em Wayland verificou os dois perfis de rede com
+  configuração descartável e alternou restrição, exceção e restrição.
+  A auditoria ativa confirmou leituras das oito CPUs lógicas e do KWin.
+  A linha do tempo saturada já recuperou a última amostra pela janela
+  de contingência, com qualidade parcial. Sem ensaio de corte ou de longa
+  duração após a instalação.
+- [Prévia v0.2.0b21 publicada](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b21)
+  às 20h55 de 13/12, com wheel, sdist, fonte e `SHA256SUMS` conferidos
+  no GitHub. A branch de continuidade `codex/audit-profile` avançou por
+  fast-forward de `dd343ea` até o SHA testado `062dfc5`. A tag anotada
+  `6a7ad67eec3065420ab23e732d44bbeeb8480420` aponta para esse mesmo commit.
+  O PR 17 segue aberto.
+
+## Reinício, agentes e downloads por rede — 13/12/2026
+
+O [diagnóstico e as prioridades](ROADMAP-RESILIENCIA-HOST.md) cobrem 23.431
+amostras e 37 boots. A degradação ficou evidente entre 19h15 e 19h16.
+O corte antes do boot das 19h25 permanece sem causa comprovada. A janela
+privada de contingência preserva os pontos mais recentes quando a linha
+do tempo satura. Conferir após atualização e próximo boot natural a qualidade,
+as lacunas e a frequência por CPU. Comparar o custo do próprio monitor com
+a mediana de leitura dos processos antes de automatizar qualquer alívio.
+
+O código reconhece mais agentes e grupos simultâneos, corrige a proteção de
+descendentes e detecta a emulação Java do SMSForge na admissão. O incremento
+`bb6ae39` usa o histórico de perfis do NetworkManager e grava somente UUIDs
+de exceções. A regra encontrada exige download manual acima de 70 MB.
+O efeito depende de agente participante e projeto que aceite a exceção.
+Não foi identificado limitador de velocidade no Fôlego. Para tratar MB/s,
+identificar primeiro o aplicativo que impõe a taxa. Sem instalação, alteração
+dos outros projetos, liberação de rede pessoal ou reinício da sessão.
+
+No Jupiter com Python 3.14.7 gerenciado, usei `folego session capacity` e
+`folego session run`, um núcleo, cota de CPU de 80% e temporários em disco.
+As suítes completas tiveram 2.048 MiB para memória e reserva de 512 MiB de
+disco. O acompanhamento registrou mais de 8 GiB disponíveis, sem troca
+contínua e temperatura abaixo do ponto preventivo de 90 °C.
+
+- `./dev test` focado em rede, diretrizes, histórico, agentes, admissão,
+  opções, desempenho e auditoria passou 125 testes em 13,22 s no
+  `run-2st6llmf` após corrigir o PID de uma fixture.
+- `./dev test-headless` passou 1.668 com dois pulados em 77,38 s no
+  `run-gdfacrpt`. Depois refinei o orçamento de leitura da janela e o
+  tratamento de preferências grandes. A suíte completa `./dev test` com Qt
+  offscreen passou 2.120 com dois pulados em 311,33 s no `run-zrvwdp9j`.
+  `git diff --check` passou.
+- No KDE/Wayland real, com HOME e XDG descartáveis, a aba Opções listou
+  dois perfis reais. Marcar e desmarcar a rede atual alterou a consulta
+  da CLI de restrita para liberada e de volta a restrita. Não houve
+  transferência real, troca física de rede nem ensaio de corte.
+- QA voltou a 20 espaços. Quatro execuções encerradas, aprovadas e
+  superadas permanecem em `.scratch/dev-tests-reviewed/20261213-resilience`
+  no mesmo volume. Conferir `./dev qa-status` antes do próximo lote.
+
+SHA de código `66cd4571c83f03941659e911f38986e10544fe9b` confirmado no
+[PR 17](https://github.com/Misael-art/Folego/pull/17). Na consulta após o
+envio, os checks de Windows e núcleo estavam em execução, havia trabalhos
+na fila e a revisão opcional Sourcery foi pulada. Conferir o SHA final do
+PR antes de empacotar. Sem merge ou publicação de prévia nesta etapa.
+
+## Harmonização do pacote e do checkout — 12/12/2026
+
+O wheel 0.2.0b19 instalado no Deck veio do SHA `a496ba2e26bc`. Ele mantém a
+migração Btrfs, o monitor térmico, os segmentos de auditoria, a recuperação
+SQLite do Codex e os perfis de controle. A opção de evidência de cortes e
+o rascunho de revisão de QA estavam somente no checkout de desenvolvimento.
+
+A prévia 0.2.0b20 reúne o monitor de evidência de cortes com o pacote anterior.
+A leitura do estado pode conciliar recibos pendentes sem gravar no disco. O
+pedido manual usa trava compartilhada entre CLI e GUI e impede substituir uma
+intenção sem resultado conhecido. O status do Deck confirmou os dois drop-ins
+existentes, o recibo de aplicação e a linha de boot sem as quatro flags.
+
+O wrapper informa `./dev qa-status` ao alcançar o limite de retenção. O novo
+comando de leitura preserva os espaços e indica evidências para revisão.
+No Deck, havia 20 espaços (273 MiB), com 18 resultados superados. A
+compilação do RetroDev Studio e o emulador mantêm seu código nos respectivos
+projetos. O launcher KDE do RetroDev Studio aponta para o checkout que contém
+a correção anterior de fallback e a correção posterior do cache do Cargo.
+
+## Continuidade da auditoria e proteção térmica — 09/12/2026
+
+O incremento da prévia 0.2.0b19 mantém até oito segmentos privados de
+64 MiB, abre um sucessor ao chegar a 90% e preserva IDs, fontes e paginação
+entre os arquivos. Os segmentos antigos permanecem no local. O relatório
+mostra a última amostra e o total de segmentos. O teto exige planejamento
+de exportação antes de esgotar toda a série.
+
+A janela térmica possui orçamento próprio de 32 pontos. Cada amostra usa o
+mesmo boot e sensor, e a admissão informa o estado da cobertura. Os testes
+simulam o esgotamento da linha do tempo detalhada e a abertura de segmento
+SQLite. A CLI também registra a decisão de admissão, as páginas de swap
+observadas e o custo da medição quando o histórico está habilitado.
+
+A medição de processos e tmpfs agora tem tempos próprios. A janela oculta
+ou minimizada evita reconstruir as tabelas de processos. Os guardas de
+efeitos continuam conferindo a evidência no momento da solicitação. O
+roadmap especifica a comparação em uso real para avaliar o ganho.
+
+O commit `a496ba2e26bc8f9964327b2a4836c5c19283146e` foi confirmado no remoto.
+No PR #17, passaram 1.649 testes headless e 2.099 com Qt, com dois pulados
+em cada suíte, os contratos isolados, o empacotamento e o Windows. Os 215
+arquivos de runtime do wheel conferem com o mesmo SHA. No Deck, quatro
+regressões focadas passaram. O arquivamento revisado de um boot antigo
+restabeleceu a linha do tempo detalhada do boot corrente. O segundo
+segmento no host já registrou decisões reais de admissão pelo checkout.
+A prévia foi instalada offline no armazenamento privado do usuário com
+o wheel do CI e SHA-256 conferido. O KDE/Wayland carregou a GUI pelo novo
+ambiente, com Qt 6.12.0. Às 22h21 o segmento SQLite recebeu nova amostra
+da GUI e a janela térmica registrou o sensor ACPI no boot atual. Mantiveram
+os mesmos PIDs o Codex, o Claude e o supervisor de entrada. O supervisor
+já aponta para a nova versão na próxima partida natural. O recibo da
+instalação guarda a identidade do pacote e a preimagem do autostart.
+A tag pública exige a confirmação do avanço da branch de continuidade.
+
+## Migração dos temporários saturados no Btrfs — 09/12/2026
+
+`jobs migrate --root CAMINHO --confirmar` habilita a área de execução
+separada em uma raiz Btrfs já registrada. A operação salva a intenção sob a
+trava da raiz, cria o destino privado e publica o recibo depois de verificar a
+identidade do filesystem, do subvolume e dos diretórios. Repetir a operação
+confirma a área existente ou retoma uma intenção interrompida. Os caminhos
+e recibos legados permanecem em uso ou disponíveis onde estavam.
+
+Foram migradas as quatro raízes saturadas do Fôlego, do ambiente de
+desenvolvimento, do RetroDevStudio e do MT5X. Os 1.024 nomes, identidades
+locais e hashes de recibos legados foram iguais antes e depois da migração
+e dos quatro lançamentos descartáveis. Cada lançamento concluiu e deixou a
+vaga ativa disponível. A verificação com RAM e disco estimados também
+executou com sucesso pelo `./dev run session run`. Leituras anteriores
+confirmaram os guardas de paginação e concorrência.
+
+O wrapper encontrou 20 workspaces de QA retidos. O lote focado usou o
+Python 3.14.7 gerenciado, o ambiente privado do wrapper e sua trava de
+exclusão, com um workspace descartável em disco. **71 testes passaram**.
+Os testes de migração usaram o próprio Btrfs do Jupiter. O limite global de
+raízes cadastradas continua em 16. O histórico de recibos legados protegidos
+continua consultável. Movê-los exige uma revisão própria.
+
+## Capacidade de temporários e admissão de cargas — 09/12/2026
+
+No Jupiter, quatro raízes registradas tinham 256 entradas e o cadastro já
+continha 16 raízes. Na raiz de `./dev`, 37 recibos apontavam para filhos
+com encerramento comprovado e 219 tinham divergência no número de dispositivo.
+Esses 219 pares de inodes coincidiam. A coincidência isolada não certifica
+identidade. A retenção dos 37 também foi bloqueada por falta de acesso ao
+inventário de consumidores. O disco tinha ~292 GiB livres, a reserva anterior
+estava liberada e `session capacity` chegou a indicar `ready`.
+
+Agora a consulta retorna a raiz efetiva em `temporary_root` e verifica teto da
+raiz e disponibilidade no cadastro. Um limite conhecido pede revisão em vez
+de indicar nova tentativa em 20 segundos. A alocação confirma o limite sob
+trava antes de criar o job. Validado no Jupiter, no Python 3.14.7 gerenciado,
+com 45 testes focados e consulta real das duas raízes cheias e de um caminho
+novo com o cadastro cheio. A consulta real foi somente leitura.
+
+Para restaurar capacidade de forma durável, separar posições ativas de
+histórico preservado e planejar a migração dos recibos usando identidade
+persistente do filesystem, do subvolume e do objeto. Medir retenção e retomada
+em uma árvore descartável antes de migrar qualquer raiz real. Os limites
+atuais continuam operantes até essa migração.
+
+## Lentidão antes do desligamento solicitado no Plasma — 27/11/2026
+
+O Plasma pediu o desligamento às 22:24:22 no boot `a2ef03a1`. O novo boot
+`ae5126b5` começou às 22:25. A investigação no Jupiter (checkout
+`8ae6b1c9ff42`) cruzou as amostras por minuto de `host-audit.sqlite3`, as
+sessões registradas pelo Fôlego e o journal. A linha do tempo detalhada atingiu
+o limite por boot às 18:25. O SQLite continuou registrando até 22:23:32.
+
+- Entre 20:15 e 20:34, 18 amostras tiveram mediana de 2% de CPU ocupada e
+  PSI de CPU de 0% na média de 60 s. A primeira subida apareceu entre 20:33:22
+  e 20:34:27. De 20:34 até a primeira compilação, ChatGPT liderou o uso de CPU
+  em 16 de 17 amostras, e a ocupação mediana do host subiu para 21%.
+- O SMSForge iniciou quatro compilações de `master_of_fighters` às 20:51:27,
+  21:05:08, 21:15:29 e 21:27:21. A última terminou às 21:36:33. Durante as
+  quatro, `sdcc` liderou 32 de 34 amostras e o PSI de CPU mediano foi 7,1%,
+  com máximo de 10,8%. Nos intervalos entre as compilações, a mediana foi 3,1%.
+- No trecho das 21:25–21:27, o Docker concluiu downloads de imagens do QA do
+  CopilotoApp. Em seguida o SMSForge iniciou um teste de emulação. Às 21:26:47,
+  Java liderava e o host registrou 47,8% de CPU e 77 °C. O PSI de memória na
+  média de 60 s era 0,71%.
+- De 21:40 ao fim da coleta, as 42 amostras tiveram PSI de CPU mediano de 0,3%,
+  PSI de memória mediano de 0%, cerca de 2,6 GiB de swap ocupada e ao menos
+  5,1 GiB de RAM disponível (arredondados). De 22:30 a 23:00, já no novo boot,
+  29 amostras tiveram mediana de 11,2 GiB disponíveis e swap zerada. A carga
+  de aplicações era diferente. A compilação explica a espera por CPU enquanto
+  rodava. Faltam tempos de resposta da aplicação em primeiro plano e do
+  compositor para atribuir eventual lentidão que persistiu até o desligamento.
+
+## Opção reversível de evidência de cortes — 26/11/2026
+
+- Pedido do usuário: aplicar a recomendação (journal maior e com sync curto;
+  kernel sem `nomce nowatchdog nosoftlockup tsc=nowatchdog`) como opção
+  reversível do Fôlego. `core/crash_evidence.py` define os textos e um único
+  `pkexec`. `actions/crash_evidence.py` registra a intenção em
+  `crash-evidence.json`, lê o recibo root
+  (`…/60-folego-crash-evidence.conf.result-<id>`, só o último é mantido) e
+  confirma os arquivos. Também há a CLI `disk crash-evidence` e o grupo em Opções.
+- Aplicado no host às 23:15 (op `bfa779fc…`, recibo código 0, estágio 3).
+  No boot seguinte (`a2ef03a1`), `/proc/cmdline` veio sem as quatro opções,
+  o kernel habilitou o NMI watchdog, expôs `machinecheck0` a `machinecheck7`
+  e o journal persistente confirmou o limite de 500 MiB. Para reverter, desligar
+  a opção ou usar `disk crash-evidence disable --confirmar`.
+
+## Travamento das 23h40 de 26/11/2026
+
+- O usuário observou o travamento e o reinício espontâneo do Jupiter, sem
+  acionar o botão de energia. O último registro do boot `6f0175a3` é das
+  23:40:10. O journal
+  e o wtmp não registraram desligamento ordenado. O boot seguinte começou às
+  23:49:59 no journal e o Btrfs registrou replay do log. O intervalo entre os
+  registros não determina quanto tempo o host ficou travado.
+- O histórico SQLite do Fôlego mediu 90 °C no sensor ACPI às 23:39:58.
+  A última amostra da linha do tempo, às 23:40:08, mediu 85 °C, 8,12 GiB de
+  RAM disponível, 19,7 MiB de swap e PSI de memória de 0% em 10 s. Nas duas
+  leituras o carregador estava conectado e a bateria estava em 8,418 V.
+  O sensor anuncia limite passivo de 100 °C e crítico de 105 °C.
+- Investigação por leitura do journal, wtmp, sysfs e dos dois históricos do
+  Fôlego, com checkout em `8ae6b1c9ff42`. O boot interrompido ainda usava
+  `nomce` e `nowatchdog`. Faltou um registro terminal de OOM, pânico, reset
+  da GPU ou proteção térmica. O `bootstatus` dos dois watchdogs de hardware
+  retornou zero após o reinício. A causa permanece indeterminada. Em eventual
+  recorrência, cruzar o horário observado com o journal do boot que já tem
+  os novos detectores ativos.
+
+## Cortes abruptos de 26/11 e alívio térmico antecipado — 26/11/2026
+
+- Evidência: os boots `d643c531` (19:46), `af3e5b11` (21:30) e `7a5c768c`
+  (22:34) terminaram sem desligamento no journal e sem mensagem de kernel. As
+  últimas amostras do histórico do Fôlego tinham 98, 97 e 95 °C (ACPI `acpitz`,
+  passivo 100, crítico 105). Isso ocorreu no máximo 17 s antes do fim. Em
+  ~11.800 amostras, só 16 chegaram a ≥95 °C (0,14%). RAM, swap e PSI estavam
+  normais, e o AC estava presente.
+- O mesmo sensor varia de 59 para 95 °C entre amostras de 15 s. Picos de 85–92 °C
+  apareceram de 2 a 36 min antes de cada corte. Inferência: o trip crítico (ou o
+  desligamento térmico do firmware) é atingido entre amostras. Isso não foi
+  comprovado. O kernel 6.18 do Manjaro não tem o driver da plataforma Steam Deck
+  (`VLV0100` sem `steamdeck`/`steamdeck_hwmon`); a ventoinha fica no controle
+  padrão do EC e sem tacômetro.
+- Lacuna corrigida: o pedido cooperativo aos agentes só saía com a leitura em
+  ≥100 °C, que nunca ocorreu antes de um corte, e era limpo pela próxima leitura
+  fria. Agora `ThermalTracker` expõe `relief`, calculado pelo pico dos últimos
+  180 s: `danger` a ≥ passivo−10 e `critical` a ≥ passivo−5. A GUI publica esse
+  nível no canal cooperativo existente. O despertar da tela continua ligado ao
+  estado instantâneo.
+- `session capacity/run` também aguarda quando o histórico do boot registra pico
+  ≥ limite térmico nos últimos 240 s. Histórico ilegível vira `unknown`;
+  ausente não adiciona evidência. `sdcc` entrou na lista de cargas pesadas.
+- Sem efeito novo: o canal continua consultivo, não altera ventoinha, perfil
+  ou processos. A troca automática de perfil por calor exigiria autorização
+  própria (a proteção de perfil só cobre queda de tensão). A eficácia contra
+  os cortes só se comprova com novas noites de uso. Não houve teste de
+  aquecimento.
+- Validação: `folego session run ... -- ./dev check` (admissão `ready`):
+  headless **1.644 passed**, GUI **2.094 passed**, 2 pulados em cada. Durante a
+  suíte, o ACPI marcou até 90 °C. Às 22:57, já sem a suíte, houve um pico de
+  95 °C com o ChatGPT no topo da CPU, sem corte. A GUI residente só usa o código
+  novo depois de reaberta, e o alívio no host real ainda não foi observado.
+- Outros erros vistos no KSystemLog/journal:
+  - A linha de boot do BigLinux traz `nomce`, `nowatchdog`, `nosoftlockup`,
+    `tsc=nowatchdog`, `intremap=off`, `split_lock_detect=off` e
+    `clearcpuid=514` (UMIP; o kernel fica marcado como "TESTING ONLY"). Com
+    `nomce`, aparece `mce: Unable to init MCE device (rc: -5)` e erros de máquina
+    não são registrados. Sem watchdog/softlockup, um travamento também não deixa
+    rastro. Isso limita o diagnóstico dos cortes e não foi alterado: mudar o boot
+    exige ação do owner.
+  - FAT `BIGLIVE` (`mmcblk0p4`, cartão SD) ficou sujo após o corte e pede `fsck`
+    com o volume desmontado.
+  - Ruído sem relação com os cortes: `kscreen-doctor` aborta 5× por boot sob o
+    usuário `sddm` (949). Isso vem de `plasma-big-apply-icc.service`
+    (`biglinux-session-and-themes`), que roda na tela de login sem display. O
+    `xdg-desktop-portal-gtk` falha por `cannot open display` antes do ambiente
+    Wayland e sobe depois. Também aparecem regras udev de `trezord`/`valve-gdu`/
+    `kyber`, `opt3001` sem resposta e `i2c_designware ... lost arbitration`.
+- O texto binário colado do KSystemLog tem padrão de bytes de imagem (pixels
+  BGRA repetidos); é inferência, não mensagens de erro legíveis. Os journals dos três boots não têm mensagens binárias além
+  de escapes ANSI curtos do `ai-memory`.
+
+## Reparo automático do estado SQLite do Codex — 26/11/2026
+
+- Incidente: depois de reboots não limpos às 21:27, 21:30 e 22:03, o Codex
+  Desktop (`chatgpt-bin` 26.1120.41243) parou no bootstrap com `ERR_SQLITE_ERROR
+  attempt to write a readonly database`. `~/.codex/.codex-global-state.sqlite`
+  tinha um *hot journal*, e o app abre esse banco com `readOnly`. Uma abertura
+  com escrita deixou o SQLite reverter a transação (`integrity_check` ok), e o
+  par original foi preservado em `~/.codex/recovery/global-state-hot-journal-20261126/`.
+- Pedido do usuário: autofix no Fôlego. `adapters/codex_state.py` detecta,
+  copia, revalida e deixa o SQLite reverter. `actions/codex_state_recovery.py`
+  coordena com diário, Auditor e disjuntor (3 reparos/h). `AIMonitor` verifica a
+  cada 30 s e avisa na bandeja só quando há efeito. A CLI tem `ai state-status`
+  e `ai state-recover --confirmar`.
+- Processos do mesmo usuário com descritores ilegíveis, como o `systemd --user`,
+  usam `/proc/locks` como prova de uso.
+- `./dev check`: headless **1.642 passed**, GUI **2.091 passed**, 2 pulados em
+  cada. Seis testes novos com *hot journal* real, criado por um escritor que
+  morre no meio da transação. `ai state-status --json` no host: `clean`. Não
+  houve reaceite ponta a ponta com um novo corte: a GUI do Fôlego em execução
+  continua com o código anterior até ser reaberta.
+
+## Master System fora do dock e retorno do mapeador — 26/11/2026
+
+O EmuAtlas reconheceu em P1 o controle interno do Deck. A tradução do evdev
+descartava os eixos analógicos dos gatilhos, deixando a proteção de soltura
+sempre acionada. A correção do roteador está no
+[PR #3 do EmuAtlas](https://github.com/Misael-art/EmuAtlas/pull/3).
+Na jornada com Genesis Plus GX, o direcional e o botão chegaram ao controle
+físico e à porta virtual P1. O usuário confirmou jogo, saída e uso do trackpad,
+clique e Steam + X no KDE. A sessão das 10h00 registrou saída por P1 e
+descarregamento normal do core após 1 min 28 s.
+
+Na partida posterior do mapeador do desktop, um nó event do kernel desapareceu
+durante a enumeração. O Fôlego agora descarta essa leitura parcial e refaz o
+inventário até duas vezes em caso de ENOENT. A validação das três interfaces,
+o limite de partidas e o disjuntor permanecem ativos. O lote focado
+`./dev test-headless tests/test_deck_mapping.py` passou em 47 casos.
+
+## Retorno do RetroArch ao desktop portátil — 26/11/2026
+
+Na sessão de Master System das 06h56, o EmuAtlas registrou o Deck em P1,
+oito portas virtuais e a captura temporária do teclado e do mouse do firmware.
+A sessão encerrou às 07h44. O manifesto registrou a associação, mas não
+comprovou entrega de botões ao RetroArch. No desktop, os canais internos estavam
+habilitados, o Wine não mantinha a interface de jogo aberta e a instalação do
+Steam continha apenas o inicializador. O Fôlego bloqueava o mapa alternativo
+porque a leitura do ambiente de um processo `gsettings` zumbi era recusada.
+
+A guarda confere PID, estado e número de threads antes de descartar um possível
+responsável já encerrado. O usuário escolheu PhaseZero e confirmou cursor e
+clique. O KWin confirmou o teclado visível após a abertura pelo painel e o
+retorno ao modo automático 1. Steam + X agora usa a mesma operação do painel
+de acessibilidade, com verificação de visibilidade e restauração do modo do KWin.
+O teste de movimento da CLI e do painel identifica a saída do mapeador por
+operação e revalida a rota após a amostra. A partida de RetroArch com entrega
+física de botões continua exigindo uma jornada própria do EmuAtlas.
+
+O lote focado através de `./dev test-headless` passou em 16 casos de regressão,
+com 60 desmarcados, 160 MiB de limite e 30% de um núcleo. As suítes completas
+do [PR #15](https://github.com/Misael-art/Folego/pull/15) rodam no GitHub
+enquanto o MT5X ocupa a vez de carga local.
+
+## Controle compartilhado com PhaseZero e EmuAtlas — 25/11/2026
+
+O Fôlego incorpora o mapa alternativo e usa o teclado virtual do KWin. A opção
+Steam Input continua padrão. O EmuAtlas em `~/emulation` inicia sessões nativas
+por `steam-input.py session-run` e marca os descendentes roteados com
+`EMULATION_ROUTED_CONTROLS=1`. O supervisor de desktop do PhaseZero também pode
+reservar o Deck antes de iniciar o sc-controller. O seletor e as rotinas de
+entrada respeitam esses responsáveis e a restauração pendente do RetroFE.
+A presença de um dos projetos em disco permite continuar no desktop.
+
+O teste de leitura neste Jupiter encontrou KDE portátil, ponteiro nativo,
+teclado virtual disponível em modo automático e preferência Steam em repouso.
+O teste físico do mapa alternativo segue adiado por escolha do usuário.
+Lançadores integrados podem usar o protocolo de reserva para aguardar a liberação
+antes de iniciar o jogo. Lançamentos diretos dependem da detecção pelo monitor.
+[Operação do seletor e protocolo](ACESSIBILIDADE.md#escolher-os-atalhos-do-controle).
+
+O gate local `./dev check` passou em 1.610 casos headless e 2.060 com Qt,
+com duas omissões em cada ambiente. Após ampliar a cobertura das ações diretas
+de recuperação, os 33 casos de `tests/test_deck_mapping.py` passaram em 0,59 s.
+Os testes usaram HOME/XDG privados, um núcleo e reserva de 4 GiB para o host.
+O [PR #15](https://github.com/Misael-art/Folego/pull/15) reúne as verificações
+do commit publicado.
+
+## Seletor de controle no KDE — 25/11/2026
+
+A janela principal, o widget, a minibarra e as três barras de borda usam o mesmo
+seletor. Steam Input é o padrão. A preferência PhaseZero é persistente e cede o
+Deck aos jogos e mapeadores. O catálogo inclui os dez emuladores Flatpak
+encontrados neste host, front-ends, AppImages da coleção e registro de futuros
+executáveis. O protocolo de lease aguarda a liberação antes do exec.
+[Escolha, cobertura e retorno](ACESSIBILIDADE.md#escolher-os-atalhos-do-controle).
+
+O pacote sc-controller desta distribuição usa libusb e pede reset no fechamento.
+O leitor do Fôlego usa os relatórios do hid-steam e o mapa conferido da instalação
+do PhaseZero. As duas saídas uinput descartáveis foram reconhecidas pelo KWin
+e removidas na prova sem emissão de teclas. Na tela real de 948 × 593 pontos,
+as seis apresentações abriram a prévia e mantiveram as opções ao lado da
+rolagem. O teste no portátil confirmou cursor e clique do firmware no incremento
+`6ebca65`. A validação física de combinações e a medição de FPS exigem uma
+jornada com o perfil e um jogo representativo.
+
+O código do seletor chegou ao [PR #15](https://github.com/Misael-art/Folego/pull/15)
+em `d5d043372dd0af1355bd702cdfac5f2823ee3f75`. O gate local `./dev check`
+usou Python 3.14.7, um núcleo, limite de 1.800 MiB e ambientes privados.
+Headless teve 1.595 aprovações e duas omissões. Qt teve 2.044 aprovações e
+duas omissões. No GitHub, as fontes do runner aumentaram a largura inicial da
+minibarra em até oito pontos. O ajuste de espaçamento preservou os alvos e a
+largura-base de 384 pontos. Os seis casos de regressão passaram no Deck.
+
+Na sessão de trabalho, os mesmos processos do Codex, Claude Desktop e MT5X
+continuaram ativos. Em 15 amostras de um minuto antes e 15 depois de recarregar
+o Fôlego, Codex e Claude estavam presentes em todas. O atraso mediano do timer
+da GUI foi de 0,0 a 0,3 ms e o máximo de 0,8 a 1,4 ms. As cargas concorrentes
+variaram. Esses números descrevem a interface do Fôlego; redução de lentidão dos
+agentes e efeito sobre FPS seguem sem comprovação. O usuário escolheu manter
+Steam Input e adiar o teste físico de PhaseZero.
+
+## Retorno ao desktop após sair do dock — 25/11/2026
+
+O host registrou a desconexão USB às 05h18. O monitor externo saiu e o KWin
+manteve os canais internos de teclado e ponteiro habilitados. O serviço Wine
+anterior ainda detinha a interface do gamepad, apesar das opções salvas para
+sua próxima abertura. Após reaplicação manual autorizada no dispositivo
+virtual, a reenumeração retornou erro de pipe fechado. A associação original
+foi relida, o WineBus foi encontrado parado e iniciado isoladamente. O serviço
+voltou ao estado ativo com código zero, liberou a interface e o kernel registrou
+novamente o gamepad. O usuário confirmou cursor e clique no portátil, com a
+sessão e os processos do aplicativo e da ponte ainda ativos.
+
+O monitor existente passou a acompanhar a topologia e a identidade das duas
+entradas internas. O [guia de acessibilidade](ACESSIBILIDADE.md#do-dock-ao-modo-portátil)
+descreve o controle por jogo e o [mapa visual](assets/controles-desktop-deck.svg)
+compara os atalhos opcionais. A reenumeração manual do Wine fica fora da
+automação. A confirmação física cobre cursor e clique. O retorno após jogo e
+o comportamento de cada combinação de botões precisam de validação no perfil escolhido.
+
+Na base `8d8de34`, os oito checks do PR #15 estavam aprovados. No incremento,
+12 casos focados cobriram dock, mudança de foco/sessão, proteção de frontend,
+emuladores e identidade da interface. Uma janela própria no KDE/Wayland mostrou
+o modo portátil e o estado dos canais nativos com observações do host. A suíte
+completa usa o launcher participante quando houver margem.
+
+## Trackpad do Deck com cliente HID do Wine — 24/11/2026
+
+No Jupiter, a desconexão lógica do controle ocorreu no mesmo segundo em que
+iniciou o serviço Wine que mantinha aberta a interface de gamepad. O mouse
+emulado continuava habilitado no KWin. Os dois recibos individuais anteriores
+confirmavam habilitação do trackpad com base apenas nesse estado. O monitor de
+entrada, o compositor e os serviços de áudio estavam ativos. O usuário confirmou que o cursor ficou parado ao deslizar o dedo.
+A recuperação física após liberação do dispositivo ainda precisa de confirmação.
+
+A guarda do perfil e a recuperação manual agora verificam o cliente Wine da
+interface de gamepad do Deck. A operação conjunta mostra o resultado de cada
+capacidade e protege o controle quando o responsável está ativo. O teste sob
+demanda usa a saída relativa identificada. O procedimento está em
+[Diagnóstico do trackpad](ACESSIBILIDADE.md#o-trackpad-do-deck-aparece-mas-o-cursor-não-se-move).
+A janela residente e o monitor carregam a revisão na próxima abertura normal de
+cada processo. A CLI do checkout já executa a revisão.
+
+No PR #15, os oito checks da base `a1bedf5` estavam aprovados. O gate local
+`./dev check` usou o launcher participante, um núcleo e 2 GiB de limite.
+Headless com 1.569 aprovados, dois pulados (71,58 s) e Qt offscreen com 2.016
+aprovados, dois pulados (298,50 s), em Python 3.14.7. A suíte Qt incluiu o
+filtro final da interface USB. A janela própria em KDE/Wayland exibiu o motivo
+nos três cartões e completou o teste pelo botão. Com observações reais, diário
+privado e efeitos interceptados, a recuperação de trackpad e ponteiro retornou
+parcial antes de qualquer tentativa de escrita.
+
+## Retomada Wayland no BigLinux — 24/11/2026
+
+O [procedimento do bloqueador](BASE-DO-HOST.md#bloqueador-wayland-e-tela-de-login-no-plasma-682) usa uma ferramenta manual de administração e o binário original do pacote 6.8.2-1 conferido pelo SHA-256 do manifesto. Sobre o SHA anterior `323187c`, os oito checks do PR #15 estavam aprovados. A verificação local desta mudança incluiu sintaxe Bash, diff, preflight real e aplicação, repetição, reversão e liberação do hook em filesystem descartável com paclock. A prova recusou lock concorrente, máscara alheia e original divergente.
+
+O teste isolado do SDDM confirmou o fallback do tema instalado. Os 23 arquivos da revisão oficial para Plasma 6.8 foram conferidos pelos identificadores dos blobs. O greeter carregou essa revisão no mesmo modo offscreen, com avisos de layout. O teste usou socket e barramentos desconectados do login. A causa da ativação de PowerOff, autenticação e retomada física continuam sem aceite. Aplicação no host exige um terminal administrativo e conferência pelo modo de consulta.
+
+## Diagnóstico de desligamento na tela de login — 24/11/2026
+
+O incremento `3cae41977d84a97ed3d09c66122cbba49d39b221` segue no [PR #15](https://github.com/Misael-art/Folego/pull/15). O SHA anterior `50c3d73` tinha os oito checks aprovados.
+
+- A consulta de boots em `disk health` e em **Saúde do host → Reinícios registrados** reconhece o pedido de desligamento da tela de login do SDDM. Requer três mensagens correlacionadas pelo boot, serviços, PID de origem, relógio monotônico e ordem. O observador usa seu orçamento existente e o cache por boot. A origem da interação física continua desconhecida.
+- O histórico compara as duas últimas tensões em descarga quando ambas têm fonte íntegra e intervalo curto, com concordância entre os relógios. As amostras novas também preservam os limites térmicos disponíveis do sensor identificado. O diagnóstico usa a cadência de gravação existente.
+- O primeiro gate pelo launcher expôs herança da raiz de temporários de trabalho pelo ambiente de QA. O wrapper agora exclui a raiz e o manifesto externos ao criar o ambiente privado. Gate final pelo mesmo launcher, com um núcleo, CPUQuota de 80%, memória limitada a 2 GiB e reserva de 4 GiB. Python 3.14.7, 1.563 aprovados e dois pulados no headless (50,22 s), 2.009 aprovados e dois pulados em Qt offscreen (201,65 s). Diff verificado.
+- A CLI leu o diário e a telemetria já existentes. Uma janela própria no KDE/Wayland exibiu a origem do desligamento e a variação de tensão de outro boot ao abrir a orientação. Uma amostra do sensor real foi escrita e relida em histórico privado de teste. A GUI residente carrega o código novo na próxima abertura normal.
+- A falha do bloqueador Wayland após a retomada merece investigação pelo responsável pelo componente. O incidente não demonstrou necessidade de reparo de filesystem, intervenção no login ou novo executor de energia. O aceite de desempenho conjunto do Codex e Claude continua pendente de uma jornada comparável.
+
+## Coordenação de cargas do Codex e do Claude Code no Desktop — 24/11/2026
+
+- Código do incremento confirmado no GitHub em `78563d744e9d264e3d93bb0e9d2070759c9a1b1b`,
+  no [PR #15](https://github.com/Misael-art/Folego/pull/15). Os oito checks de push/PR estavam
+  em execução na consulta após o envio. O gate local e a prova física estão registrados abaixo.
+- A aba Auditoria e a CLI compartilham os marcadores de lentidão, a janela de cinco minutos
+  antes/depois no mesmo boot e as medições por agente. O histórico por minuto também inclui
+  custo do Fôlego, último atraso observado do timer Qt, contadores dos cgroups observados e
+  previsão local de espaço do arquivo detalhado. Os resumos horários usam as amostras existentes
+  e conservam a contagem por medida. Fontes ausentes ou legadas mantêm valores desconhecidos.
+- `session capacity` e `session run --ram-mib ... --disk-mib ...` integram estimativas de
+  primeiro plano ao registro protegido de sessões. Concorrência entre participantes é por
+  estado do usuário. Antes do exec, o launcher grava UUID, boot, namespace, líder e starttime,
+  sob trava. EOF na preparação impede o comando. Membros observados na mesma sessão após a
+  saída do líder retêm a reserva. Cargas externas e processos que se desassociam precisam de
+  observação própria. Nenhuma ação de fechamento foi acrescentada.
+- A orientação opcional para Codex e Claude Code pode atualizar o bloco original comprovado no
+  recibo, conservar edições externas ao bloco e restaurar o estado anterior. O launcher e a unit
+  de entrada deste host usam o checkout; a GUI residente carrega a nova versão na abertura normal.
+- QA no KDE/Wayland físico com HOME e XDG privados: janela mapeada, clique em **Ficou lento
+  agora**, marcador via worker e leitura de uma amostra do Codex no episódio. Dois comandos de
+  teste próprios verificaram admissão, recusa concorrente e liberação após saída. O teste não
+  usou processos de trabalho como alvos. O primeiro gate intermediário passou no headless e
+  encontrou um teste Qt que ainda referenciava um módulo substituído durante o gate. Recibos,
+  logs e payloads dessas duas execuções preservados integralmente na retenção revisada local.
+- Gate final `./dev check` em escopo de usuário, um núcleo, CPUQuota=80%, MemoryMax=2G,
+  Python 3.14.7 e perfis privados. Headless: **1.560 aprovados, 2 pulados em 49,71 s**
+  (`run-ewm2lfzg`). Qt offscreen: **2.006 aprovados, 2 pulados em 200,03 s** (`run-u7ngnyi9`).
+  Diff verificado. Preflight com ~9,7 GiB disponíveis, 681 GiB no Btrfs, sem swap-in/out,
+  sensor ACPI com trip passivo de 100 °C. A observação durante o gate preservou a reserva.
+- Amostra real de 304 processos, inventário íntegro, 11 comparações sobre o mesmo snapshot:
+  medianas de 0,884 ms na contagem da revisão anterior e 0,958 ms na atual; 0,836 ms para
+  a consulta de cgroups que a auditoria executa por minuto. Uma coleta do host levou 69,41 ms.
+  São medições curtas. A CLI consultou 434 amostras legadas sem inventar cobertura de I/O.
+  Sincronização real pelo owner confirmou dois perfis aplicados, Codex e Claude, sem conflitos.
+- Falta medir uma jornada prolongada com as duas aplicações, uso repetido das reservas por
+  clientes reais e ganho na duração de trabalhos comparáveis. A verificação nativa desta
+  integração cobre Linux/KDE no Jupiter. A latência de resposta do provedor permanece sem atribuição.
+
+## Histórico contínuo, instâncias por agente e abas bloqueadas explicadas — 23/11/2026
+
+- **Histórico contínuo** (`audit history-enable|history-disable|history-status`, caixa em
+  Opções → Modo Auditor): `HostAuditRecorder`, a janela e `audit watch` gravam quando
+  `audit_profile.records()` (Auditor **ou** histórico contínuo). Desligado por padrão, mantendo
+  a regra antiga; efeitos continuam governados só por `normal()`/`normal_effects()`.
+- **Instâncias por agente**: `core/agents.footprint()` entra em `_sample()` (linha do tempo de
+  15 s e métricas por minuto) como `agents.{codex,claude,automation}` com `procs`, `main`,
+  `top`, `app_server`, `exec_server`, `exec`, `mcp`, `rss_kb` e `cpu_pct`. O Electron junta o
+  argv numa só string (`argv()` separa); `comm` corta em 15 bytes (`browser_crashpa`); MCP é
+  detectado só pelo nome do programa/pacote. Medido no host com o app ChatGPT e o Claude
+  Desktop abertos: Codex `top=1, main=2 (app-server + exec-server), procs=21, ~3,1 GiB`;
+  Claude `top=1, main=1, procs=20, ~2,6 GiB`.
+- **Abas bloqueadas no Auditor** deixam de falhar em silêncio: dica na aba, aviso no cabeçalho
+  ao tocar/clicar ou ao usar "Ir para", e o aviso abre Opções (`SidebarTabBar.disabled_tab_clicked`).
+- Host: histórico contínuo ligado e Modo Auditor desligado a pedido do usuário; primeira amostra
+  com `agents` às 21:26:27. `./dev test-headless` **1.551 passed**, `./dev test` **1.996 passed**
+  (2 pulados cada). Pendentes: I/O por árvore, orçamento com alerta, sobras após o fim da sessão,
+  e o toque físico nas abas bloqueadas.
+
+## Codex Desktop oficial (ChatGPT `chatgpt-bin`) no BigLinux restaurado — 23/11/2026
+
+- O app oficial da OpenAI que hospeda o Codex Desktop foi instalado pelo
+  restaurador EmuAtlas (pacote `chatgpt-bin` 26.1117.41037, repositório
+  assinado `openai-chatgpt`). Ele roda em `/usr/lib/chatgpt/ChatGPT` (Electron,
+  scope `app-org.chromium.Chromium-*`, janela de classe `Chatgpt`, atalho
+  `chatgpt.desktop`) e inicia o `codex app-server` embutido em
+  `/usr/lib/chatgpt/resources/codex` com a `~/.codex` padrão.
+- `core/agents.py` passa a tratar `/lib/chatgpt/` como raiz de agente;
+  `core/perf_model.py` mostra o grupo como "ChatGPT (Codex Desktop)" só
+  quando esses processos têm a maior parte da RSS do grupo (um `crashpad`
+  solto dentro do scope do Claude Desktop não o renomeia; caso visto no host);
+  `adapters/agent_apps.py` encontra a janela `Chatgpt` e usa `chatgpt.desktop`
+  quando não há `codex-desktop.desktop`. Unidades, regras e proteção não mudam.
+- `./dev test-headless`: **1.547 passed, 2 skipped** em 38,49 s (três testes
+  novos; os dois primeiros falham sem a correção). Conferido no host com o app
+  aberto: `performance status --json` lista o scope do ChatGPT como `agent`,
+  e `kdotool search --class` encontra a janela pelo padrão novo. Qt/GUI não
+  foi reaberto nesta passagem; login no app e aviso de agente na janela do
+  Fôlego seguem sem aceite.
+- `ai render-*` continua valendo só para o launcher comunitário
+  (`~/.config/codex-desktop/electron-flags.conf`); o app oficial tem a ação
+  "Software Render" do próprio atalho.
+
+## Prévia 0.2.0b18 e resgate pré-formatação — 22/11/2026
+
+- [Prévia pública v0.2.0b18](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b18),
+  release `454389222`. Fonte `955adc8ff388d352d7e9c200aacd4647bcf82ee6`
+  e tag anotada `2de76b83080827bf1cb3e1eba36bdd325288f0eb` conferidas no
+  GitHub. A continuidade usa `codex/audit-profile` e o
+  [PR #15](https://github.com/Misael-art/Folego/pull/15).
+- A última mudança local, a preferência reversível de renderização do
+  Codex Desktop, entrou na prévia junto do Modo Auditor e do tempo de boot.
+  O teste de permissões agora parte de um modo explícito e simula uma
+  mudança real. O perfil Auditor também bloqueia esse efeito pela CLI.
+  KDE/Wayland confirmou aplicação e restauração em um arquivo descartável.
+  A abertura do Codex com essa preferência no perfil real continua pendente.
+- `./dev check` na candidata passou com **1.544 testes headless** em 54,43 s
+  (`run-ppkpb173`) e **1.987 testes Qt** em 190,49 s (`run-l4weaccf`), com
+  dois testes pulados por perfil. Escopo de um núcleo, 2 GiB e Python 3.14.7.
+  Os checks do [PR](https://github.com/Misael-art/Folego/actions/runs/45015330074),
+  da [tag Linux/CLI](https://github.com/Misael-art/Folego/actions/runs/45015855618)
+  e da [tag Windows](https://github.com/Misael-art/Folego/actions/runs/45015855609)
+  passaram no SHA da release.
+- A fonte completa contém **1.054 arquivos** comparados com o Git. Os
+  **199 arquivos de runtime** do wheel e sdist correspondem aos blobs do
+  mesmo commit. O wheel foi instalado em venv isolado, validou Auditoria
+  e a configuração reversível sem Qt e preservou o bloqueio do Modo Auditor.
+  Os quatro anexos públicos foram baixados sem autenticação e conferidos
+  por tamanho e SHA-256.
+- O resgate autenticado no GitHub foi verificado após a publicação. O bundle
+  tem histórico completo e reproduz as **16 branches públicas**, incluindo
+  as cinco linhas Windows. O ZIP privado guarda **127 arquivos** de estado,
+  histórico, recibos, referências do host e evidências de QA selecionadas.
+  Os sete anexos privados foram baixados, conferidos por SHA-256 e o ZIP
+  foi validado arquivo por arquivo. As contas devem ser reconectadas pelo
+  fluxo oficial no novo OS.
+- [Guia para retomar no novo sistema](NOVO-HOST.md). A comprovação local
+  está em `.scratch/release-v0.2.0b18-preformat/receipt/`. As execuções
+  anteriores `run-xqvr2shw` e `run-72ctk54q` foram mantidas na retenção
+  revisada após conferir encerramento, inode e recibo. A instalação ativa
+  permanece na versão anterior e os aceites físicos prolongados seguem em aberto.
+
+## Tempo de boot na Auditoria — 22/11/2026
+
+- **Auditoria → Tempo de boot** e `audit history --source boot` mostram uma
+  medição por boot observado. O histórico guarda os marcos do systemd,
+  incluindo o intervalo comparável do kernel até o fim da inicialização e o
+  intervalo completo quando o firmware fornece o início. O alvo gráfico é
+  registrado quando seu marco pertence à inicialização. A ausência de um
+  marco fica explícita. O coletor tenta novamente se o systemd ainda iniciar.
+- No boot atual do Jupiter, o coletor registrou **683,974992 s** desde o
+  firmware, **123,051041 s** a partir do kernel e **119,806029 s** até o alvo
+  gráfico. O firmware respondeu por **471,600661 s**. Os valores conferem com
+  `systemd-analyze time`. O alvo gráfico é um marco do systemd e a
+  disponibilidade prática do Plasma depende da sessão. Nenhum reboot foi
+  necessário para a leitura.
+- A GUI real em KDE/Wayland e a CLI leram o mesmo registro a partir de
+  estado isolado, em `.scratch/audit-boot-wayland-DBOrB3ID/`. O lote
+  Qt com regressões aprovou **25 testes** em 2,35 s (`run-xqvr2shw`), e
+  o headless aprovou **9 testes** em 0,72 s (`run-72ctk54q`). Python
+  3.14.7 e HOME/XDG privados. A retenção revisada recebeu `run-sgpz4o13`
+  e `run-xaw9huz6` após conferência dos recibos, inodes e ausência de uso.
+- Código `65c9e7befa0d20d8b6e51ec549bb739f578b36a6` confirmado no
+  [PR #15](https://github.com/Misael-art/Folego/pull/15). Gates completos
+  de [Linux e CLI](https://github.com/Misael-art/Folego/actions/runs/45014797894)
+  e de [Windows](https://github.com/Misael-art/Folego/actions/runs/45014797886)
+  aprovados nesse SHA. O incremento está na fonte de desenvolvimento.
+  A instalação ativa segue com o binário anterior.
+
+## Modo Auditor — 22/11/2026
+
+- **Opções → Modo Auditor** e `audit enable|disable|status` compartilham a
+  preferência persistida, desligada por padrão. A aba **Auditoria** lê o
+  histórico mesmo com a coleta desativada. `audit watch` usa o mesmo coletor
+  com a interface fechada e tem trava de instância.
+- As amostras existentes continuam disponíveis. O banco de auditoria reúne
+  métricas por minuto, alterações de serviços e discos, estado do kernel e do
+  sistema, pacotes a cada cinco minutos, erros do journal e registros de
+  coredump. Fontes incompletas preservam a última referência válida. O banco é
+  privado, limitado a 64 MiB e mantém os registros quando chega ao limite.
+  Inventário marca janela de observação. Journal mantém horário e boot da fonte.
+- Automações de desempenho, energia, áudio, recuperação Web, Sessão básica,
+  orientação de agentes e retenção do monitor residente ficam suspensas no
+  perfil Auditor. A política vigente de KWin e do perfil de trackpad da Steam
+  continua aplicável. Atalhos, teclado virtual e controles de entrada mantêm
+  seus caminhos existentes.
+- O foco headless passou com **52 testes** em 5,45 s
+  (`run-znezn39y`). O lote Qt e regressões relacionadas passou com **209
+  testes** em 32,07 s (`run-qr8ih01l`). Ambos usaram Python 3.14.7,
+  HOME/XDG e temporários privados e execução sequencial. Os artefatos estão
+  em `.scratch/dev-tests/` ou na retenção revisada do projeto.
+- A GUI de desenvolvimento abriu pelo ponto de entrada real em KDE/Wayland
+  e exibiu **14 registros** na linha do tempo a partir de um estado isolado.
+  A primeira leitura confirmou as 12 fontes de inventário e journal.
+  Evidência local privada em `.scratch/audit-wayland-3KUNKYjw/`.
+  A prova verificou disponibilidade dos controles na interface. A abertura
+  física do teclado, os botões do Deck e um ciclo longo de coleta continuam
+  sem medição deste incremento.
+- O modo de primeiro plano registrou **uma amostra e 12 fontes** com a janela
+  fechada e encerrou após `audit disable`. Evidência privada em
+  `.scratch/audit-headless-ou5tykzw/`. A retomada das automações após desativar
+  passou com **59 testes focados** em 13,86 s (`run-sgpz4o13`).
+- Código da revisão confirmada em
+  `9668805e4444ee1ff23f2e4c11fb32d48fe1e31d`, no
+  [PR #15](https://github.com/Misael-art/Folego/pull/15), com base na
+  continuidade da b17. No [CI da revisão](https://github.com/Misael-art/Folego/actions/runs/45013634730),
+  headless **1.517 aprovados, 2 pulados** e Qt **1.958 aprovados, 2 pulados**.
+  Os contratos de CLI em HOME descartável e a prévia nativa Windows também passaram.
+- As suítes locais completas rodaram em sequência depois da carga de outro
+  projeto, em escopos de um núcleo e 2 GiB com 13 GiB livres no Btrfs. O sensor
+  ACPI variou de 55 a 71 °C com limite passivo de 100 °C. `./dev check`
+  terminou na etapa headless com **1.539 aprovados, 2 pulados e 1 falha**
+  (`run-xaw9huz6`). `./dev test` terminou com **1.981 aprovados, 2 pulados
+  e 1 falha** (`run-3hqhjw9p`). Ambos encontraram a mesma falha de permissões
+  em `tests/test_codex_rendering.py`, pré-existente no checkout e fora do PR.
+  Sob umask `077`, a fixture já nasce com modo `0600` e o teste aplica o
+  mesmo modo antes de esperar um conflito.
+- Quatro execuções encerradas foram movidas integralmente para
+  `.scratch/dev-tests-reviewed/` para respeitar o limite de QA. Foram
+  conferidos a ausência de uso observada, o filesystem, o inode e o hash
+  de cada recibo: `run-poop9bs8`, `run-cx2h17p9`, `run-z1mja7qi` e
+  `run-ixlh8o8t`. Os três primeiros lotes desta tarefa
+  (`run-c54frnxy`, `run-mvk6g9ff` e `run-znezn39y`) foram preservados no
+  mesmo destino com as mesmas verificações. A instalação local b17 permanece
+  com seu binário anterior.
 
 ## Widgets opcionais na Sessão básica e custo do monitor de entrada — 16/11/2026
 

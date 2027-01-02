@@ -1,0 +1,13 @@
+[Unit]
+Description=Fôlego job reference checks
+
+[Socket]
+ListenStream=/run/folego-job-references.sock
+SocketMode=0600
+SocketUser=@UID@
+Accept=yes
+MaxConnections=2
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

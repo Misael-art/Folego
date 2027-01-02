@@ -12,6 +12,54 @@ def _json(capsys):
     return json.loads(capsys.readouterr().out)
 
 
+def test_ready_line_is_exact_even_when_reusing_a_registered_root(monkeypatch, capsys):
+    from folego.actions import workload
+
+    monkeypatch.setattr(workload, "capacity", lambda *a: dict(
+        decision="ready", reasons=[], temporary_root="/data/jobs", temporary_root_reused=True))
+    args = ["session", "capacity", "--ram-mib", "1820", "--disk-mib", "245"]
+    assert cli.main(args) == 0
+    assert capsys.readouterr().out == "ready\n"
+    assert cli.main([*args, "--json"]) == 0
+    assert _json(capsys)["temporary_root_reused"]
+
+
+def test_capacity_automatically_waits_for_competition_and_respects_zero(monkeypatch, capsys):
+    from folego.actions import workload
+
+    waits = []
+    busy = dict(decision="wait", concurrent_work=True, retry_after_s=20, reasons=["busy"])
+    responses = iter([busy.copy(), busy.copy(), busy.copy(), busy.copy(),
+                      dict(decision="ready", reasons=[])])
+    monkeypatch.setattr(workload, "capacity", lambda *a: next(responses))
+    monkeypatch.setattr(workload.time, "sleep", waits.append)
+    args = ["session", "capacity", "--ram-mib", "512", "--disk-mib", "64"]
+    assert cli.main([*args, "--rechecks", "0", "--json"]) != 0
+    assert _json(capsys)["rechecks_used"] == 0 and not waits
+    assert cli.main(args) == 0
+    output = capsys.readouterr()
+    assert waits == [20, 20, 20] and output.out == "ready\n"
+    assert output.err.count("busy") == 3
+
+
+def test_non_concurrent_rechecks_are_opt_in_and_run_still_needs_estimates(monkeypatch, capsys, tmp_path):
+    from folego.actions import workload
+
+    waits = []
+    responses = iter([dict(decision="wait", retry_after_s=20, reasons=["busy"]),
+                      dict(decision="wait", retry_after_s=20, reasons=["busy"]),
+                      dict(decision="ready", retry_after_s=None, reasons=[])])
+    monkeypatch.setattr(workload, "capacity", lambda *a: next(responses))
+    monkeypatch.setattr(workload.time, "sleep", waits.append)
+    args = ["session", "capacity", "--ram-mib", "512", "--disk-mib", "64", "--json"]
+    assert cli.main(args) != 0 and _json(capsys)["rechecks_used"] == 0
+    assert cli.main([*args, "--rechecks", "2"]) == 0
+    assert _json(capsys)["rechecks_used"] == 1 and waits == [20]
+    target = tmp_path / "must-not-start"
+    assert cli.main(["session", "run", "--rechecks", "1", "--", "touch", str(target)]) != 0
+    assert "exige --ram-mib" in capsys.readouterr().err and not target.exists()
+
+
 def _proc(fake_proc):
     build_proc(fake_proc, pids=[
         dict(pid=PID, comm="builder", ppid=1, pgid=900, session=901,

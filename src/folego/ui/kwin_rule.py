@@ -37,12 +37,27 @@ def _tools(which=shutil.which):
     return write, read
 
 
-def _rules(read, run) -> list:
-    result = run([read, "--file", FILE, "--group", "General", "--key", "rules"],
+def _read_order(read, run, key):
+    result = run([read, "--file", FILE, "--group", "General", "--key", key],
                  capture_output=True, text=True, check=False, timeout=5)
     if result.returncode:
         raise RuntimeError("não foi possível ler as regras do KWin; configuração preservada")
     return [item for item in (result.stdout or "").strip().split(",") if item]
+
+
+def _rules(read, run):
+    order = _read_order(read, run, "Order")
+    legacy = _read_order(read, run, "rules")
+    if order and legacy and order != legacy:
+        raise RuntimeError("Listas de regras divergentes no KWin. Configuração preservada.")
+    return ("Order", order) if order else ("rules", legacy)
+
+
+def _write_order(write, run, key, rules):
+    args = [write, "--file", FILE, "--group", "General", "--key"]
+    run([*args, key, ",".join(rules)], check=True)
+    if key == "rules":
+        run([*args, "count", str(len(rules))], check=True)
 
 
 def _reload(run, which=shutil.which) -> bool:
@@ -61,28 +76,27 @@ def installed(*, run=subprocess.run, which=shutil.which) -> bool:
         _write, read = _tools(which)
     except RuntimeError:
         return False
-    return GROUP in _rules(read, run)
+    return GROUP in _rules(read, run)[1]
 
 
 def install(title: str, x: int, y: int, *, confirmed: bool, run=subprocess.run, which=shutil.which) -> dict:
     if not confirmed:
         raise ValueError("criar a regra do KWin exige confirmação explícita")
     write, read = _tools(which)
-    rules = _rules(read, run)
+    order_key, rules = _rules(read, run)
     for key, value in rule_keys(title, x, y).items():
         run([write, "--file", FILE, "--group", GROUP, "--key", key, value], check=True)
     if GROUP not in rules:
         rules.append(GROUP)
-        run([write, "--file", FILE, "--group", "General", "--key", "rules", ",".join(rules)], check=True)
-        run([write, "--file", FILE, "--group", "General", "--key", "count", str(len(rules))], check=True)
+        _write_order(write, run, order_key, rules)
     return {"group": GROUP, "rules": rules, "reloaded": _reload(run, which)}
 
 
 def remove(*, run=subprocess.run, which=shutil.which) -> dict:
     write, read = _tools(which)
-    rules = [item for item in _rules(read, run) if item != GROUP]
-    run([write, "--file", FILE, "--group", "General", "--key", "rules", ",".join(rules)], check=True)
-    run([write, "--file", FILE, "--group", "General", "--key", "count", str(len(rules))], check=True)
+    order_key, current = _rules(read, run)
+    rules = [item for item in current if item != GROUP]
+    _write_order(write, run, order_key, rules)
     run([write, "--file", FILE, "--group", GROUP, "--key", "Description", "--delete"], check=True)
     for key in rule_keys("", 0, 0):
         run([write, "--file", FILE, "--group", GROUP, "--key", key, "--delete"], check=True)

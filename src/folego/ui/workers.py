@@ -20,11 +20,15 @@ class Poller(QObject):
     error = Signal(str)
 
     def __init__(self, collect_fn, interval_s: float = 2.0, parent=None, *,
-                 offload: bool = False, drain_ms: int = 50):
+                 offload: bool = False, drain_ms: int = 50, discard_on_pause: bool = False):
         super().__init__(parent)
         self._collect = collect_fn
         self._offload = offload
         self._inflight = False
+        # Only live readings opt in. Other pollers may return operation receipts
+        # that must still be delivered after a view has been hidden.
+        self._discard_on_pause = discard_on_pause
+        self._discard_inflight = False
         self._stop = threading.Event()
         self._requests: queue.Queue = queue.Queue(maxsize=1)
         self._results: queue.Queue = queue.Queue()
@@ -68,6 +72,11 @@ class Poller(QObject):
                 return
             self._inflight = False
             self._drain_timer.stop()
+            if self._discard_inflight:
+                self._discard_inflight = False
+                if self._timer.isActive():
+                    self.request()
+                return
             if kind == "ok":
                 self.snapshot_ready.emit(payload)
             else:
@@ -84,6 +93,7 @@ class Poller(QObject):
         """Stop polling without tearing the worker down: resume() is real."""
         self._timer.stop()
         if self._offload:
+            self._discard_inflight = self._discard_on_pause and self._inflight
             self._drain_timer.stop()
 
     def resume(self):

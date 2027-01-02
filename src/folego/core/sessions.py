@@ -20,6 +20,7 @@ import fcntl
 import json
 import math
 import os
+import stat
 import time
 import uuid
 from dataclasses import dataclass, field, replace
@@ -96,6 +97,7 @@ class Session:
     ended_at: float | None = None
     ended_reason: str | None = None
     artifacts: tuple[Artifact, ...] = ()
+    observer_pid_namespace: int | None = None
 
     @property
     def ended(self) -> bool:
@@ -112,6 +114,7 @@ class Session:
             "disconnected_at": self.disconnected_at, "ended_at": self.ended_at,
             "ended_reason": self.ended_reason,
             "artifacts": [item.to_dict() for item in self.artifacts],
+            "observer_pid_namespace": self.observer_pid_namespace,
         }
 
     @classmethod
@@ -134,8 +137,11 @@ class Session:
         artifacts = data.get("artifacts", [])
         if not isinstance(artifacts, list):
             raise SessionError("artefatos não são uma lista")
+        namespace = data.get("observer_pid_namespace")
+        if namespace is not None and (type(namespace) is not int or namespace <= 0):
+            raise SessionError("namespace de PID do registro inválido")
         return cls(
-            session_id=session_id, pid=pid, starttime=starttime, boot_id=boot_id,
+            observer_pid_namespace=namespace, session_id=session_id, pid=pid, starttime=starttime, boot_id=boot_id,
             uid=uid, created_at=created_at, heartbeat_at=heartbeat_at,
             state=state, project=str(data.get("project", "")),
             label=str(data.get("label", "")),
@@ -199,6 +205,8 @@ class SessionRegistry:
         self._boot_id_fn = boot_id_fn
         self.policy = policy or SessionPolicy()
         self._lock_path = self.path.with_name(self.path.name + ".lock")
+        self._display_cache = None
+        self._display_seen = False
 
     # ------------------------------------------------------------- persistence
 
@@ -220,6 +228,10 @@ class SessionRegistry:
             raw = json.loads(self.path.read_text())
         except (OSError, ValueError) as exc:
             raise SessionError(f"registro de sessões ilegível: {exc}") from exc
+        return self._decode(raw)
+
+    @staticmethod
+    def _decode(raw) -> list[Session]:
         if not isinstance(raw, dict):
             raise SessionError("registro de sessões não é um objeto")
         if raw.get("version") != SCHEMA_VERSION:
@@ -246,13 +258,32 @@ class SessionRegistry:
             raise SessionError("boot_id indisponível: não é possível distinguir reboots")
         return boot
 
+    def _pid_namespace(self):
+        try:
+            return (self.proc_root / "self/ns/pid").stat().st_ino
+        except OSError:
+            return None
+
     def _refresh(self, session: Session, now: float, boot: str) -> Session:
         if session.state == ENDED:
             return session
         if boot and session.boot_id != boot:
             return replace(session, state=ENDED, ended_at=now,
                            ended_reason="boot mudou desde o registro")
+        if not boot or (session.observer_pid_namespace is not None
+                        and self._pid_namespace() != session.observer_pid_namespace):
+            return session
         live = procfs.read_proc(self.proc_root, session.pid)
+        if live is None:
+            # Missing fields or a restricted /proc must preserve keep_active.
+            try:
+                (self.proc_root / str(session.pid)).stat()
+            except FileNotFoundError:
+                pass
+            except OSError:
+                return session
+            else:
+                return session
         if live is None or live.state == "Z":
             return replace(session, state=ENDED, ended_at=now,
                            ended_reason="processo não existe mais (ou é zumbi)")
@@ -295,6 +326,51 @@ class SessionRegistry:
         sessions, _ = self._refresh_all(sessions, self._clock(), boot)
         return tuple(sessions)
 
+    def active_for_display(self) -> tuple[Session, ...]:
+        """UI only. Cache parsed records, never liveness, exclusions or action checks."""
+        try:
+            try:
+                info = self.path.lstat()
+            except FileNotFoundError:
+                if not self._display_seen:
+                    return ()
+                raise
+            self._display_seen = True
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise SessionError("tipo ou vínculos inesperados no registro de sessões")
+            with self._locked():
+                active = self._display_records()
+        except (OSError, ValueError, TypeError, AttributeError, OverflowError,
+                RecursionError, SessionError) as exc:
+            self._display_cache = None
+            raise SessionError(f"registro de sessões indisponível: {exc}") from exc
+        boot = self._current_boot_for_read()
+        now = self._clock()
+        refreshed = (self._refresh(item, now, boot) for item in active)
+        return tuple(item for item in refreshed if not item.ended)
+
+    def _display_records(self):
+        def identity(info):
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise SessionError("tipo ou vínculos inesperados no registro de sessões")
+            return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
+                    info.st_ctime_ns, info.st_mode, info.st_uid, info.st_gid)
+
+        # Reopen even on a hit, so lost access never becomes a stale success.
+        fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as source:
+            key = identity(os.fstat(fd))
+            if self._display_cache is not None and self._display_cache[0] == key:
+                active = self._display_cache[1]
+            else:
+                records = self._decode(json.load(source))
+                active = tuple(item for item in records if not item.ended)
+            if identity(os.fstat(fd)) != key or identity(self.path.lstat()) != key:
+                raise SessionError("registro de sessões mudou durante a leitura")
+            self._display_cache = ((key, active) if key[2] <= 8 * 1024 * 1024
+                                   and len(active) <= 256 else None)
+            return active
+
     def _current_boot_for_read(self) -> str:
         """Leitura nunca inventa sessões se o boot_id sumiu; refresh vira no-op."""
         try:
@@ -332,11 +408,12 @@ class SessionRegistry:
             raise SessionError(f"pid {pid} pertence a uid {live.uid}, não a {own_uid}")
         boot = self._boot()
         now = self._clock()
+        namespace = self._pid_namespace()
         with self._locked():
             sessions = self._load()
             for item in sessions:
                 if (not item.ended and item.boot_id == boot and item.pid == live.pid
-                        and item.starttime == live.starttime):
+                        and item.starttime == live.starttime and item.observer_pid_namespace in (None, namespace)):
                     updated = replace(
                         item, project=project or item.project,
                         label=label or item.label,
@@ -348,7 +425,7 @@ class SessionRegistry:
                     return updated
             cgroup = read_cgroup(live.pid, self.proc_root)
             session = Session(
-                session_id=str(uuid.uuid4()), pid=live.pid,
+                observer_pid_namespace=namespace, session_id=str(uuid.uuid4()), pid=live.pid,
                 starttime=live.starttime, boot_id=boot, uid=live.uid,
                 created_at=now, heartbeat_at=now, state=ACTIVE,
                 project=project, label=label, keep_active=keep_active,

@@ -67,6 +67,27 @@ Este projeto não depende do HOME, disco, venv, serviços ou skills do host ante
   Nunca encher runtime real, sinalizar agentes/daemons de trabalho ou recriar
   serviços UUID para produzir evidência.
 
+### Reparo automático do estado SQLite do Codex solicitado em 26/11
+
+O usuário autorizou o Fôlego a reverter automaticamente uma transação SQLite
+interrompida (*hot journal*) nos bancos em modo rollback da raiz do Codex
+(`$CODEX_HOME` ou `~/.codex`) e de `sqlite/`, depois que isso travou o Codex
+Desktop. O efeito exige diário de intenção, cópia verificada em destino
+persistente, revalidação no ato e nenhum processo usando o banco. Ele passa pelo
+Modo Auditor e por um disjuntor. Só o SQLite reverte; nada é apagado à mão, WAL
+não é tocado e nenhum processo é sinalizado. Escopo em `actions/codex_state_recovery.py`.
+
+### Perfis de controle de desktop solicitados em 25/11
+
+A escolha persistente do usuário no seletor ou na CLI autoriza o mapa alternativo
+PhaseZero no desktop KDE do Deck. Steam Input é o padrão. O monitor de entrada
+só pode iniciar a unidade transitória própria no desktop verificado, com recibo,
+orçamento e conferência das saídas virtuais. O leitor usa HID em modo de leitura
+e captura temporariamente os dois canais internos do mesmo Deck. Jogos,
+front-ends, leases e outros mapeadores têm prioridade. Ao sair, o kernel libera
+os descritores. Preservar controles externos, drivers, sessões e perfis do Steam.
+O escopo e o retorno físico estão em `docs/ACESSIBILIDADE.md`.
+
 ### Recuperação manual autorizada em 30/10
 
 O incidente de entrada autoriza cards acionáveis e **Habilitar tudo**: solicitação
@@ -77,6 +98,14 @@ owner, inclusive a persistência FTS suportada. Usar intenção/ID, revalidaçã
 resultado por capacidade; desconhecido bloqueia repetição. Não autoriza fechar
 Steam, reset USB, alterar perfis às cegas ou reiniciar a sessão como teste.
 A supervisão automática continua restrita ao contrato anterior de entrada.
+
+### Download do kernel do Deck autorizado em 30/12
+
+Pedido do usuário: o processo do driver da Valve deve ser automatizado, e o
+próprio Fôlego baixa o pacote. A confirmação única da revisão, que mostra
+arquivo, tamanho, origem e SHA-256, dispensa a etapa manual acima de 70 MB
+somente para esse pacote fixado. Outros downloads seguem a regra por rede.
+Instalação e padrão do GRUB continuam sob demanda, sem reinício automático.
 
 ### Modo Desempenho autorizado em 03/11
 
@@ -176,4 +205,5 @@ permanecem.
 - Neste host com resets abruptos, nenhum incremento revisável pode depender apenas do disco local: após gates, confirme o commit no GitHub e registre o SHA e o estado dos checks na passagem. Dados que não pertencem ao Git exigem recuperação independente antes de eventual reinstalação.
 - PR cabe ao incremento revisável; release somente a marco elegível com versão/artefatos/notas e gates completos, dentro da autorização de publicação vigente. Não gerar release por manutenção destas regras. Preserve limites de merge/deploy e falhas preexistentes; acesso autenticado não amplia autorização.
 - Fontes e receitas ficam no Git; bancos, ROMs, assets privados, SDKs, builds, caches e pacotes de resgate seguem owner/destino próprios e recuperação verificável. `.gitignore` não é backup. Novo arquivo acima de 10 MiB exige revisão; downloads acima de 70 MB são manuais, inclusive o pacote dividido, com origem/tamanho/hash/destino preparados.
+- Exceção local de 13/12 para o limite de download acima de 70 MB. Neste projeto, o usuário pode dispensar a etapa manual por perfil em Opções. Consulte `./dev run downloads check --json` no host imediatamente antes da transferência e novamente em cada mudança de rede. A exceção exige saída zero, `ok` e `exempt` ambos verdadeiros. Falha ou incerteza mantém o padrão manual. Preserve os requisitos de origem, integridade, destino e autorização da tarefa.
 - Ao fechar, mantenha apenas os gerados necessários e atualize o handoff existente com SHA, testes no host, limites de validação, bloqueio e próximo passo. Não declare produto pronto quando faltar evidência do alvo real, nem deixe um único exemplar de trabalho útil sem proteção identificada.

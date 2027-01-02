@@ -44,3 +44,24 @@ def test_slow_history_never_runs_on_gui_thread_or_builds_a_queue(qapp, fake_home
         release.set()
         timer.stop()
         win.close()
+
+
+def test_startup_marks_are_monotonic_and_pending_readers_ignore_quit(qapp, fake_home):
+    window = MainWindow(startup_defaults=True)
+    calls = []
+    try:
+        window._after_open(0, lambda: calls.append("reader"))
+        assert not calls
+        window.show()
+        qapp.processEvents()
+        assert calls == ["reader"]
+        window._freshness_tick()
+        measured = window.startup_ms.copy()
+        assert 0 <= measured["window"] <= measured["first_paint"] <= measured["first_tick"]
+        window._freshness_tick()
+        assert window.startup_ms == measured
+        window._after_open(0, lambda: calls.append("late"))
+    finally:
+        window.quit()
+        qapp.processEvents()
+    assert calls == ["reader"]

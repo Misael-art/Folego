@@ -6,9 +6,18 @@ from dataclasses import dataclass, field
 import math
 import time
 
+from . import apu
+from .deck_sensors import pd_fields
 from .snapshot import OK, Snapshot
 
 WINDOW_S = 240.0
+# Cooperative relief follows the recent peak, not one reading. On the Jupiter
+# (ACPI passive 100 °C) the abrupt cuts of 26/11/2026 came at most 17 s after
+# a 95–98 °C sample, with 85–92 °C spikes minutes earlier, while the next
+# sample often read 60 °C. A request that is cleared by the next cool reading
+# never reaches an agent in time.
+RELIEF_HOLD_S = 180.0
+RELIEF_MARGINS_C = (("critical", 5.0), ("danger", 10.0))
 _PRESSURE_LIMITS = (("memory", "pressure_memory", 5.0),
                     ("io", "pressure_io", 10.0),
                     ("cpu", "pressure_cpu", 25.0))
@@ -22,7 +31,33 @@ def boot_end_text(boot: dict) -> str | None:
     if (label is None or boot.get("end") != "shutdown_recorded"
             or boot.get("end_source") != "systemd-logind.service"):
         return None
+    if boot.get("end_kind") == "poweroff" and boot.get("request_origin") == "sddm-greeter":
+        return "a tela de login do SDDM solicitou o desligamento e o logind iniciou o encerramento"
     return f"{label} registrado pelo logind; conclusão não comprovada"
+
+
+def gap_text(boot: dict) -> str:
+    gap = boot.get("gap")
+    if not gap:
+        return ""
+    seconds = f"{gap['seconds']:.1f}".replace(".", ",")
+    if gap["last"] == "sample":
+        text = f"O Fôlego registrou atividade {seconds} s após o último evento do sistema"
+    elif gap["last"] == "journal":
+        text = f"O sistema registrou atividade {seconds} s após a última amostra do Fôlego"
+    else:
+        text = "Os dois últimos registros têm o mesmo horário"
+    if gap["clock"] == "wall":
+        text += " (relógio civil sujeito a ajuste)"
+    return text + ". A duração de uma eventual parada é desconhecida."
+
+
+def last_discharge_text(boot: dict) -> str:
+    change = boot.get("timeline", {}).get("last_discharge_change")
+    if not change:
+        return ""
+    return (f"Últimas leituras na bateria: {change['from_uv'] / 1_000_000:.3f} → "
+            f"{change['to_uv'] / 1_000_000:.3f} V em {change['interval_s']:g} s")
 
 
 def storage_lines(report: dict) -> list[str]:
@@ -108,19 +143,84 @@ class PressureAlertTracker:
         return alerts[0]
 
 
+JUPITER_WATCH_C = 80
+JUPITER_HOLD_C = 85
+
+
+def at_thermal_margin(celsius, passive, critical, *, jupiter):
+    """Observational marker for the timeline. Unknown is not a cooldown."""
+    if type(celsius) not in (float, int) or not -20 <= celsius <= 150:
+        return None
+    if type(critical) in (float, int) and 10 < critical <= 150 and celsius >= critical:
+        return True
+    if type(passive) not in (float, int) or not 10 < passive <= 150:
+        return None
+    return celsius >= (min(90, passive - 10) if jupiter else passive - 10)
+
+
+def thermal_guard(celsius, passive, *, jupiter):
+    """Admission advice only. Never change a fan, power profile or relief grant."""
+    if not jupiter:
+        return None
+    if (type(celsius) not in (int, float) or not -20 <= celsius <= 150
+            or type(passive) not in (int, float) or not 10 < passive <= 150):
+        return {"band": "unknown", "message": "Margem térmica sem leitura ou limite confiável"}
+    stop = min(90, passive - 10)
+    if at_thermal_margin(celsius, passive, None, jupiter=True):
+        band, message = "stop", "Margem térmica insuficiente"
+    elif celsius >= JUPITER_HOLD_C:
+        band, message = "hold", "Margem térmica reduzida. Adie o próximo lote pesado."
+    elif celsius >= JUPITER_WATCH_C:
+        band, message = "watch", "Reduza o próximo lote, use um único job e acompanhe a temperatura."
+    else:
+        band, message = "normal", ""
+    return {"band": band, "temperature_c": celsius, "stop_c": stop, "message": message}
+
+
 @dataclass
 class ThermalTracker:
     """Keep four minutes of fresh samples; never call ACPI a CPU thermometer."""
 
     samples: deque = field(default_factory=lambda: deque(maxlen=150))
     identity: tuple[str, str] | None = None
+    last_limit: float | None = None
+
+    def _held_relief(self, now):
+        if self.last_limit is None:
+            return None
+        held = max((item[1] for item in self.samples if 0 <= now - item[0] <= RELIEF_HOLD_S),
+                   default=-float("inf"))
+        return next((level for level, margin in RELIEF_MARGINS_C if held >= self.last_limit - margin), None)
 
     def observe(self, snapshot: Snapshot) -> dict:
+        result = self._temperature(snapshot)
+        result["thermal_guard"] = thermal_guard(
+            snapshot.temperature_c if result["current_c"] is not None else None,
+            snapshot.thermal_passive_c, jupiter=snapshot.jupiter)
+        if snapshot.mono > 0 and 0 <= time.monotonic() - snapshot.mono <= 15:
+            if snapshot.jupiter and snapshot.fan_flagged and snapshot.fan_status == "measured":
+                result["fan_flag"] = True
+            result.update(fan_status=snapshot.fan_status, fan_sensor=snapshot.fan_sensor,
+                          recovery_guard=snapshot.recovery_guard,
+                          cpu_frequency_khz=snapshot.cpu_frequency_khz,
+                          cpu_frequency_state=snapshot.cpu_frequency_state,
+                          desktop=snapshot.desktop, **pd_fields(snapshot), **apu.fields(snapshot))
+            if (snapshot.jupiter and snapshot.fan_status == "fault"
+                    and snapshot.fan_sensor and snapshot.fan_rpm is None):
+                result["cooling_notice"] = "O sensor da ventoinha indicou falha."
+            elif result.get("zero_hot"):
+                result["cooling_notice"] = "O sensor registrou 0 RPM com calor persistente."
+        else:
+            result["fan_rpm"] = None
+        return result
+
+    def _temperature(self, snapshot: Snapshot) -> dict:
         now = snapshot.mono
         identity = (snapshot.boot_id, snapshot.temperature_sensor)
         if self.identity != identity:
             self.samples.clear()
             self.identity = identity
+            self.last_limit = None
         while self.samples and now - self.samples[0][0] > WINDOW_S:
             self.samples.popleft()
         value = snapshot.temperature_c
@@ -128,6 +228,7 @@ class ThermalTracker:
                 or not -20 <= value <= 150 or not snapshot.temperature_sensor
                 or (snapshot.sources and snapshot.source("temperature").status != OK)):
             return {"state": "unknown", "reason": "temperatura ausente ou antiga",
+                    "relief": self._held_relief(max(now, time.monotonic())) if now > 0 else None,
                     "current_c": None, "peak_c": None, "sensor": snapshot.temperature_sensor,
                     "fan_rpm": snapshot.fan_rpm, "passive_c": None,
                     "critical_c": None, "top_process": None,
@@ -148,6 +249,7 @@ class ThermalTracker:
         passive = snapshot.thermal_passive_c
         critical = snapshot.thermal_critical_c
         limit = passive if passive is not None else critical
+        self.last_limit = limit
         state = "observed"
         if critical is not None and value >= critical:
             state = "critical"
@@ -157,7 +259,8 @@ class ThermalTracker:
             state = "high"
         elif limit is not None and peak[1] >= limit - 5:
             state = "recent_high"
-        return {"state": state, "current_c": round(value, 1),
+        relief = self._held_relief(now)
+        return {"state": state, "current_c": round(value, 1), "relief": relief,
                 "peak_c": round(peak[1], 1), "sensor": snapshot.temperature_sensor,
                 "fan_rpm": snapshot.fan_rpm, "passive_c": passive,
                 "critical_c": critical, "top_process": peak[2],

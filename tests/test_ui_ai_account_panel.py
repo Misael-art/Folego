@@ -150,7 +150,8 @@ def test_declared_reset_reminder_is_labelled_and_requested_per_account(qapp):
                                     observed_at=time.time(), declared=True)
     panel = AccountPanel('codex', rows)
     labels = '\n'.join(label.text() for label in panel.findChildren(QLabel))
-    assert 'Tickets de reset · 1 disponíveis' in labels and 'lembrete seu' in labels
+    assert 'Tickets de reset · 1 no lembrete' in labels and 'lembrete seu' in labels
+    assert '1 disponível' not in labels
     requested = []
     panel.reset_note_requested.connect(lambda provider, account: requested.append((provider, account)))
     next(b for b in panel.findChildren(QPushButton) if b.text() == 'Lembrete de reset…').click()

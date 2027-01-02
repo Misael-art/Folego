@@ -134,6 +134,12 @@ class DesktopRecovery:
                     raise ProbeError("endpoint padrão não comprovado")
                 default = answer.stdout.strip()
                 rows = self._audio_nodes(binary, singular)
+                if key == "microphone" and list(scope) == ["microphone"]:
+                    from .deck_profiles import ECHO_LEVEL, echo_target
+                    echo = echo_target(rows, default)
+                    if echo and echo["value"] < ECHO_LEVEL:
+                        result[key] = {"echo": echo}
+                        continue
                 eligible = [r for r in rows if not r["name"].endswith(".monitor") and self._port_available(r)]
                 target = next((r for r in eligible if r["name"] == default), None)
                 if target is None and len(eligible) == 1:
@@ -174,6 +180,28 @@ class DesktopRecovery:
             raise ProbeError("grafo de áudio incompleto/desconhecido")
         return rows
 
+    def adjust_echo(self, target):
+        from .deck_profiles import ECHO_LEVEL, echo_target
+        binary = self.which("pactl")
+        if not binary:
+            return False, "Pulse indisponível"
+
+        def observe():
+            default = self.command([binary, "get-default-source"])
+            if default.returncode:
+                raise ProbeError("Entrada padrão desconhecida")
+            return echo_target(self._audio_nodes(binary, "source"), default.stdout.strip())
+
+        before = observe()
+        if not before or before != target or before["value"] >= ECHO_LEVEL:
+            return False, "Entrada ou ganho do Echo mudou. Configuração preservada."
+        result = self.command([binary, "set-source-volume", str(before["index"]), "85%"], effect=True)
+        after = observe()
+        if (result.returncode or not after or after != {**before, "value": after["value"]}
+                or after["value"] not in (ECHO_LEVEL, ECHO_LEVEL + 1)):
+            raise UncertainEffect("Ganho do Echo não confirmado. Consulte o resultado antes de repetir.")
+        return True, "Echo ajustado para 85%. Teste a voz no aplicativo com o filtro BigLinux."
+
     def enable_audio(self, key, target):
         binary = self.which("pactl")
         if not binary or not target or target.get("error"):
@@ -204,7 +232,7 @@ class DesktopRecovery:
                  and default.stdout.strip() == name and any(v.get("value", 0) > 0 for v in after["volume"].values()))
         return ready, "padrão habilitado, sem mute e com volume; teste físico pendente" if ready else "áudio não confirmado"
 
-    def open_keyboard(self, report):
+    def open_keyboard(self, report, *, allow_enable=True):
         if report["backend"] != "kwin":
             return False, "abertura direta exige backend do compositor; nenhum teclado foi instalado"
         native = self.native
@@ -213,6 +241,8 @@ class DesktopRecovery:
         mode = props.get("mode")
         if props.get("available") != "true" or mode not in ("0", "1", "2"):
             return False, "provedor de teclado indisponível; configuração atual preservada"
+        if mode == "0" and not allow_enable:
+            return False, "teclado virtual desabilitado no KDE"
         changed = mode != "2"
         restore_mode = "1" if mode == "0" else mode
         try:
@@ -221,7 +251,7 @@ class DesktopRecovery:
                              "org.kde.kwin.VirtualKeyboard", "mode", "2"])
             native.call([native.qdbus, report["service_owner"], "/VirtualKeyboard", "org.kde.kwin.VirtualKeyboard.forceActivate"])
             visible = False
-            for _ in range(6):
+            for _ in range(15):
                 current = native.props(report["service_owner"], "/VirtualKeyboard", "org.kde.kwin.VirtualKeyboard")
                 if current.get("visible") == "true":
                     visible = True
@@ -230,15 +260,23 @@ class DesktopRecovery:
         finally:
             if changed:
                 native.deadline = native.clock() + 2
-                native.call([native.qdbus, report["service_owner"], "/VirtualKeyboard", PROPERTIES + ".Set",
-                             "org.kde.kwin.VirtualKeyboard", "mode", restore_mode])
+                current = native.props(report["service_owner"], "/VirtualKeyboard", "org.kde.kwin.VirtualKeyboard")
+                if current.get("mode") == "2":
+                    native.call([native.qdbus, report["service_owner"], "/VirtualKeyboard", PROPERTIES + ".Set",
+                                 "org.kde.kwin.VirtualKeyboard", "mode", restore_mode])
         current = native.props(report["service_owner"], "/VirtualKeyboard", "org.kde.kwin.VirtualKeyboard")
         if current.get("mode") != restore_mode:
             raise UncertainEffect("modo anterior do teclado não confirmado; não repetir")
-        visible = visible and current.get("visible") == "true"
-        return visible, "teclado visível; abertura automática por toque preservada" if visible else "KWin não exibiu o teclado; confirme provedor e aplicativo com campo de texto"
+        if visible:
+            time.sleep(.2)
+            current = native.props(report["service_owner"], "/VirtualKeyboard", "org.kde.kwin.VirtualKeyboard")
+        visible = (visible and current.get("mode") == restore_mode and current.get("visible") == "true"
+                   and current.get("active") != "false")
+        if not visible:
+            return False, "O painel do KDE não permaneceu visível. Use Abrir teclado do Fôlego."
+        return True, "Painel do KDE visível. Teste a digitação no campo desejado."
 
-    def enable_devices(self, key, report, *, delegated=False):
+    def enable_devices(self, key, report, *, delegated=False, before_enable=None):
         kinds = {key}
         devices = [d for d in report["devices"] if kinds.intersection(d["kinds"])]
         if key == "touchpad" and not devices:
@@ -253,20 +291,27 @@ class DesktopRecovery:
                 matching = next((d for d in current["devices"] if d["key"] == device["key"]), None)
                 if (current["errors"] or current["blockers"] or current["boot_id"] != report["boot_id"]
                         or current["service_owner"] != report["service_owner"] or matching is None
-                        or any(matching[k] != device[k] for k in ("key", "event", "name", "stable"))):
+                        or any(matching[k] != device[k] for k in ("key", "event", "name", "stable", "kinds"))):
                     return False, "identidade/sessão/propriedade mudou antes do efeito; entrada preservada"
+                if matching["enabled"] is None:
+                    return False, "estado atual da entrada desconhecido; verifique novamente"
                 device = matching
                 if device["enabled"] is True:
                     continue
                 if not device["repairable"]:
                     return False, "compositor não autoriza reabilitar este dispositivo"
+                if before_enable and (reason := before_enable(current, matching)):
+                    return False, reason
                 self.native.deadline = self.native.clock() + 2
                 self.native.call([self.native.qdbus, report["service_owner"], DEVICE_ROOT + "/" + device["event"],
                     PROPERTIES + ".Set", DEVICE_IFACE, "enabled", "true"])
         after = self.native.collect()
         found = {d["key"]: d for d in after["devices"]}
         ready = (not after["errors"] and after["service_owner"] == report["service_owner"]
-                 and after["boot_id"] == report["boot_id"] and all(found.get(d["key"], {}).get("enabled") is True for d in devices))
+                 and after["boot_id"] == report["boot_id"] and all(
+                     (current := found.get(d["key"])) and current["enabled"] is True
+                     and all(current[k] == d[k] for k in ("event", "name", "stable", "kinds"))
+                     for d in devices))
         return ready, "habilitado e verificado no compositor; teste físico pendente" if ready else "habilitação não confirmada pelo compositor"
 
     def repair_touch(self, peer):

@@ -10,15 +10,18 @@ import os
 from PySide6.QtCore import (QPoint, QRect, QRectF, Qt, QTimer, QPropertyAnimation,
                             QVariantAnimation, QEasingCurve, QEvent)
 from PySide6.QtGui import (QActionGroup, QGuiApplication, QWindow, QFont, QPainter,
-                           QPainterPath, QPen, QColor, QRegion)
+                           QPainterPath, QPen, QColor, QRegion, QLinearGradient)
 from PySide6.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget, QSizePolicy, QApplication,
                                QGraphicsOpacityEffect)
 
+from .deck_selector import DeckButton
 from . import title_signal
 from .desktop_caps import detect
-from .theme import (_background_color, background, themed_style, TOKENS, THEMES, choose_theme,
-                    set_control_icon, on_theme_change, theme_swatch)
+from .desktop_preferences import WIDGET_VIEWS
+from .theme import (_background_color, background, themed_style, TOKENS,
+                    set_control_icon, on_theme_change)
+from .view_menu import ThemeMenu, review_menu, background_actions, widget_actions
 from .palettes import readable
 from .mini_ai_strip import MiniAIStrip
 from ..core.battery_alerts import (VOLTAGE_BANDS, VOLTAGE_NAMES, battery_band, remaining_text,
@@ -27,12 +30,14 @@ from ..core.battery_alerts import (VOLTAGE_BANDS, VOLTAGE_NAMES, battery_band, r
 POSITION_KEY = "compact/position"
 WIDGET_TITLE = "Fôlego — widget"
 FLOAT_MODES = ('compact', 'mini')
-DOCK_MODES = (*FLOAT_MODES, 'right', 'left', 'top')
+DOCK_MODES = tuple(mode for mode, _ in WIDGET_VIEWS)
 MINI_WIDTH = 384
 MINI_HEIGHT = 46
 COMPACT_WIDTH = 268
 SLIM_TOP_WIDTH = 900
 SLIM_TOP_HEIGHT = 120
+NARROW_TOP_WIDTH = 620
+STACKED_TOP_WIDTH = 420
 
 
 def dock_geometry(mode: str, area: QRect) -> QRect:
@@ -40,7 +45,10 @@ def dock_geometry(mode: str, area: QRect) -> QRect:
     if mode not in ('right', 'left', 'top') or not area.isValid():
         raise ValueError('Borda ou tela indisponível')
     if mode == 'top':
-        height = min(area.height(), SLIM_TOP_HEIGHT if area.width() >= SLIM_TOP_WIDTH else 190)
+        height = (SLIM_TOP_HEIGHT if area.width() >= SLIM_TOP_WIDTH else
+                  190 if area.width() >= NARROW_TOP_WIDTH else
+                  212 if area.width() >= STACKED_TOP_WIDTH else 264)
+        height = min(area.height(), height)
         return QRect(area.left(), area.top(), area.width(), height)
     width = min(128, max(112, area.width() // 12))
     width = min(width, area.width())
@@ -163,7 +171,10 @@ class RoundedCard(QFrame):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         path = QPainterPath()
         path.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 12, 12)
-        painter.fillPath(path, _background_color(TOKENS.surface))
+        surface = QLinearGradient(0, 0, self.width(), 0)
+        surface.setColorAt(0, _background_color(TOKENS.surface_alt))
+        surface.setColorAt(.4, _background_color(TOKENS.surface))
+        painter.fillPath(path, surface)
         painter.setPen(QPen(QColor(TOKENS.border), 1))
         painter.drawPath(path)
         painter.end()
@@ -239,7 +250,6 @@ class CompactWindow(QWidget):
             f"QPushButton {{background:{background(TOKENS.surface_alt)};color:{TOKENS.text};border:1px solid {TOKENS.border};"
             "border-radius:7px;padding:2px 4px;}"
             f"QPushButton:hover {{border-color:{TOKENS.accent};}}")
-        from PySide6.QtGui import QIcon
         from PySide6.QtWidgets import QStyle
         from .ai_strip import AIStrip
         from .desktop_shortcuts import ShortcutTabs
@@ -337,13 +347,6 @@ class CompactWindow(QWidget):
         body.addWidget(readings_widget, 1)
         self.readings_widget = readings_widget
         self.ai_strip = AIStrip(self, monitor=getattr(window, 'ai_monitor', None))
-        self.footer_widget = QWidget()
-        footer = QHBoxLayout(self.footer_widget)
-        self.footer_layout = footer
-        footer.setContentsMargins(0, 0, 0, 0)
-        footer.addWidget(self.pause_button)
-        footer.addStretch(1)
-        footer.addWidget(self.free_label)
         self.card = RoundedCard()
         self.card.setObjectName("widgetCard")
         on_theme_change(self.card, self.card.update)
@@ -364,8 +367,7 @@ class CompactWindow(QWidget):
         self.feedback_timer = QTimer(self)
         self.feedback_timer.setSingleShot(True)
         self.feedback_timer.timeout.connect(self._clear_feedback)
-        self._sections = (self.header_widget, self.body_widget, self.notice_widget,
-                          self.ai_strip, self.footer_widget)
+        self._sections = (self.header_widget, self.body_widget, self.notice_widget, self.ai_strip)
         self._dock_mode = 'compact'
         self._dock_pending = None
         self._dock_target = None
@@ -373,6 +375,10 @@ class CompactWindow(QWidget):
         self._requested_mode = None
         self._needs_compact_clamp = False
         self._show_clamp_phase = None
+        self._clamp_timer = QTimer(self)
+        self._clamp_timer.setSingleShot(True)
+        self._clamp_timer.setInterval(50)
+        self._clamp_timer.timeout.connect(self._reconcile_compact_after_show)
         self._dock_verify_phase = None
         self._dock_verify_attempts = 0
         self._dock_verify_waits = 0
@@ -389,8 +395,9 @@ class CompactWindow(QWidget):
         keyboard_button = self.shortcut_tabs.buttons['keyboard']
         keyboard_button.setFixedSize(30, 28)
         self.shortcut_tabs.top_button.setFixedSize(20, 28)
+        self.deck_button = DeckButton(self)
         for name, controls in (('keyboardGroup', (keyboard_button, self.shortcut_tabs.top_button)),
-                               ('navigationGroup', (self.open_button, self.control_button))):
+                               ('navigationGroup', (self.deck_button, self.open_button, self.control_button))):
             group = QFrame(self)
             group.setObjectName(name)
             row = QHBoxLayout(group)
@@ -417,9 +424,10 @@ class CompactWindow(QWidget):
         self.mini_bar.setAccessibleName('Faixa mínima do Fôlego')
         self.mini_layout = QHBoxLayout(self.mini_bar)
         self.mini_layout.setContentsMargins(2, 0, 2, 0)
-        self.mini_layout.setSpacing(6)
+        self.mini_layout.setSpacing(4)
         self.mini_drag = MiniDragHandle(self)
-        self.mini_status = QLabel('● Aguardando')
+        self._mini_caption = '● Aguardando'
+        self.mini_status = QLabel(self._mini_caption)
         self.mini_cpu = QLabel('—')
         self.mini_temperature = QLabel('— °C')
         self.mini_memory = QLabel('—')
@@ -429,6 +437,7 @@ class CompactWindow(QWidget):
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         self.mini_voltage = QLabel('')
+        self._battery_present = False
         self.mini_voltage.setTextFormat(Qt.TextFormat.PlainText)
         self.mini_voltage.setAccessibleName('Voltagem da bateria')
         self.mini_voltage.hide()
@@ -498,36 +507,24 @@ class CompactWindow(QWidget):
         self.mini_layout.addWidget(self.mini_expand)
         self.mini_bar.hide()
         self.layout_menu = QMenu('Visualizações', self.control_button)
-        self.layout_actions = {}
         self.layout_action_group = QActionGroup(self)
         self.layout_action_group.setExclusive(True)
-        for label, mode in (('Mini horizontal', 'mini'), ('Widget compacto', 'compact'),
-                            ('Lateral esquerda', 'left'), ('Lateral direita', 'right'),
-                            ('Barra superior', 'top')):
-            action = self.layout_menu.addAction(
-                label, lambda checked=False, target=mode: self.set_dock_mode(target))
-            action.setCheckable(True)
-            self.layout_action_group.addAction(action)
-            self.layout_actions[mode] = action
+        self.layout_actions = widget_actions(self.layout_menu, self.set_dock_mode,
+                                             group=self.layout_action_group)
         # Put destinations directly in the main menu: one selection from every form.
         self.control_menu.addActions(self.layout_menu.actions())
+        background_actions(self.control_menu, self._window)
         self.control_menu.addAction('Abrir Central', self._open_central)
         self.control_menu.addSeparator()
+        review_menu(self.control_menu, self._window)
         self.accounts_menu = self.control_menu.addMenu('Contas e cotas de IA')
         self.accounts_menu.aboutToShow.connect(self._refresh_accounts_menu)
-        self.theme_menu = self.control_menu.addMenu('Tema de cores')
-        self.theme_actions = QActionGroup(self.theme_menu)
-        self.theme_actions.setExclusive(True)
-        for key, theme in THEMES.items():
-            action = self.theme_menu.addAction(theme_swatch(theme), theme.name)
-            action.setCheckable(True)
-            action.setData(key)
-            self.theme_actions.addAction(action)
-        self.theme_actions.triggered.connect(self._change_theme)
-        self._sync_theme_menu()
+        self.theme_menu = ThemeMenu(self.control_menu, self._shortcut_result)
+        self.control_menu.addMenu(self.theme_menu)
         on_theme_change(self, self._theme_changed)
         self.monitoring_menu = self.control_menu.addMenu('Monitoramento')
         self.pause_action = self.monitoring_menu.addAction('Pausar monitoramento', self._toggle_pause)
+        self.control_menu.addSeparator()
         self.hide_action = self.control_menu.addAction('Ocultar widget', self._hide_safely)
         self.quit_action = self.control_menu.addAction('Sair do Fôlego', self._window.quit)
         self.control_menu.aboutToShow.connect(self._sync_layout_actions)
@@ -564,6 +561,8 @@ class CompactWindow(QWidget):
         self.side_layout.addStretch(1)
         self.side_content.hide()
         self.action_drawer = QWidget(self)
+        self.action_drawer.setObjectName('widgetDrawer')
+        self.action_drawer.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.action_drawer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.drawer_layout = QHBoxLayout(self.action_drawer)
         self.drawer_layout.setContentsMargins(0, 0, 0, 0)
@@ -575,7 +574,7 @@ class CompactWindow(QWidget):
         self.drawer_animation.setDuration(140)
         self.drawer_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.drawer_animation.valueChanged.connect(self._drawer_frame)
-        self.drawer_animation.finished.connect(self._screen_changed)
+        self.drawer_animation.finished.connect(self._drawer_finished)
         self.dock_fade = QVariantAnimation(self)
         self.dock_fade.setDuration(220)
         self.dock_fade.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -606,7 +605,11 @@ class CompactWindow(QWidget):
 
     def _arrange_sections(self, mode, target_width=None, target_height=None):
         side = mode in ('left', 'right')
-        slim_top = mode == 'top' and (target_width or self.width()) >= SLIM_TOP_WIDTH
+        width = target_width or self.width()
+        slim_top = mode == 'top' and width >= SLIM_TOP_WIDTH
+        self._narrow_top = mode == 'top' and width < NARROW_TOP_WIDTH
+        stacked_top = mode == 'top' and width < STACKED_TOP_WIDTH
+        grouped_top = mode == 'top' and not stacked_top
         short_side = side and (target_height or self.height()) < 700
         self.inner.removeWidget(self.mini_bar)
         self.mini_layout.removeWidget(self.navigation_group)
@@ -623,26 +626,32 @@ class CompactWindow(QWidget):
             self.inner.setColumnMinimumWidth(column, 0)
         for section in (self.gauge_widget, self.readings_widget):
             self.body_layout.removeWidget(section)
-        if not slim_top:
+        if not grouped_top:
             self.body_layout.addWidget(self.gauge_widget)
             self.body_layout.addWidget(self.readings_widget)
         for layout, saved in ((self.gauge_widget.layout(), self._gauge_margins),
                               (self.readings_layout, self._readings_margins)):
-            margins = ((0, 0, 0, 0) if side or slim_top or mode == 'compact'
+            margins = ((0, 0, 0, 0) if side or mode in ('top', 'compact')
                        else (saved.left(), saved.top(), saved.right(), saved.bottom()))
             layout.setContentsMargins(*margins)
         self.body_layout.setSpacing(7 if mode == 'compact' else 10)
         self.body_layout.setDirection(QBoxLayout.Direction.TopToBottom if side
                                       else QBoxLayout.Direction.LeftToRight)
         self.body_layout.setStretch(1, 0 if side else 1)
-        gauge_side = 60 if mode == 'compact' else 64 if slim_top else 68
+        gauge_side = 60 if mode == 'compact' or self._narrow_top else 64 if grouped_top else 68
         self.gauge.setFixedSize(gauge_side, gauge_side)
         self.ai_strip.layout().setDirection(QBoxLayout.Direction.TopToBottom if side
                                              else QBoxLayout.Direction.LeftToRight)
-        self.shortcut_tabs.set_orientation(mode, self.control_button)
-        self.drawer_layout.setAlignment(self.shortcut_tabs, Qt.AlignmentFlag.AlignRight
-                                        if mode == 'mini' else Qt.AlignmentFlag(0))
-        self.drawer_layout.setContentsMargins(0, 0, 10 if mode == 'mini' else 0,
+        self.shortcut_tabs.set_orientation(mode, self.control_button, narrow=self._narrow_top,
+                                           stacked=stacked_top)
+        themed_style(self.action_drawer, lambda: (
+            'QWidget#widgetDrawer{background:transparent;border:none;}' if mode == 'mini'
+            else f'QWidget#widgetDrawer{{background:{background(TOKENS.surface)};border-radius:6px;}}'))
+        self.drawer_layout.removeWidget(self.keyboard_group)
+        self.drawer_layout.setAlignment(Qt.AlignmentFlag.AlignRight if mode == 'mini'
+                                        else Qt.AlignmentFlag(0))
+        self.drawer_layout.setSpacing(2)
+        self.drawer_layout.setContentsMargins(4 if mode == 'mini' else 0, 0, 6 if mode == 'mini' else 0,
                                              4 if mode == 'mini' else 0)
         self.action_drawer.setVisible(mode != 'mini')
         self.control_button.setText('Menu' if mode == 'mini' else '')
@@ -657,25 +666,31 @@ class CompactWindow(QWidget):
         self.header_layout.removeWidget(self.brand)
         self.header_layout.removeWidget(self.keyboard_group)
         self.header_layout.removeWidget(self.navigation_group)
+        self.header_layout.removeWidget(self.pause_button)
         self.gauge_widget.layout().removeWidget(self.brand)
         for section in (self.keyboard_group, self.navigation_group, self.pause_button):
             self.top_controls_layout.removeWidget(section)
         keyboard_button = self.shortcut_tabs.buttons['keyboard']
-        for button, width in ((keyboard_button, 24 if side else 30),
-                              (self.shortcut_tabs.top_button, 16 if side else 20),
-                              (self.open_button, 32 if mode == 'mini' else 24 if side else 30)):
-            button.setFixedSize(width, 32 if mode == 'mini' else 25 if side else 28)
+        for button, button_width in ((keyboard_button, 24 if side else 30),
+                               (self.shortcut_tabs.top_button, 16 if side else 20),
+                               (self.open_button, 32 if mode == 'mini' else 30)):
+            button.setFixedSize(button_width, 32 if button is self.open_button and mode == 'mini'
+                                else 24 if mode == 'mini' or slim_top else 26 if side else 28)
+        self.deck_button.setFixedSize(24 if mode == 'mini' else 28,
+                                      32 if mode == 'mini' else 24 if slim_top else 26)
         if mode == 'mini':
             self.control_button.setFixedSize(58, 24)
         else:
-            self.control_button.setFixedSize(16 if side else 20, 25 if side else 28)
+            self.control_button.setFixedSize(24, 24 if slim_top else 26 if side else 28)
+        self.notices_layout.removeWidget(self.pause_button)
         self.header_layout.setColumnStretch(0, 1)
-        self.header_layout.setColumnStretch(1, 1 if side else 0)
+        self.header_layout.setColumnStretch(1, 0)
+        self.header_layout.setColumnStretch(2, 1 if stacked_top else 0)
         if side:
-            self.header_layout.addWidget(self.brand, 0, 0, 1, 2, Qt.AlignmentFlag.AlignHCenter)
-            self.header_layout.addWidget(self.keyboard_group, 1, 0, Qt.AlignmentFlag.AlignHCenter)
-            self.header_layout.addWidget(self.navigation_group, 1, 1, Qt.AlignmentFlag.AlignHCenter)
-        elif slim_top:
+            self.header_layout.addWidget(self.brand, 0, 0, Qt.AlignmentFlag.AlignHCenter)
+            self.header_layout.addWidget(self.keyboard_group, 0, 1)
+            self.header_layout.addWidget(self.navigation_group, 1, 0, 1, 2, Qt.AlignmentFlag.AlignHCenter)
+        elif grouped_top:
             self.gauge_widget.layout().insertWidget(0, self.brand)
             self.brand.show()
             self.top_controls_layout.addWidget(self.keyboard_group, 0, 0)
@@ -684,29 +699,28 @@ class CompactWindow(QWidget):
                                                Qt.AlignmentFlag.AlignHCenter)
         elif mode == 'mini':
             self.mini_layout.addWidget(self.navigation_group)
+            self.drawer_layout.insertWidget(0, self.keyboard_group, 0, Qt.AlignmentFlag.AlignRight)
+        elif stacked_top:
+            self.header_layout.addWidget(self.brand, 0, 0)
+            self.header_layout.addWidget(self.keyboard_group, 0, 1)
+            self.header_layout.addWidget(self.pause_button, 0, 2, Qt.AlignmentFlag.AlignHCenter)
+            self.header_layout.addWidget(self.navigation_group, 0, 3)
         else:
             self.header_layout.addWidget(self.brand, 0, 0)
             self.header_layout.addWidget(self.keyboard_group, 0, 1)
             self.header_layout.addWidget(self.navigation_group, 0, 2)
         self.readings_layout.removeWidget(self.free_label)
-        self.footer_layout.removeWidget(self.free_label)
         self.summary_row.removeWidget(self.free_label)
-        self.notices_layout.removeWidget(self.pause_button)
-        self.footer_layout.removeWidget(self.pause_button)
-        if mode == 'compact':
+        if mode in FLOAT_MODES or self._narrow_top:
             self.summary_row.addWidget(self.free_label)
+            if mode in FLOAT_MODES:
+                self.notices_layout.addWidget(self.pause_button)
         elif side:
             self.readings_layout.addWidget(self.free_label)
             self.notices_layout.addWidget(self.pause_button)
-        elif slim_top:
+        elif grouped_top:
             self.readings_layout.addWidget(self.free_label)
-        else:
-            self.footer_layout.insertWidget(0, self.pause_button)
-            self.footer_layout.addWidget(self.free_label)
-        self.footer_widget.setVisible(mode == 'top' and not slim_top)
         self.pause_button.setVisible(side or mode == 'top')
-        self.monitoring_menu.menuAction().setVisible(mode == 'compact')
-        self.theme_menu.menuAction().setVisible(mode == 'mini')
         self.body_layout.setAlignment(self.gauge_widget, Qt.AlignmentFlag.AlignHCenter if side else Qt.AlignmentFlag(0))
         for label in (self.status_label, self.alert_label, self.feedback_label):
             label.setAlignment(Qt.AlignmentFlag.AlignHCenter if side else Qt.AlignmentFlag.AlignLeft)
@@ -718,30 +732,33 @@ class CompactWindow(QWidget):
             font = QFont(label.font())
             font.setPointSize(8 if short_side or slim_top else 9)
             label.setFont(font)
-        self.free_label.setWordWrap(not slim_top and mode != 'compact')
+        self.free_label.setWordWrap(side)
         self.battery_label.setWordWrap(side)
         self.battery_label.setAlignment(reading_alignment)
         self.pause_button.setMinimumWidth(0)
         self.pause_button.setMaximumWidth(16777215)
-        if slim_top:
+        if grouped_top and not self._narrow_top:
             self.pause_button.setFixedWidth(100)
-            self.readings_widget.setFixedWidth(330)
+            self.readings_widget.setFixedWidth(330 if slim_top else min(380, width - 260))
         else:
             self.readings_widget.setMinimumWidth(0)
             self.readings_widget.setMaximumWidth(16777215)
         self.pause_button.setSizePolicy(QSizePolicy.Policy.Expanding if side else QSizePolicy.Policy.Preferred,
                                         QSizePolicy.Policy.Preferred)
+        if self._battery_text:
+            self.battery_label.setText(self._battery_html())
         self.battery_label.setVisible(bool(self._battery_text) and mode not in ('top', 'mini'))
         self._render_details()
         self.ai_strip.empty_label.setWordWrap(True)
         self.ai_strip.empty_label.setText('Sem cotas confirmadas' if mode in ('left', 'right')
                                           else 'Sem cotas disponíveis confirmadas')
-        self.inner.setContentsMargins(16 if mode == 'left' else 6, 6,
+        top_inset = 10 if slim_top else 12 if mode == 'top' else 6
+        self.inner.setContentsMargins(16 if mode == 'left' else 6, top_inset,
                                       16 if mode == 'right' else 6, 2 if mode != 'compact' else 6)
         self.inner.setSpacing(2 if side else 3 if mode == 'compact' else 4)
         self.dock_scroll.setLayoutDirection(Qt.LayoutDirection.RightToLeft if mode == 'right'
                                              else Qt.LayoutDirection.LeftToRight)
-        header, body, notices, ai, footer = self._sections
+        header, body, notices, ai = self._sections
         if mode == 'mini':
             self.inner.addWidget(self.mini_bar, 0, 0)
         elif side:
@@ -760,24 +777,29 @@ class CompactWindow(QWidget):
                                  Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
             self.inner.setColumnMinimumWidth(4, 102)
             self.inner.setColumnStretch(3, 1)
-        elif mode == 'top':
-            self.inner.addWidget(header, 0, 0, Qt.AlignmentFlag.AlignVCenter)
-            self.inner.addWidget(body, 0, 1, Qt.AlignmentFlag.AlignVCenter)
-            self.inner.addWidget(footer, 0, 2, Qt.AlignmentFlag.AlignVCenter)
+        elif grouped_top:
+            self.inner.addWidget(self.gauge_widget, 0, 0, Qt.AlignmentFlag.AlignVCenter)
+            self.inner.addWidget(self.readings_widget, 0, 1, Qt.AlignmentFlag.AlignVCenter)
+            self.inner.addWidget(self.top_controls, 0, 2, Qt.AlignmentFlag.AlignRight)
             self.inner.addWidget(ai, 1, 0, 1, 3, Qt.AlignmentFlag.AlignHCenter)
             self.inner.addWidget(notices, 2, 0, 1, 3)
             self.inner.setColumnStretch(1, 1)
+        elif stacked_top:
+            self.inner.addWidget(header, 0, 0)
+            self.inner.addWidget(body, 1, 0)
+            self.inner.addWidget(ai, 2, 0, Qt.AlignmentFlag.AlignHCenter)
+            self.inner.addWidget(notices, 3, 0)
         else:
             for row, section in enumerate(self._sections):
                 self.inner.addWidget(section, row, 0)
         self.mini_bar.setVisible(mode == 'mini')
-        self.header_widget.setVisible(mode != 'mini' and not slim_top)
-        self.body_widget.setVisible(mode != 'mini' and not slim_top)
+        self.header_widget.setVisible(mode != 'mini' and not grouped_top)
+        self.body_widget.setVisible(mode != 'mini' and not grouped_top)
         self.notice_widget.setVisible(mode != 'mini')
         self.ai_strip.setVisible(mode != 'mini')
         self.gauge_widget.setVisible(mode != 'mini')
         self.readings_widget.setVisible(mode != 'mini')
-        self.top_controls.setVisible(slim_top)
+        self.top_controls.setVisible(grouped_top)
 
     def _sync_layout_actions(self):
         for mode, action in self.layout_actions.items():
@@ -801,7 +823,7 @@ class CompactWindow(QWidget):
             elif self._dock_mode == 'left':
                 handle.setGeometry(0, 42, 16, max(38, content_bottom - 50))
             else:
-                handle.setGeometry((width - 60) // 2, 0, 60, 15)
+                handle.setGeometry((width - 60) // 2, 0, 60, 12)
             names = ('back',)
         for name, handle in self._handles.items():
             if name in names:
@@ -883,6 +905,8 @@ class CompactWindow(QWidget):
         else:
             target = dock_geometry(mode, self._screen_area())
         self.drawer_animation.stop()
+        self._clamp_timer.stop()
+        self._needs_compact_clamp = False
         self.action_drawer.setMaximumHeight(0)
         self._dock_mode = mode
         self._sync_layout_actions()
@@ -898,7 +922,6 @@ class CompactWindow(QWidget):
             target = QRect(target.x(), target.y(), width, height)
             x, y = clamp_position(target.x(), target.y(), target.width(), target.height(), self._screens())
             target.moveTo(x, y)
-            self._needs_compact_clamp = False
             self._dock_verify_attempts = 0
         if self._caps.session_type == 'wayland':
             self.setFixedSize(target.size())
@@ -945,7 +968,7 @@ class CompactWindow(QWidget):
         if self._needs_show_reconcile:
             QTimer.singleShot(0, self._reconcile_after_show)
         if self._dock_mode in FLOAT_MODES and self._needs_compact_clamp:
-            QTimer.singleShot(80, self._reconcile_compact_after_show)
+            self._clamp_timer.start()
         if self._dock_mode not in FLOAT_MODES and self._dock_verify_attempts:
             QTimer.singleShot(180, self._verify_dock_after_show)
 
@@ -960,7 +983,7 @@ class CompactWindow(QWidget):
         for provider, name in ai_sessions.NAMES.items():
             button = self.ai_strip.buttons[provider]
             left = button.remaining
-            status = 'sem confirmação' if left is None else f'{left}% disponível'
+            status = 'sem confirmação' if left is None else f'{ai_sessions.percent(left)}% disponível'
             row = next((item for item in self.ai_strip.delivery_items
                         if item.get('provider') == provider), {})
             count = row.get('count')
@@ -975,33 +998,23 @@ class CompactWindow(QWidget):
                 extras.append('túnel local pronto' if tunnel == 'ready' else
                               'túnel local indisponível' if tunnel == 'unavailable' else 'túnel não confirmado')
                 extras.append('limite desconhecido')
-            tickets = sum(n for item in items if (n := ai_sessions.available_resets(item)) is not None and n > 0)
+            tickets = sum(n for item in items if not (item.get('reset_credits') or {}).get('declared')
+                          and (n := ai_sessions.available_resets(item)) is not None and n > 0)
             if tickets:
                 extras.append(f'{tickets} tickets')
             action = self.accounts_menu.addAction(' · '.join([name, status, *extras]))
             action.triggered.connect(lambda checked=False, p=provider: QTimer.singleShot(
                 0, lambda: self.ai_strip.details(p, anchor=self.control_button)))
-
-    def _sync_theme_menu(self):
-        for action in self.theme_actions.actions():
-            key = action.data()
-            current = key == TOKENS.key
-            action.setChecked(current)
-            action.setText(THEMES[key].name + (' · em uso' if current else ''))
+        self.accounts_menu.addAction('Consumo por agente…', lambda: self.ai_strip.usage())
 
     def _theme_changed(self):
-        self._sync_theme_menu()
+        if self._battery_text:
+            self.battery_label.setText(self._battery_html())
+            self._render_details()
         if self._dock_mode == 'compact' and self.isVisible():
             QTimer.singleShot(0, self, lambda: self._drawer_frame(None))
         else:
             self._schedule_mini_fit()
-
-    def _change_theme(self, action):
-        try:
-            choose_theme(action.data())
-        except (RuntimeError, ValueError) as error:
-            self._sync_theme_menu()
-            self._shortcut_result(str(error))
 
     def _animate_actions(self, expanded):
         if self._dock_mode == 'mini':
@@ -1019,6 +1032,12 @@ class CompactWindow(QWidget):
         self.drawer_animation.setStartValue(self.action_drawer.maximumHeight())
         self.drawer_animation.setEndValue(self.shortcut_tabs.sizeHint().height() if expanded else 0)
         self.drawer_animation.start()
+
+    def _drawer_finished(self):
+        # A drawer frame is a resize, not a change of monitor. Only reconcile
+        # an actual pending change, after Qt commits the final layout.
+        if self._dock_mode == 'compact' and self._needs_compact_clamp:
+            QTimer.singleShot(0, self, self._reconcile_compact_after_show)
 
     def _drawer_frame(self, value):
         self.layout().invalidate()
@@ -1039,6 +1058,12 @@ class CompactWindow(QWidget):
 
     def eventFilter(self, watched, event):
         kind = event.type()
+        if (kind == QEvent.Type.LayoutRequest and watched is self
+                and self._dock_mode == 'compact' and self.isVisible()
+                and not self._dock_pending and self.sizeHint().height() != self.height()):
+            # Quotas and badges arrive independently of the host reading.
+            # Fit their layout now, not on the next identical snapshot.
+            self.adjustSize()
         if kind == QEvent.Type.Expose and self._needs_show_reconcile and watched is self.windowHandle():
             QTimer.singleShot(0, self, self._reconcile_after_show)
         if self._dock_mode == 'mini' and watched in (self.mini_actions_handle, self.shortcut_tabs):
@@ -1072,10 +1097,12 @@ class CompactWindow(QWidget):
             self._show_mini_feedback(message)
 
     def _show_mini_feedback(self, message):
-        self.mini_status.setText('● Aviso')
+        self._mini_caption = '● Aviso'
+        self.mini_status.setText(self._mini_caption)
         self.mini_status.setAccessibleName(f'Aviso do widget: {message}')
-        self.mini_status.setToolTip(message)
+        self.mini_status.setToolTip(f'{message}\n{self.status_label.toolTip()}')
         themed_style(self.mini_status, lambda: f'color:{TOKENS.warning};font-weight:700;')
+        self._schedule_mini_fit()
 
     def _customize_prompts(self):
         open_editor = getattr(self._window, 'open_custom_prompts', self._window.raise_to_user)
@@ -1246,42 +1273,47 @@ class CompactWindow(QWidget):
     # ------------------------------------------------------------------ reading
 
     def show_snapshot(self, snapshot, *, signal=None):
-        signal = signal or title_signal.compute(snapshot)
+        thresholds = getattr(self._window, '_thresholds', title_signal.Thresholds())
+        signal = signal or title_signal.compute(snapshot, thresholds)
         self.signal_label.setText(signal.text)
-        from .dashboard_tab import headroom_pct
-        self.gauge.set_state(headroom_pct(snapshot), signal.level)
-        from .dashboard_tab import VERDICT
-        verdict, role = VERDICT.get(signal.level, VERDICT["unknown"])
-        self.status_label.setText(verdict)
-        themed_style(self.status_label, lambda: f"color:{getattr(TOKENS, role)};font-weight:600;")
-        memory = "RAM —"
-        self.free_label.setText("RAM sem leitura")
-        if snapshot.mem is not None and snapshot.mem.mem_total_kb > 0:
-            used = 1 - snapshot.mem.mem_available_kb / snapshot.mem.mem_total_kb
-            memory = f"RAM {used * 100:.0f}%"
-            free = snapshot.mem.mem_available_kb / title_signal.MB
-            self.free_label.setText(f"{title_signal.fmt1(free)} GB livres")
-        cpu = "CPU —" if snapshot.cpu_busy_frac is None else f"CPU {snapshot.cpu_busy_frac * 100:.0f}%"
+        if snapshot is None:
+            self._mini_latest = None
+            self._set_reading_status('Pausado' if self._paused else signal.unavailable_label, 'muted')
+            self.mini_status.setToolTip(signal.text)
+            self.status_label.setToolTip(signal.text)
+            self.detail_label.setText("aguardando primeira amostra")
+            self._sync_tooltip()
+            self._schedule_mini_fit()
+            return
+        valid = not self._paused and signal.readable
+        values = title_signal.readings(snapshot) if valid else title_signal.Readings()
+        self.gauge.set_state(title_signal.headroom_pct(snapshot) if valid else None,
+                             signal.level if valid else "unknown")
+        memory = f"RAM {values.memory_used:.0%}" if values.memory is not None else "RAM —"
+        self.free_label.setText(
+            f"{title_signal.fmt1(values.memory.mem_available_kb / title_signal.MB)} GB livres"
+            if values.memory is not None else "RAM sem leitura")
+        cpu = f"CPU {values.cpu:.0%}" if values.cpu is not None else "CPU —"
         swap = "Swap ?" if not snapshot.swap_known else "Swap —"
-        if snapshot.swap_known and snapshot.swap_total_kb:
+        if valid and snapshot.swap_known and snapshot.swap_total_kb:
             swap = f"Swap {snapshot.swap_used_kb * 100 // snapshot.swap_total_kb}%"
         measured = [v for v in snapshot.tmpfs if v.quality == "ok" and v.total_bytes]
-        temp = f"Tmp {max(v.used_frac for v in measured) * 100:.0f}%" if measured else "Tmp —"
-        thermal = '— °C' if snapshot.temperature_c is None else f'{snapshot.temperature_c:.0f} °C'
-        if snapshot.temperature_c is not None and snapshot.temperature_sensor == 'acpitz':
+        temp = f"Tmp {max(v.used_frac for v in measured) * 100:.0f}%" if valid and measured else "Tmp —"
+        thermal = f'{values.temperature:.0f} °C' if values.temperature is not None else '— °C'
+        if values.temperature is not None and snapshot.temperature_sensor == 'acpitz':
             thermal = f'ACPI {thermal}'
-        fan = '— RPM' if snapshot.fan_rpm is None else f'{snapshot.fan_rpm} RPM'
+        fan = f'{snapshot.fan_rpm} RPM' if valid and snapshot.fan_rpm is not None else '— RPM'
         self._detail_values = memory, cpu, thermal, fan, swap, temp
+        self._show_battery(snapshot if valid else None)
         self._render_details()
-        self._show_battery(snapshot)
         self.detail_label.setToolTip('CPU = uso agregado dos núcleos'
                                      + '\nTemperatura · ' + (snapshot.temperature_sensor or 'sensor não disponível')
                                      + (' (zona do sistema; não confirma temperatura da CPU)'
                                         if snapshot.temperature_sensor == 'acpitz' else '')
                                      + '\nCooler · ' + (snapshot.fan_sensor or 'RPM indisponível neste host')
                                      + '\nTmp = ocupação dos temporários em memória')
-        alerts = []
-        for volume in snapshot.tmpfs:
+        alerts = list(signal.notices)
+        for volume in snapshot.tmpfs if valid else ():
             if volume.quality != "ok":
                 alerts.append(f"{volume.path}: capacidade desconhecida")
             elif volume.is_runtime and (volume.used_frac >= .9 or
@@ -1290,30 +1322,25 @@ class CompactWindow(QWidget):
         degraded = [item.name for item in snapshot.sources
                     if item.status != "ok" and not (item.name in ('battery', 'external_power')
                                                     and item.status == 'missing')]
-        if degraded:
+        if valid and degraded:
             alerts.append("Coleta parcial: " + ", ".join(degraded[:3]))
         if signal.level == "unknown":
-            alerts.append("Leitura desconhecida/antiga; aguardando nova observação")
+            alerts.append(signal.text.removeprefix("Fôlego ⚪ · "))
         self.alert_label.setText("\n".join(alerts))
         self.alert_label.setVisible(bool(alerts))
         self._mini_latest = (snapshot, signal, tuple(alerts))
         self._render_mini(snapshot, signal, alerts)
         self._sync_tooltip()
-        if self._dock_mode == 'compact':
-            self.adjustSize()
-        self._screen_changed()
 
     def _render_mini(self, snapshot, signal, alerts):
-        from .dashboard_tab import VERDICT, usage_level
+        from .dashboard_tab import usage_level
         thresholds = getattr(self._window, '_thresholds', title_signal.Thresholds())
-        verdict, role = VERDICT.get(signal.level, VERDICT['unknown'])
+        verdict, role = title_signal.VERDICT[signal.level]
         verdict = {'Saudável': 'OK', 'Desconhecido': 'Sem dados'}.get(verdict, verdict)
         stale = snapshot.is_stale(thresholds.stale_after_s)
-        valid = not stale and not self._paused
-        temperature = (snapshot.temperature_c if valid and
-                       snapshot.source('temperature').status == 'ok' else None)
-        if temperature is not None and not math.isfinite(temperature):
-            temperature = None
+        valid = not (stale or self._paused) and signal.readable
+        values = title_signal.readings(snapshot) if valid else title_signal.Readings()
+        temperature = values.temperature
         thermal_notes = []
         limit = snapshot.thermal_passive_c or snapshot.thermal_critical_c
         if limit is not None and not math.isfinite(limit):
@@ -1330,8 +1357,7 @@ class CompactWindow(QWidget):
             elif temperature >= limit - thresholds.thermal_margin_c:
                 thermal_notes.append('Temperatura próxima do limite passivo')
                 temperature_role = 'warning'
-        battery_ok = (valid and snapshot.battery is not None
-                      and snapshot.source('battery').status == 'ok')
+        battery_ok = values.battery is not None
         battery_sag = battery_ok and voltage_sag(snapshot.battery)
         battery_low = battery_ok and (battery_sag or (
             snapshot.battery.status == 'Discharging' and snapshot.battery.percent <= 10))
@@ -1342,43 +1368,39 @@ class CompactWindow(QWidget):
             thermal_notes.append(f'Bateria em {snapshot.battery.percent}%, descarregando')
         if self._paused:
             verdict, role = 'Pausado', 'muted'
-        elif temperature is not None and limit is not None and temperature >= limit - thresholds.thermal_margin_c:
+        elif signal.unavailable_label:
+            verdict, role = signal.unavailable_label, 'muted'
+        elif temperature_role == 'danger':
             if snapshot.thermal_critical_c is not None and temperature >= snapshot.thermal_critical_c:
                 verdict, role = 'Crítico', 'danger'
-            elif limit is not None and temperature >= limit:
+            else:
                 verdict, role = 'Calor alto', 'danger'
-            elif limit is not None and temperature >= limit - thresholds.thermal_margin_c:
-                verdict, role = 'Quente', 'warning'
         elif battery_sag:
             verdict, role = f'Bateria {voltage_text(snapshot.battery)}', 'danger'
         elif battery_low:
             verdict, role = f'Bateria {snapshot.battery.percent}%', 'danger'
-        self.mini_status.setText(f'● {verdict}')
-        self.mini_status.setAccessibleName(f'Estado do Fôlego: {verdict}')
-        themed_style(self.mini_status, lambda: f'color:{getattr(TOKENS, role)};font-weight:700;')
-        cpu = (snapshot.cpu_busy_frac if valid and snapshot.source('cpu').status == 'ok'
-               else None)
-        memory = (snapshot.mem if valid and snapshot.source('meminfo').status == 'ok'
-                  else None)
+        elif temperature_role == 'warning' and role != 'danger':
+            verdict, role = 'Quente', 'warning'
+        self._set_reading_status(verdict, role)
+        cpu = values.cpu
+        memory = values.memory
         cpu_role = 'muted'
-        if cpu is not None and math.isfinite(cpu) and 0 <= cpu <= 1:
+        if cpu is not None:
             level = usage_level(cpu, warning=.75, critical=.95)
             cpu_role = {'ok': 'ok', 'atenção': 'warning', 'crítico': 'danger'}[level]
-        else:
-            cpu = None
         self._set_mini_metric(self.mini_cpu, f'{cpu * 100:.0f}%' if cpu is not None else '—',
                               cpu_role)
         memory_role, memory_text = 'muted', '—'
-        if memory is not None and 0 <= memory.mem_available_kb <= memory.mem_total_kb and memory.mem_total_kb > 0:
+        if memory is not None:
             available = memory.mem_available_kb / memory.mem_total_kb
             memory_text = f'{(1 - available) * 100:.0f}%'
             memory_role = ('danger' if available < thresholds.red_available_frac else
                            'warning' if available < thresholds.yellow_available_frac else 'ok')
         self._set_mini_metric(self.mini_memory, memory_text, memory_role)
-        battery = (snapshot.battery if valid and snapshot.source('battery').status == 'ok'
-                   else None)
-        self.mini_battery_cell.setVisible(snapshot.battery is not None
-                                          or snapshot.source('battery').status not in ('missing', 'unsupported'))
+        battery = values.battery
+        self._battery_present = (snapshot.battery is not None
+                                 or snapshot.source('battery').status not in ('missing', 'unsupported'))
+        self.mini_battery_cell.setVisible(self._battery_present)
         battery_role = 'muted'
         if battery is not None:
             battery_role = {'green': 'ok', 'yellow': 'warning', 'orange': 'warning',
@@ -1416,9 +1438,20 @@ class CompactWindow(QWidget):
             f'Temperatura · {snapshot.temperature_sensor or "sensor indisponível"}\n'
             f'{self.mini_temperature.accessibleDescription()} · {thermal_detail}'
             + ('\nZona térmica do sistema (ACPI)' if source == 'ACPI' else ''))
-        self.mini_status.setToolTip('\n'.join([signal.text, *thermal_notes, *alerts]))
+        self.mini_status.setToolTip('\n'.join(dict.fromkeys(
+            line for line in (signal.text, signal.summary, *thermal_notes, *alerts) if line)))
+        self.status_label.setToolTip(self.mini_status.toolTip())
         if self._dock_mode == 'mini' and self.feedback_label.isVisible():
             self._show_mini_feedback(self.feedback_label.text())
+
+    def _set_reading_status(self, verdict, role):
+        self.status_label.setText(verdict)
+        themed_style(self.status_label, lambda: f'color:{getattr(TOKENS, role)};font-weight:600;')
+        self._mini_caption = f'● {verdict}'
+        self.mini_status.setText(self._mini_caption)
+        self.mini_status.setProperty('level', role)
+        self.mini_status.setAccessibleName(f'Estado do Fôlego: {verdict}')
+        themed_style(self.mini_status, lambda: f'color:{getattr(TOKENS, role)};font-weight:700;')
 
     def _set_mini_metric(self, label, text, role, *, color=None):
         state = {'ok': 'Normal', 'warning': 'Atenção', 'danger': 'Crítico',
@@ -1436,9 +1469,40 @@ class CompactWindow(QWidget):
             self.ai_strip.account_panel.select(account)
 
     def _mini_width(self):
-        self.mini_layout.invalidate()
+        """Fold optional details before Qt can squeeze neighbouring controls together."""
+        available = self._screen_area().width()
+        if available <= 0:
+            return self.width()
+
+        def required():
+            self.mini_layout.invalidate()
+            margins = self.inner.contentsMargins()
+            return margins.left() + self.mini_layout.minimumSize().width() + margins.right()
+
+        self.mini_status.setText(self._mini_caption)
+        self.mini_ai.setVisible(True)
+        self.mini_voltage.setVisible(bool(self.mini_voltage.text()))
+        self.mini_battery_cell.setVisible(self._battery_present)
+        self.mini_expand.show()
+        for label in (self.mini_cpu, self.mini_temperature, self.mini_memory):
+            label.parentWidget().show()
+        # Quotas remain in the account menu, voltage in the battery tooltip.
+        if required() > available:
+            self.mini_ai.hide()
+        if required() > available:
+            self.mini_voltage.hide()
+            self.mini_battery_cell.layout().invalidate()
+        if required() > available:
+            role = self.mini_status.property('level')
+            mark = {'danger': '!!', 'warning': '!', 'ok': 'OK'}.get(role, '?')
+            self.mini_status.setText('Ⅱ' if self._paused else mark)
+        for widget in (self.mini_expand, self.mini_battery_cell, self.mini_cpu.parentWidget(),
+                       self.mini_temperature.parentWidget(), self.mini_memory.parentWidget()):
+            if required() <= available:
+                break
+            widget.hide()
         self.inner.invalidate()
-        return min(self._screen_area().width(), max(MINI_WIDTH, self.card.minimumSizeHint().width()))
+        return min(available, max(MINI_WIDTH, required()))
 
     def _schedule_mini_fit(self):
         if self._dock_mode == 'mini':
@@ -1450,7 +1514,6 @@ class CompactWindow(QWidget):
         width = self._mini_width()
         if self.width() != width:
             self.setFixedWidth(width)
-            self._screen_changed()
 
     def _render_details(self):
         if not hasattr(self, '_detail_values'):
@@ -1462,11 +1525,12 @@ class CompactWindow(QWidget):
         else:
             battery = self._battery_html() if self._dock_mode == 'top' else ''
             self.detail_label.setTextFormat(Qt.TextFormat.RichText)
-            if self._dock_mode == 'compact':
+            if self._dock_mode == 'compact' or self._narrow_top:
+                battery_row = f'<tr><td colspan="2">{battery}</td></tr>' if battery and self._battery_text else ''
                 self.detail_label.setText('<table width="100%" cellspacing="0"><tr>'
                     f'<td>{memory}</td><td align="right">{cpu}</td></tr>'
                     f'<tr><td>{swap}</td><td align="right">{temp}</td></tr>'
-                    f'<tr><td>{thermal}</td><td align="right">{fan}</td></tr></table>')
+                    f'<tr><td>{thermal}</td><td align="right">{fan}</td></tr>{battery_row}</table>')
             else:
                 self.detail_label.setText('<table width="100%" cellspacing="0"><tr>'
                     f'<td>{memory}</td><td>{cpu}</td><td>{thermal} · {fan}</td></tr>'
@@ -1486,24 +1550,30 @@ class CompactWindow(QWidget):
                 f'{text or self._voltage_text}</span>')
 
     def _battery_html(self):
-        html = f'<span style="color:{self._battery_color()};font-weight:700">{self._battery_text}</span>'
-        return html + (' · ' + self._voltage_html() if self._voltage_text else '')
+        separator = '<br>' if self._dock_mode in ('left', 'right') else ' · '
+        text = self._battery_text.replace(' · ', separator)
+        html = f'<span style="color:{self._battery_color()};font-weight:700">{text}</span>'
+        return html + (separator + self._voltage_html() if self._voltage_text else '')
 
     def _battery_style(self):
         return f'color:{self._battery_color()};font-weight:700;'
 
     def _show_battery(self, snapshot, *, now_mono=None):
-        battery = (snapshot.battery if snapshot.source('battery').status == 'ok'
-                   and not snapshot.is_stale(15.0, now_mono) else None)
+        battery = (snapshot.battery if snapshot is not None and not self._paused
+                   and snapshot.source('battery').status == 'ok'
+                   and not snapshot.is_stale(getattr(self._window, '_thresholds',
+                                                      title_signal.Thresholds()).stale_after_s, now_mono)
+                   else None)
         if battery is None:
             self._battery_text = self._voltage_text = ''
             self._voltage_band = None
             self.battery_label.hide()
-            if self._dock_mode == 'top':
-                self._render_details()
+            self.battery_label.clear()
+            self.battery_label.setToolTip('')
+            self.mini_voltage.setToolTip('')
             return
         self._battery_band = battery_band(battery.percent)
-        self.battery_label.setStyleSheet(self._battery_style())
+        themed_style(self.battery_label, self._battery_style)
         suffix = {'Charging': ' · carregando', 'Full': ' · cheia',
                   'Not charging': ' · conectada'}.get(battery.status, '')
         estimate = remaining_text(battery.remaining_s) if battery.status == 'Discharging' else ''
@@ -1524,8 +1594,6 @@ class CompactWindow(QWidget):
                 tip += ' · risco de desligamento: conecte o carregador e reduza a carga'
         self.battery_label.setToolTip(tip)
         self.battery_label.setVisible(self._dock_mode not in ('top', 'mini'))
-        if self._dock_mode == 'top':
-            self._render_details()
 
     def _sync_tooltip(self):
         self.setToolTip("\n".join(text for text in (
@@ -1572,9 +1640,22 @@ class CompactWindow(QWidget):
         self._render_mode()
         if changed:
             state = 'Pausado' if paused else 'Aguardando'
-            self.mini_status.setText(f'● {state}')
-            self.mini_status.setAccessibleName(f'Estado do Fôlego: {state}')
-            themed_style(self.mini_status, lambda: f'color:{TOKENS.muted};font-weight:700;')
+            self._set_reading_status(state, 'muted')
+            self._mini_latest = None
+            self._show_battery(None)
+            self.mini_voltage.clear()
+            self.mini_voltage.hide()
+            self.gauge.set_state(None, 'unknown')
+            self.free_label.setText('RAM sem leitura')
+            self._detail_values = 'RAM —', 'CPU —', '— °C', '— RPM', 'Swap —', 'Tmp —'
+            self._render_details()
+            self.alert_label.clear()
+            self.alert_label.hide()
+            self.signal_label.setText(state)
+            self.status_label.setToolTip(state)
+            self.mini_status.setToolTip(state)
+            self._sync_tooltip()
+            self._schedule_mini_fit()
             for label, text in ((self.mini_cpu, '—'),
                                 (self.mini_temperature, '— °C'),
                                 (self.mini_memory, '—'), (self.mini_battery, '—')):
@@ -1637,9 +1718,9 @@ class CompactWindow(QWidget):
             self._dock_verify_attempts = 3 if (desired_mode in ('left', 'right', 'top')
                                                  or desired_mode is None and self._dock_mode not in FLOAT_MODES) else 0
             self._dock_verify_waits = 0
-        if self._caps.session_type == 'wayland' and desired_mode in (None, *FLOAT_MODES):
+        if self._caps.session_type == 'wayland' and (desired_mode or self._dock_mode) in FLOAT_MODES:
             self._needs_compact_clamp = True
-            QTimer.singleShot(80, self._reconcile_compact_after_show)
+            self._clamp_timer.start()
         if desired_mode is not None:
             self._requested_mode = desired_mode
         if self._dock_mode not in FLOAT_MODES or self._requested_mode is not None:
@@ -1737,10 +1818,11 @@ class CompactWindow(QWidget):
             return
         if self.isVisible() and self._caps.session_type == 'wayland':
             self._needs_compact_clamp = True
-            QTimer.singleShot(80, self._reconcile_compact_after_show)
+            self._clamp_timer.start()
         if self.isVisible() and self._caps.absolute_position:
             x, y = clamp_position(self.x(), self.y(), self.width(), self.height(), self._screens())
-            self.move(x, y)
+            if (x, y) != (self.x(), self.y()):
+                self.move(x, y)
 
     def _hide_safely(self):
         visible = getattr(self._window, "isVisible", lambda: True)()
@@ -1807,8 +1889,26 @@ class CompactWindow(QWidget):
         self.setMask(QRegion(path.toFillPolygon().toPolygon()))
         if hasattr(self, '_handles'):
             self._place_handles()
+        # Only a changed footprint or usable area merits another compositor
+        # query. One timer absorbs drawer frames, quota arrivals and font changes.
+        if (self.isVisible() and self._dock_mode in FLOAT_MODES and not self._dock_pending
+                and event.oldSize().isValid() and event.size() != event.oldSize()):
+            if self._caps.session_type == 'wayland':
+                self._needs_compact_clamp = True
+                if (not self._clamp_timer.isActive()
+                        and self.drawer_animation.state() != QPropertyAnimation.State.Running):
+                    self._clamp_timer.start()
+            elif self._caps.absolute_position:
+                x, y = clamp_position(self.x(), self.y(), self.width(), self.height(), self._screens())
+                if (x, y) != (self.x(), self.y()):
+                    self.move(x, y)
 
     def hideEvent(self, event):
+        self._clamp_timer.stop()
+        self._needs_compact_clamp = False
+        self._dock_verify_attempts = 0
+        self._needs_show_reconcile = False
+        self._requested_mode = None
         self.drawer_delay.stop()
         self.drawer_animation.stop()
         if self._dock_mode == 'mini':

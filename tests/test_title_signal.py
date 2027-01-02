@@ -1,5 +1,9 @@
-from folego.core.snapshot import (AppRSS, MemInfo, Pressure, Snapshot,
-                                         LoadAvg)
+from dataclasses import replace
+
+import pytest
+
+from folego.core.snapshot import (AppRSS, BatteryInfo, LoadAvg, MemInfo, Pressure,
+                                  Snapshot, SourceQuality)
 from folego.ui import title_signal
 
 
@@ -61,6 +65,26 @@ def test_text_has_brazilian_format_and_self_rss():
     assert "11,3/13,7 GB livre 2,4" in s.text
     assert "·" in s.text
     assert "96 MB" in s.text  # 98304 kB = 96 MB
+
+
+@pytest.mark.parametrize("quality", ["partial", "missing", "error", "unrecognized"])
+def test_unconfirmed_tmpfs_never_supplies_a_combined_margin(quality):
+    sample = replace(snap(6_000_000), mono=100, sources=(
+        SourceQuality('meminfo', 'ok'), SourceQuality('swaps', 'ok'),
+        SourceQuality('processes', 'ok'), SourceQuality('tmpfs', quality)))
+    assert title_signal.headroom_pct(sample) is None
+    assert title_signal.compute(sample, now_mono=100).level != 'green'
+
+
+def test_low_battery_is_critical_even_when_voltage_is_only_in_attention():
+    sample = replace(snap(6_000_000), mono=100,
+                     battery=BatteryInfo(9, 'Discharging', voltage_uv=7_000_000,
+                                         voltage_min_design_uv=7_700_000),
+                     sources=tuple(SourceQuality(name, 'ok') for name in
+                                   ('meminfo', 'swaps', 'processes', 'tmpfs', 'battery')))
+    signal = title_signal.compute(sample, now_mono=100)
+    assert signal.level == 'red' and '9%' in signal.notices[0]
+    assert 'Bat 9%' in signal.panel_title
 
 
 from folego.core.tmpfs import TmpfsVolume

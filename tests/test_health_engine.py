@@ -197,6 +197,7 @@ def test_quality_problems_are_reasons_but_only_red_escalates():
         SourceQuality("meminfo", OK, mono=100.0),
         SourceQuality("processes", "partial", "1 entrada ilegível", mono=100.0),
         SourceQuality("swaps", OK, mono=100.0),
+        SourceQuality("tmpfs", OK, mono=100.0),
     )
     report = judge(snap(sources=sources))
     assert report.level == GREEN

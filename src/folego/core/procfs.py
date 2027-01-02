@@ -1,6 +1,7 @@
 """Read-only /proc parsers. Every reader degrades to None on a missing or
 malformed file — one absent knob never voids a snapshot."""
 from dataclasses import dataclass
+from io import FileIO
 from pathlib import Path
 
 from .. import paths
@@ -153,12 +154,20 @@ def _parse_stat(content: str) -> tuple | None:
         return None
 
 
+def _proc_bytes(filename: str) -> bytes:
+    # One fresh descriptor per field. FileIO.read() handles short reads and
+    # zero-sized procfs entries without allocating text and buffered wrappers.
+    with FileIO(filename, "r") as stream:
+        return stream.read()
+
+
 def read_proc(root: Path, pid: int) -> ProcInfo | None:
+    prefix = str(root / str(pid)) + "/"
     try:
-        stat_raw = (root / str(pid) / "stat").read_text()
-        status_raw = (root / str(pid) / "status").read_text()
-        cmdline_raw = (root / str(pid) / "cmdline").read_bytes()
-    except OSError:
+        stat_raw = _proc_bytes(prefix + "stat").decode()
+        status_raw = _proc_bytes(prefix + "status").decode()
+        cmdline_raw = _proc_bytes(prefix + "cmdline")
+    except (OSError, UnicodeError):
         return None
     parsed = _parse_stat(stat_raw)
     if parsed is None:
@@ -166,6 +175,8 @@ def read_proc(root: Path, pid: int) -> ProcInfo | None:
     pid_, state, ppid, pgrp, session, utime, stime, starttime = parsed
     rss_kb = swap_kb = uid = 0
     for line in status_raw.splitlines():
+        if not line.startswith(("VmRSS:", "VmSwap:", "Uid:")):
+            continue
         parts = line.split()
         if len(parts) < 2:
             continue
@@ -180,27 +191,31 @@ def read_proc(root: Path, pid: int) -> ProcInfo | None:
             continue  # campo malformado degrada para zero, não anula a amostra
     comm = ""
     try:
-        comm = (root / str(pid) / "comm").read_text().strip()
+        comm = _proc_bytes(prefix + "comm").decode().strip()
+    except UnicodeError:
+        return None
     except OSError:
         pass  # o comm pode sumir entre exists() e read_text(): cai para o cmdline
     cmdline = tuple(c.decode("utf-8", "replace") for c in cmdline_raw.split(b"\0") if c)
     if not comm and cmdline:
         comm = cmdline[0].rsplit("/", 1)[-1]
-    io_read, io_write = _read_proc_io(root, pid)
+    io_read, io_write = _read_proc_io(prefix + "io")
     return ProcInfo(pid_, comm, state, ppid, pgrp, session, utime, stime, starttime,
                     rss_kb, swap_kb, uid, cmdline,
                     io_read_bytes=io_read, io_write_bytes=io_write)
 
 
-def _read_proc_io(root: Path, pid: int) -> tuple[int | None, int | None]:
+def _read_proc_io(filename: str) -> tuple[int | None, int | None]:
     """Bytes de disco acumulados; EACCES em processo de outro dono vira None."""
     try:
-        raw = (root / str(pid) / "io").read_text()
-    except OSError:
+        raw = _proc_bytes(filename).decode()
+    except (OSError, UnicodeError):
         return None, None
     fields = {}
     for line in raw.splitlines():
         key, _, rest = line.partition(":")
+        if key.strip() not in ("read_bytes", "write_bytes"):
+            continue
         try:
             fields[key.strip()] = int(rest.split()[0])
         except (IndexError, ValueError):

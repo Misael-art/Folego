@@ -1,7 +1,7 @@
 """Lazy editor for the compact menu's private texts and keyboard macros."""
 import uuid
 
-from PySide6.QtCore import QSize, Qt, QSignalBlocker
+from PySide6.QtCore import QSize, Qt, QSignalBlocker, Signal
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QListWidget,
                               QListWidgetItem, QPushButton, QLineEdit, QPlainTextEdit, QComboBox,
                               QStackedWidget, QMessageBox)
@@ -10,6 +10,8 @@ from .desktop_shortcuts import DesktopController
 
 
 class CustomPromptsTab(QWidget):
+    library_changed = Signal(dict)
+
     def __init__(self, parent=None, *, controller=None):
         super().__init__(parent)
         self.controller = controller
@@ -184,6 +186,7 @@ class CustomPromptsTab(QWidget):
     def _loaded(self, payload):
         if payload.get('operation') not in ('custom-load', 'custom-save'): return
         self.entries, self.revision = payload['entries'], payload['revision']
+        self.library_changed.emit(payload)
         self.readable = True
         self.dirty = False
         with QSignalBlocker(self.items):

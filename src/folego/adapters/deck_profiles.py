@@ -21,6 +21,7 @@ import urllib.request
 import configparser
 
 from .accessibility import bounded_command, ProbeError
+from .deck_hid import wine_controller_holder
 from .. import paths
 from .audio_recovery import AudioRecoveryError, WirePlumberRecovery
 
@@ -29,6 +30,44 @@ DESKTOP_URL = "template://retrofe_steamdeck_desktop.vdf"
 GAMEPAD_URL = "template://retrofe_steamdeck_gamepad.vdf"
 MIC_PROFILE = "HiFi (Mic, Speaker)"
 MIC_CARD_SUFFIX = "-platform-acp5x_mach.0"
+
+
+# pactl uses PA_VOLUME_NORM = 65536. Accept either rounding of 85%.
+ECHO_LEVEL = 65536 * 85 // 100
+
+
+def capture_percent(node):
+    volume = node.get("volume")
+    if not isinstance(volume, dict) or not 1 <= len(volume) <= 32:
+        return None
+    values = [v.get("value") if isinstance(v, dict) else None for v in volume.values()]
+    if any(type(v) is not int or not 0 <= v <= 0x7fffffff for v in values):
+        return None
+    return round(max(values) * 100 / 65536)
+
+
+def echo_target(sources, default):
+    """Offer a manual adjustment only for the Deck's BigLinux mono filter."""
+    mics = [s for s in sources if s.get("name", "").startswith("alsa_input.")]
+    echoes = [s for s in sources if s.get("name") == "echo-cancel-source"]
+    outputs = [s for s in sources if s.get("name") == "mic-biglinux"]
+    if len(mics) != 1 or len(echoes) != 1 or len(outputs) != 1:
+        return None
+    mic, echo, output = mics[0], echoes[0], outputs[0]
+    props = echo.get("properties", {})
+    card = mic.get("properties", {}).get("device.name")
+    if (default not in (mic["name"], output["name"], echo["name"])
+            or not isinstance(card, str) or not card.endswith(MIC_CARD_SUFFIX)
+            or props.get("node.name") != echo["name"]
+            or props.get("device.description") != "BigLinux Echo-Cancelled Mic"
+            or props.get("node.virtual") != "true" or props.get("media.class") != "Audio/Source"
+            or type(echo.get("index")) is not int or not 0 < echo["index"] < 0xffffffff
+            or props.get("object.serial") != str(echo["index"])
+            or any(s.get("mute") is not False for s in (mic, echo, output))
+            or capture_percent(echo) is None or set(echo["volume"]) != {"mono"}):
+        return None
+    return {"name": echo["name"], "index": echo["index"], "default": default,
+            "card": card, "value": echo["volume"]["mono"]["value"]}
 
 
 class ProfileUnknown(RuntimeError):
@@ -208,13 +247,14 @@ class SteamClient:
 class DeckProfiles:
     def __init__(self, *, steam_factory=SteamClient, runner=bounded_command,
                  data_home=None, state_home=None, model_path=Path("/sys/class/dmi/id/product_name"),
-                 audio_recovery=None):
+                 audio_recovery=None, hid_holder=wine_controller_holder):
         self.steam_factory, self.runner = steam_factory, runner
         self.data_home = Path(data_home) if data_home else paths._env_dir(
             "XDG_DATA_HOME", Path.home() / ".local/share")
         self.state_home = Path(state_home) if state_home else paths._env_dir(
             "XDG_STATE_HOME", Path.home() / ".local/state")
         self.model_path = Path(model_path)
+        self.hid_holder = hid_holder
         self.audio_recovery = audio_recovery or WirePlumberRecovery(runner=runner, state_home=self.state_home)
 
     def supported(self):
@@ -233,10 +273,28 @@ class DeckProfiles:
         except OSError as exc:
             raise ProfileUnknown("template Desktop ausente ou ilegível") from exc
 
+    def controller_conflict(self):
+        try:
+            pid = self.hid_holder()
+        except (OSError, ValueError):
+            return "Leitura dos clientes HID incompleta; verifique de novo antes de reparar."
+        if pid is not None:
+            return (f"Wine (PID {pid}) mantém aberto o controle Valve. Salve o trabalho "
+                    "no aplicativo Wine e verifique o trackpad após a saída normal desse ambiente.")
+        return ""
+
     def steam(self):
         try:
+            if conflict := self.controller_conflict():
+                return {"state": "unknown", "code": "controller-access-unresolved",
+                        "identity": None, "detail": conflict}
             with self.steam_factory() as client:
                 row = client.controllers()
+            if row['url'] not in (DESKTOP_URL, GAMEPAD_URL):
+                outputs = row['mouse'] and row['keyboard']
+                return {'state': 'unknown', 'identity': None, 'desktop_output': outputs,
+                        'detail': ('Steam Input fornece mouse e teclado com o layout escolhido no cliente.'
+                                   if outputs else 'Perfil Steam diferente; escolha do cliente preservada.')}
             digest = self.template_digest()
             identity = {"index": row["index"], "type": row["type"], "url": row["url"],
                         "template_sha256": digest}
@@ -300,6 +358,12 @@ class DeckProfiles:
             virtual = [s for s in sources if isinstance(s, dict) and s.get("name") == "mic-biglinux"]
             identity = {"card": card["name"], "active": active, "target": MIC_PROFILE,
                         "default": default}
+            echo = echo_target(sources, default)
+            if echo and active == MIC_PROFILE and echo["value"] < ECHO_LEVEL:
+                level = round(echo["value"] * 100 / 65536)
+                return {"state": "unknown", "code": "echo-level-review", "identity": identity,
+                        "detail": f"Echo em {level}%. Se a voz corta com o filtro BigLinux, "
+                                  "clique em Microfone para revisar o ganho."}
             if default != "mic-biglinux" and (len(physical) != 1 or default != physical[0]["name"]):
                 return {"state": "unknown", "detail": "outra entrada padrão em uso; escolha preservada",
                         "identity": identity}
@@ -323,10 +387,18 @@ class DeckProfiles:
                     state, detail = "unknown", "perfil interno ativo, mas captura física não comprovada"
                 elif physical[0]["mute"]:
                     state, detail = "unknown", "microfone interno silenciado; escolha preservada para revisão manual"
+                elif not capture_percent(physical[0]):
+                    state, detail = "unknown", "ganho físico zerado ou desconhecido"
+                elif default == "mic-biglinux" and not capture_percent(virtual[0]):
+                    state, detail = "unknown", "ganho BigLinux zerado ou desconhecido"
                 elif default == 'mic-biglinux' and not self._capture_linked(physical[0], sources):
                     state, detail = 'unknown', 'cadeia física → echo-cancel → mic-biglinux sem ligação comprovada'
                 else:
-                    state, detail = "healthy", "perfil do microfone interno e fonte física habilitados; voz não testada"
+                    route = "BigLinux" if default == "mic-biglinux" else "física"
+                    detail = f"Entrada {route}. Microfone interno {capture_percent(physical[0])}%."
+                    if echo:
+                        detail += f" Echo {round(echo['value'] * 100 / 65536)}%."
+                    state, detail = "healthy", detail + " Voz não testada."
             elif active == "pro-audio":
                 state, detail = "fault", "perfil Pro Audio não aplica o caminho UCM do microfone interno"
             elif active.startswith("HiFi (Headset") and profiles.get(active, {}).get("available") is False:
@@ -343,7 +415,7 @@ class DeckProfiles:
         if not isinstance(outputs, list) or len(outputs) > 128:
             return False
         echo = [row for row in sources if row.get('name') == 'echo-cancel-source']
-        if len(echo) != 1:
+        if len(echo) != 1 or echo[0].get("mute") is not False or not capture_percent(echo[0]):
             return False
         for name, source in (('echo-cancel-capture', physical), ('mic-biglinux-capture', echo[0])):
             index = source.get('index')
@@ -372,6 +444,8 @@ class DeckProfiles:
                 raise ProfileUnknown("outro perfil de microfone preservado")
             self._pactl("set-card-profile", before["identity"]["card"], MIC_PROFILE)
         elif key == "touchpad":
+            if conflict := self.controller_conflict():
+                raise ProfileUnknown(conflict)
             with self.steam_factory() as client:
                 client.select_desktop(before["identity"]["index"])
         else:

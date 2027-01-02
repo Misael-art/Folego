@@ -222,6 +222,10 @@ class OrphanTracker:
         self.protected_fn = protected_fn
         self._seen: dict[tuple[int, int], _Observation] = {}
 
+    def reset(self):
+        """An unobserved interval cannot count towards idle time."""
+        self._seen.clear()
+
     def observe(self, snapshot: Snapshot) -> tuple[OrphanCandidate, ...]:
         # Amostra real sem processos utilizáveis não prova "nenhum órfão": uma
         # varredura que falhou não pode alimentar a lista. Snapshots sintéticos

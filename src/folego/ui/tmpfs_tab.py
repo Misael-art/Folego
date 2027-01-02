@@ -90,7 +90,9 @@ def _fill(table, columns, rows, *, action=None, label=""):
                     bar.setRange(0, 100)
                     bar.setTextVisible(False)
                     table.setCellWidget(position, column, bar)
-                bar.setValue(row["pct"])
+                bar.setVisible(row["pct"] is not None)
+                if row["pct"] is not None:
+                    bar.setValue(row["pct"])
             elif key == "act":
                 button = table.cellWidget(position, column)
                 if not isinstance(button, QPushButton):
@@ -199,18 +201,36 @@ class TmpfsTab(QWidget):
     def show_volumes(self, volumes, ts=None, *, quality="ok"):
         """O poller traz tuplas planas; a aba só formata e lembra das amostras."""
         ts = time.time() if ts is None else ts
+        self.observe_volumes(volumes, ts)
+        self.render_volumes(volumes, ts, quality=quality)
+
+    def invalidate_volumes(self, reason):
+        self._samples.clear()
+        self.volume_rows = []
+        self.volume_table.setRowCount(0)
+        self.volume_table.hide()
+        self.pressure.setText(reason)
+
+    def observe_volumes(self, volumes, ts):
+        paths = {v.path for v in volumes if v.quality == "ok"}
+        for path in self._samples.keys() - paths:
+            del self._samples[path]
+        for volume in volumes:
+            if volume.quality == "ok":
+                series = self._samples.setdefault(volume.path, [])
+                series.append((ts, volume.used_bytes))
+                del series[:-SAMPLES_KEPT]
+
+    def render_volumes(self, volumes, ts, *, quality):
         self.volume_rows = []
         for volume in sorted(volumes, key=lambda v: v.used_frac, reverse=True):
             if volume.quality != "ok":
-                self._samples.pop(volume.path, None)
                 self.volume_rows.append({"path": volume.path, "fs_type": volume.fs_type,
                                          "total": "desconhecido", "used": "desconhecido",
-                                         "avail": "desconhecido", "pct": 0,
+                                         "avail": "desconhecido", "pct": None,
                                          "eta": f"coleta falhou: {volume.error}"})
                 continue
-            series = self._samples.setdefault(volume.path, [])
-            series.append((ts, volume.used_bytes))
-            del series[:-SAMPLES_KEPT]
+            series = self._samples.get(volume.path, ())
             hours = trend.eta_hours(tuple(series), volume.total_bytes, now=ts)
             self.volume_rows.append({
                 "path": volume.path, "fs_type": volume.fs_type,
