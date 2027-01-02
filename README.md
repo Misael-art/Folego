@@ -500,8 +500,9 @@ contas usam um fundo contínuo, com os elementos internos transparentes.
 O alvo é **Linux**, com KDE Plasma para a integração completa com o desktop.
 O wrapper gerencia Python **3.14.7**, uv e dependências fixadas em `uv.lock`.
 Não é necessário ativar um ambiente virtual ou instalar pacotes Python globalmente.
-A [prévia 0.2.0b38](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b38)
-traz [saldos de IA, prazos de reposição e presença da Dot na bandeja](docs/RELEASE-0.2.0b38.md).
+A [prévia 0.2.0b39](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b39)
+permite [exibir só clientes de IA ativos ou manter uma seleção manual](docs/RELEASE-0.2.0b39.md)
+para os [saldos, prazos de reposição e presença da Dot na bandeja](docs/RELEASE-0.2.0b38.md).
 Mantém a [abertura na bandeja e os indicadores do host](docs/RELEASE-0.2.0b37.md),
 o [diagnóstico de travamentos e a coleta da b35](docs/RELEASE-0.2.0b35.md),
 a [leitura da ventoinha no Steam Deck](docs/RELEASE-0.2.0b33.md), a
@@ -513,7 +514,7 @@ inclui o wrapper e o lockfile. Os pacotes Python exigem Python 3.14 e a
 dependência GUI opcional.
 
 ```bash
-git clone --branch v0.2.0b38 https://github.com/Misael-art/Folego.git
+git clone --branch v0.2.0b39 https://github.com/Misael-art/Folego.git
 cd Folego
 ./dev setup
 ./dev gui
