@@ -10,6 +10,7 @@ class AlertTracker:
     def __init__(self, *, now=None):
         self.started_at = time.time() if now is None else now
         self.quotas = {}
+        self.models = {}
         self.deliveries = {}
         self.resets = {}
         self.reset_warned = {}
@@ -17,29 +18,63 @@ class AlertTracker:
         self.limits = {}
 
     def quota_changes(self, items, now=None):
-        sounds = []
+        return list(dict.fromkeys(e['kind'] for e in self.quota_events(items, now)))
+
+    def quota_events(self, items, now=None):
+        """Compare each named window only to itself, even when another is tighter."""
+        now = time.time() if now is None else now
+        events = []
         for item in items:
             provider = item.get('provider')
             account = item.get('account_id')
-            if provider not in ai_sessions.NAMES or not account: continue
-            left = ai_sessions.effective(item, now=now)
-            if left is None: continue
-            key = (provider, account)
-            previous = self.quotas.get(key)
-            current = dict(left=left, at=item['observed_at'],
-                           windows={w['name']: (w['remaining'], w['resets_at']) for w in item['windows']})
-            if previous and current['at'] <= previous['at']: continue
-            self.quotas[key] = current
-            if previous is None: continue  # startup establishes a silent baseline
-            old = previous['left']
-            reset = any(name in previous['windows'] and remaining > previous['windows'][name][0]
-                        and at > previous['windows'][name][1]
-                        for name, (remaining, at) in current['windows'].items())
-            if left == 0 and old > 0: sounds.append('empty')
-            elif 0 < left <= 20 < old: sounds.append('low')
-            # A jump of 20 points inside the same window is a redeemed reset.
-            elif left > old and (old == 0 or old <= 20 < left or reset or left - old >= 20): sounds.append('restored')
-        return list(dict.fromkeys(sounds))
+            if provider not in ai_sessions.NAMES or not account:
+                continue
+            for model in item.get('models', ()):
+                available = ai_sessions.model_state(item, model, now)
+                if available is None:
+                    continue
+                key = (provider, account, model['name'])
+                seen = item['observed_at']
+                last, previous = self.models.get(key, (0, None))
+                if seen <= last or (not last and len(self.models) >= 1536):
+                    continue
+                self.models[key] = seen, available
+                if previous is not None and available != previous:
+                    events.append(dict(kind='model-open' if available else 'model-closed',
+                                       provider=provider, metric='ai_extra', window=model['name'],
+                                       label=item.get('label') or ai_sessions.NAMES[provider],
+                                       at=model.get('available_at')))
+            windows = [] if item.get('partial') or item.get('blocked') else item.get('windows', ())
+            for group, rows in (('ai_' + provider, windows), ('ai_extra', item.get('scoped_windows', ()))):
+                for window in rows:
+                    left = ai_sessions.window_remaining(item, window, now)
+                    if left is None:
+                        continue
+                    name = window['name']
+                    key = (provider, account, group, window.get('feature'), name)
+                    at = window.get('observed_at', item['observed_at'])
+                    reset = window['resets_at']
+                    previous = self.quotas.get(key)
+                    if previous and at <= previous[0]:
+                        continue
+                    if previous is None and len(self.quotas) >= 2048:
+                        continue
+                    self.quotas[key] = at, left, reset
+                    if previous is None:
+                        continue
+                    _, old, old_reset = previous
+                    if left == 0 and old > 0:
+                        kind = 'empty'
+                    elif 0 < left <= 20 < old:
+                        kind = 'low'
+                    elif left > old and (old == 0 or old <= 20 < left or reset > old_reset or left - old >= 20):
+                        kind = 'restored'
+                    else:
+                        continue
+                    events.append(dict(provider=provider, kind=kind, metric=group, window=name,
+                                       label=item.get('label') or ai_sessions.NAMES[provider],
+                                       remaining=left, at=reset))
+        return events
 
     def reset_changes(self, items, now=None):
         """New redeemable resets and a single last-day reminder per expiry.
@@ -53,12 +88,16 @@ class AlertTracker:
             if provider not in ai_sessions.NAMES or not account: continue
             count = ai_sessions.available_resets(item, now)
             if count is None: continue
-            key = (provider, account)
-            previous = self.resets.get(key)
-            self.resets[key] = count
-            expiry = ai_sessions.timestamp((item.get('reset_credits') or {}).get('expires_at'))
+            credits = item['reset_credits']
+            key = (provider, account, bool(credits.get('declared')))
+            seen = ai_sessions.timestamp(credits['observed_at'])
+            last, previous = self.resets.get(key, (0, None))
+            if seen < last or (seen == last and count != previous):
+                continue
+            self.resets[key] = seen, count
+            expiry = ai_sessions.timestamp(credits.get('expires_at'))
             event = dict(provider=provider, label=item.get('label') or ai_sessions.NAMES[provider],
-                         count=count, expires_at=expiry)
+                         count=count, expires_at=expiry, declared=key[2])
             if previous is not None and count > previous:  # startup is a silent baseline
                 events.append(dict(event, kind='available'))
                 if expiry and expiry - now <= 86400: self.reset_warned[key] = expiry

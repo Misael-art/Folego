@@ -514,8 +514,10 @@ def test_grok_billing_becomes_weekly_meter_and_is_cached(tmp_path):
         return billing(37.5)
     cache = {}
     item = ai.grok(root, NOW, query, cache=cache)
-    assert item['remaining'] == 62 and item['windows'][0]['name'] == 'Semana' and item['plan'] == 'SuperGrok'
-    assert ai.grok(root, NOW + 60, query, cache=cache)['remaining'] == 62 and len(calls) == 1
+    assert item['remaining'] == 62.5 and item['windows'][0]['name'] == 'Semana' and item['plan'] == 'SuperGrok'
+    cached = ai.grok(root, NOW + 60, query, cache=cache)
+    assert cached['remaining'] == 62.5 and len(calls) == 1
+    assert '37,5% usado / 62,5% livre' in ai.describe(cached, NOW + 60)
     ai.grok(root, NOW + 301, query, cache=cache)
     assert len(calls) == 2
 

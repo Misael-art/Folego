@@ -39,7 +39,7 @@ def identity(pid, proc=Path('/proc')):
         return None
 
 
-def running_agents(proc=Path('/proc')):
+def running_agents(proc=Path('/proc'), *, desktops=None):
     """Read selected provider paths only; never export an environment or prompt."""
     result = []
     for directory in itertools.islice(proc.iterdir(), 8192):
@@ -49,6 +49,15 @@ def running_agents(proc=Path('/proc')):
             if directory.stat().st_uid != os.getuid():
                 continue
             exe = Path(os.readlink(directory / 'exe'))
+            if desktops is not None and exe.name == 'ChatGPT' and exe.parent.name.lower() == 'chatgpt':
+                with (directory / 'cmdline').open('rb') as stream:
+                    args = stream.read(8192)
+                # Electron may flatten argv into a single process title.
+                if len(args) < 8192 and b'--type=' not in args:
+                    token = identity(int(directory.name), proc)
+                    if token:
+                        desktops.append(token)
+                continue
             provider = None
             if exe.name == 'codex': provider = 'codex'
             elif re.fullmatch(r'grok(?:-[0-9.]+-linux-(?:x86_64|aarch64))?', exe.name): provider = 'grok'
