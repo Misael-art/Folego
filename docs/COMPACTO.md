@@ -53,12 +53,16 @@ aumentar a altura. O ícone de grade abre a **Central** e recolhe o widget.
 A seta abre os controles, incluindo **Monitoramento → Pausar monitoramento**
 ou **Retomar monitoramento**.
 O ícone de teclado e sua seta são um grupo separado para abrir o teclado embaixo
-ou no topo. A Central oferece dois botões empilhados, **Widget flutuante**
-e **Mini horizontal**. Em outras abas, use
-**Posição do widget** no menu do cabeçalho. A aba e os campos em edição são
-preservados. Em **Opções → Modo de abertura**, selecione Central, mini horizontal,
-widget flutuante, lateral esquerda, lateral direita ou barra superior para a
-próxima abertura. A Central é o padrão quando ainda não há escolha salva.
+ou no topo. A Central oferece **Widget compacto**, **Mini horizontal**,
+**Barra de tarefas** e **Bandeja do sistema**. O último botão recolhe a
+Central e o widget. Clique no ícone do Fôlego para voltar à aba anterior.
+O menu do cabeçalho também oferece esses modos nas outras abas.
+
+Em **Opções → Sessão → Modo de abertura**, selecione a bandeja, a Central,
+o mini horizontal, o widget compacto, uma das laterais, a barra superior ou a
+barra de tarefas. O Fôlego abre na bandeja do sistema quando ainda não há
+escolha salva. Se o ícone estiver indisponível ao usar a bandeja, a Central
+fica visível. Trocar a visualização pelos botões preserva a preferência salva.
 As duas interfaces dispensam minimizar, maximizar e fechar.
 Para encerrar, use a seta da Central → **Sair do Fôlego** ou a bandeja. **Ocultar widget**,
 no mesmo menu, mantém um caminho de retorno: sem bandeja e com a central

@@ -236,10 +236,14 @@ virtual e **Reparo** abre Acessibilidade para revisão. Em **Prompts**, escolha
 um modelo para copiar. **Custom** reúne textos e macros, com opções para
 editar e atualizar a lista. Selecionar uma macro executa o atalho salvo.
 
-Para usar **Somente bandeja**, abra o menu da Central, do widget ou do ícone.
-A Central e o widget se recolhem. Clique no ícone para voltar. Em **Opções**,
-escolha esse modo para as próximas aberturas. Sem bandeja disponível, a
-Central continua acessível. O Plasma pode agrupar o ícone na área de ocultos.
+O Fôlego abre na **Bandeja do sistema** por padrão. Clique no ícone para
+abrir a Central. Para recolher a Central e o widget sem pausar a coleta, use
+o botão **Bandeja do sistema** abaixo de **Barra de tarefas** ou escolha
+essa opção no menu. O Plasma pode agrupar o ícone na área de itens ocultos.
+
+Em **Opções → Sessão → Modo de abertura**, escolha a visualização para as
+próximas aberturas. A atualização respeita escolhas já salvas. Se a bandeja
+estiver indisponível ao tentar usá-la, o Fôlego exibe a Central.
 
 Em **Opções → Aparência → Indicadores da bandeja**, marque **Mostrar** em cada
 linha desejada. A escolha fica salva e vale imediatamente. Os quatro ícones

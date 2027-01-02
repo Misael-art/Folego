@@ -219,7 +219,8 @@ class MainWindow(QMainWindow):
         self.dashboard = DashboardTab(on_jump=self.jump_to, thresholds=self._thresholds,
                                       on_widget=self.enter_widget_mode,
                                       on_mini=lambda: self.show_widget_view('mini'),
-                                      on_taskbar=self.show_taskbar)
+                                      on_taskbar=self.show_taskbar,
+                                      on_tray=self.show_tray_only)
         self._widget_confirm = confirm_fn or self._ask_widget_rule
         self._show_automation_state()
         self.tunings = TuningsTab(jobs=self._jobs, confirm_fn=confirm_fn)

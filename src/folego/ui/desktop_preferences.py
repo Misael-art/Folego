@@ -14,12 +14,16 @@ WIDGET_VIEWS = (
     ('top', 'Barra superior'),
 )
 TASKBAR_VIEW = ('taskbar', 'Barra de tarefas')
-TRAY_VIEW = ('tray', 'Somente bandeja')
-STARTUP_VIEWS = (('central', 'Central do Fôlego'), *WIDGET_VIEWS, TASKBAR_VIEW, TRAY_VIEW)
+TRAY_VIEW = ('tray', 'Bandeja do sistema')
+STARTUP_VIEWS = (TRAY_VIEW, ('central', 'Central do Fôlego'), *WIDGET_VIEWS, TASKBAR_VIEW)
 
 
 def startup_view():
-    value = QSettings('folego', 'folego').value(STARTUP_VIEW, 'central')
+    store = QSettings('folego', 'folego')
+    value = store.value(STARTUP_VIEW, TRAY_VIEW[0])
+    # Missing means first launch. Keep an unreadable or unknown choice visible.
+    if store.status() != QSettings.Status.NoError:
+        return 'central'
     return value if isinstance(value, str) and value in dict(STARTUP_VIEWS) else 'central'
 
 

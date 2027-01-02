@@ -214,7 +214,9 @@ class OptionsTab(QWidget):
         self._startup_view = startup_view()
         self.startup_view_choice.setCurrentIndex(self.startup_view_choice.findData(self._startup_view))
         self.startup_view_choice.currentIndexChanged.connect(self._save_startup_view)
-        self.startup_view_status = QLabel('A escolha vale na próxima abertura do Fôlego.')
+        self.startup_view_status = QLabel(
+            'O Fôlego abre na bandeja por padrão. Se ela estiver indisponível, a Central será exibida. '
+            'A escolha vale na próxima abertura.')
         self.startup_view_status.setTextFormat(Qt.TextFormat.PlainText)
         self.startup_view_status.setWordWrap(True)
         for section, title, controls in (

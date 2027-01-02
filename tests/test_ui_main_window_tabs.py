@@ -408,7 +408,7 @@ def test_position_menu_returns_to_widget_without_tray_or_losing_current_tab(wind
          if a.text() == 'Widget compacto').trigger();qapp.processEvents()
     assert window._compact.isVisible() and not window.isVisible() and not poller.stopped
     assert [a.text() for a in window.control_menu.actions()]==[
-        'Visualizações', 'Barra de tarefas', 'Somente bandeja', 'Tema de cores', 'Pausar monitoramento',
+        'Visualizações', 'Barra de tarefas', 'Bandeja do sistema', 'Tema de cores', 'Pausar monitoramento',
         '', 'Sair do Fôlego']
     window.control_menu.actions()[-1].trigger()
     assert poller.stopped
@@ -460,26 +460,38 @@ def test_central_opens_mini_and_mini_returns_to_same_central(window, qapp):
     window.quit()
 
 
-@pytest.mark.parametrize('mode', ('central', 'tray', 'taskbar', 'mini', 'compact', 'left', 'right', 'top'))
-def test_launch_uses_the_view_saved_in_options(window, qapp, tmp_path, monkeypatch, mode):
+@pytest.fixture
+def view_settings(tmp_path, monkeypatch):
     from PySide6.QtCore import QSettings
-    from PySide6.QtTest import QTest
     from folego.ui import desktop_preferences
-    from folego.ui.desktop_caps import detect
 
     class PrivateSettings(QSettings):
         def __init__(self, *_):
             super().__init__(str(tmp_path / 'views.ini'), QSettings.Format.IniFormat)
 
     monkeypatch.setattr(desktop_preferences, 'QSettings', PrivateSettings)
+    return PrivateSettings()
+
+
+@pytest.mark.parametrize('mode', ('central', 'tray', 'taskbar', 'mini', 'compact', 'left', 'right', 'top'))
+def test_launch_uses_the_view_saved_in_options(view_settings, window, qapp, mode):
+    from PySide6.QtTest import QTest
+    from folego.ui import desktop_preferences
+    from folego.ui.desktop_caps import detect
+
     window._compact_factory = lambda owner, _: CompactWindow(
         owner, caps=detect(session_type='x11', platform='xcb', tray=True))
-    assert desktop_preferences.startup_view() == 'central'
+    assert desktop_preferences.startup_view() == 'tray'
     choice = window.options.startup_view_choice
+    assert choice.currentData() == 'tray'
+    assert choice.currentText() == 'Bandeja do sistema'
+    assert not view_settings.contains(desktop_preferences.STARTUP_VIEW)
+    if mode == 'tray':
+        choice.setCurrentIndex(choice.findData('mini'))
     choice.setCurrentIndex(choice.findData(mode))
     assert desktop_preferences.startup_view() == mode
-    if mode != 'central':
-        assert 'Preferência salva' in window.options.startup_view_status.text()
+    assert view_settings.value(desktop_preferences.STARTUP_VIEW) == mode
+    assert 'Preferência salva' in window.options.startup_view_status.text()
     assert not window.isVisible() and window._compact is None
     window.show_startup_view()
     QTest.qWait(350)
@@ -496,6 +508,57 @@ def test_launch_uses_the_view_saved_in_options(window, qapp, tmp_path, monkeypat
     window.quit()
 
 
+def test_default_tray_and_dashboard_round_trip(view_settings, window, qapp):
+    from test_ui_tray import FakeTray
+    from folego.ui.desktop_preferences import STARTUP_VIEW
+
+    window.tray._available = lambda: True
+    window.tray._factory = FakeTray
+    window.show_startup_view()
+    icon = window.tray.tray
+    assert icon and icon.isVisible() and not window.isVisible() and window._compact is None
+    window.tray.activated()
+    qapp.processEvents()
+    button = window.dashboard.tray_button
+    assert button.isVisible() and button.text() == 'Bandeja do sistema'
+    assert button.y() > window.dashboard.taskbar_button.y()
+    assert not view_settings.contains(STARTUP_VIEW)
+    view_settings.setValue(STARTUP_VIEW, 'mini')
+    button.click()
+    assert not window.isVisible() and window._compact is None
+    assert window.tray.tray is icon and icon.shows == 1
+    assert view_settings.value(STARTUP_VIEW) == 'mini'
+    window.tray.activated()
+    assert window.isVisible()
+    window.quit()
+
+
+def test_tray_button_keeps_central_reachable_without_a_tray(view_settings, window, qapp):
+    window.tray._available = lambda: False
+    window.show_startup_view()
+    assert window.isVisible() and not window.isMinimized()
+    window.dashboard.tray_button.click()
+    assert window.isVisible() and window.tray.tray is None
+    window.quit()
+
+
+def test_unknown_startup_choice_stays_visible_and_unchanged(view_settings):
+    from folego.ui.desktop_preferences import STARTUP_VIEW, startup_view
+
+    view_settings.setValue(STARTUP_VIEW, 'future-view')
+    assert startup_view() == 'central'
+    assert view_settings.value(STARTUP_VIEW) == 'future-view'
+
+
+def test_unreadable_startup_settings_keep_central_visible(view_settings, monkeypatch):
+    from PySide6.QtCore import QSettings
+    from folego.ui.desktop_preferences import STARTUP_VIEW, startup_view
+
+    monkeypatch.setattr(type(view_settings), 'status', lambda self: QSettings.Status.AccessError)
+    assert startup_view() == 'central'
+    assert not view_settings.contains(STARTUP_VIEW)
+
+
 def test_tray_only_from_mini_startup_and_taskbar(window, qapp, monkeypatch):
     from test_ui_tray import FakeTray
 
@@ -508,7 +571,7 @@ def test_tray_only_from_mini_startup_and_taskbar(window, qapp, monkeypatch):
     assert window.isVisible()
     window.show_widget_view('mini')
     menu = window._compact.control_menu
-    next(a for a in menu.actions() if a.text() == 'Somente bandeja').trigger()
+    next(a for a in menu.actions() if a.text() == 'Bandeja do sistema').trigger()
     assert not window.isVisible() and not window._compact.isVisible()
     window.show_taskbar()
     window.show_tray_only()

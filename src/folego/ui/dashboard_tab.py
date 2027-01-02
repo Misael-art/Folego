@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QProgre
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from . import title_signal
-from .desktop_preferences import TASKBAR_VIEW, WIDGET_VIEWS
+from .desktop_preferences import TASKBAR_VIEW, TRAY_VIEW, WIDGET_VIEWS
 from .title_signal import VERDICT, headroom_pct
 from .theme import TOKENS
 from ..core import health
@@ -227,7 +227,7 @@ class SuggestionRow(QWidget):
 
 class DashboardTab(QWidget):
     def __init__(self, *, on_jump=None, thresholds: title_signal.Thresholds | None = None,
-                 on_widget=None, on_mini=None, on_taskbar=None, parent=None):
+                 on_widget=None, on_mini=None, on_taskbar=None, on_tray=None, parent=None):
         super().__init__(parent)
         self._jump = on_jump or (lambda target: None)
         self._on_widget = on_widget
@@ -359,11 +359,20 @@ class DashboardTab(QWidget):
         self.taskbar_button.setVisible(on_taskbar is not None)
         if on_taskbar is not None:
             self.taskbar_button.clicked.connect(on_taskbar)
+        self.tray_button = QPushButton(TRAY_VIEW[1])
+        self.tray_button.setObjectName("pill")
+        self.tray_button.setAccessibleName("Recolher a Central para a bandeja do sistema")
+        self.tray_button.setToolTip(
+            "Ocultar a Central e o widget. Clique no ícone do Fôlego na bandeja para voltar.")
+        self.tray_button.setVisible(on_tray is not None)
+        if on_tray is not None:
+            self.tray_button.clicked.connect(on_tray)
         widget_choices = QVBoxLayout()
         widget_choices.setSpacing(5)
         widget_choices.addWidget(self.widget_button)
         widget_choices.addWidget(self.mini_button)
         widget_choices.addWidget(self.taskbar_button)
+        widget_choices.addWidget(self.tray_button)
         widget_choices.addStretch(1)
         self.hero = QFrame()
         self.hero.setObjectName("hero")
