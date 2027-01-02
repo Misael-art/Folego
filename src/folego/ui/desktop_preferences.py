@@ -7,6 +7,8 @@ SHOW_IN_CAPTURE = 'capture/show_widget'
 SOUNDS = 'alerts/enabled'
 RAISE_VOLUME = 'alerts/raise_volume'
 STARTUP_VIEW = 'widget/startup_view'
+AI_VISIBILITY = 'tray/ai_visibility'
+AI_VISIBILITY_MODES = (('active', 'Somente ativos (padrão)'), ('manual', 'Escolha manual'))
 WIDGET_VIEWS = (
     ('mini', 'Mini horizontal'),
     ('compact', 'Widget compacto'),
@@ -46,8 +48,28 @@ def set_enabled(key, value):
     _save(key, bool(value))
 
 
+def ai_visibility(store=None):
+    """Keep pre-selector choices, even an explicit all-off profile. Never write on read."""
+    store = store or QSettings('folego', 'folego')
+    if store.contains(AI_VISIBILITY):
+        value = store.value(AI_VISIBILITY)
+    else:
+        value = 'manual' if any(store.contains(f'tray/{key}') for key in ai_tray.KEYS) else 'active'
+    if store.status() == QSettings.Status.NoError and isinstance(value, str) and value in dict(AI_VISIBILITY_MODES):
+        return value
+    return None
+
+
+def set_ai_visibility(mode):
+    if mode not in dict(AI_VISIBILITY_MODES):
+        raise ValueError('Exibição de IA desconhecida')
+    _save(AI_VISIBILITY, mode)
+    if ai_visibility() != mode:
+        raise RuntimeError('O Fôlego não conseguiu confirmar a opção de exibição de IA.')
+
+
 def tray_modes(store=None):
-    """One atomic choice per metric. Missing preferences leave the classic tray alone."""
+    """The saved manual selection and sound choices, independent of live presence."""
     store = store or QSettings('folego', 'folego')
     modes = {}
     for key in (*METRICS, *ai_tray.KEYS):
@@ -69,14 +91,20 @@ def _valid_mode(key, mode):
 def set_tray_mode(key, mode):
     if not _valid_mode(key, mode):
         raise ValueError("Indicador ou opção de bandeja desconhecida")
-    _save(f"tray/{key}", mode)
-    if tray_modes()[key] != mode:
+    if key in ai_tray.KEYS:
+        # Commit the choice and the switch together, without a second config write.
+        _save(f"tray/{key}", mode, manual=True)
+    else:
+        _save(f"tray/{key}", mode)
+    if tray_modes().get(key) != mode or (key in ai_tray.KEYS and ai_visibility() != 'manual'):
         raise RuntimeError("O Fôlego não conseguiu confirmar a opção da bandeja.")
 
 
-def _save(key, value):
+def _save(key, value, *, manual=False):
     store = QSettings('folego', 'folego')
     store.setValue(key, value)
+    if manual:
+        store.setValue(AI_VISIBILITY, 'manual')
     store.sync()
     if store.status() != QSettings.Status.NoError:
         raise RuntimeError('Preferência não foi salva; confira as permissões da configuração')

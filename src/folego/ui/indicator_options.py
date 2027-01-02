@@ -1,6 +1,6 @@
 """Lazy options and live previews for host and AI indicators."""
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QGridLayout, QGroupBox, QHBoxLayout,
+from PySide6.QtCore import Qt, Signal, QSignalBlocker
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QGridLayout, QGroupBox, QHBoxLayout,
                                QLabel, QPushButton, QVBoxLayout)
 
 from ..core.tray_metrics import LABELS, LEVELS, measure
@@ -30,9 +30,10 @@ class IndicatorOptions(QGroupBox):
     preview_requested = Signal()
     test_requested = Signal()
 
-    def __init__(self, modes):
+    def __init__(self, modes, visibility):
         super().__init__("Indicadores da bandeja")
         self.modes = dict(modes)
+        self.visibility = visibility
         self.show_boxes, self.alarm_boxes, self.previews = {}, {}, {}
         self._last = {}
         self._restricted = False
@@ -84,12 +85,26 @@ class IndicatorOptions(QGroupBox):
         self._sync()
 
     def _add_ai(self, layout):
+        selector = QHBoxLayout()
+        heading = QLabel("Limites de IA")
+        heading.setStyleSheet("font-weight: 600")
+        selector.addWidget(heading, 1)
+        self.visibility_choice = QComboBox()
+        self.visibility_choice.setAccessibleName("Exibição dos limites de IA na bandeja")
+        self.visibility_choice.setPlaceholderText("Escolha a exibição")
+        for mode, caption in desktop_preferences.AI_VISIBILITY_MODES:
+            self.visibility_choice.addItem(caption, mode)
+        heading.setBuddy(self.visibility_choice)
+        self.visibility_choice.currentIndexChanged.connect(self._choose_visibility)
+        selector.addWidget(self.visibility_choice)
+        layout.addLayout(selector)
+        self.visibility_note = QLabel()
+        self.visibility_note.setWordWrap(True)
+        layout.addWidget(self.visibility_note)
         grid = QGridLayout()
         grid.setColumnStretch(1, 1)
         grid.setHorizontalSpacing(10)
-        heading = QLabel("Limites de IA")
-        heading.setStyleSheet("font-weight: 600")
-        grid.addWidget(heading, 0, 0, 1, 2)
+        grid.addWidget(QLabel("Seleção manual"), 0, 0, 1, 2)
         center = Qt.AlignmentFlag.AlignCenter
         for column, caption in enumerate(('Mostrar', 'Prazo', 'Alarme'), 2):
             grid.addWidget(QLabel(caption), 0, column, center)
@@ -128,6 +143,16 @@ class IndicatorOptions(QGroupBox):
         self._sync()
 
     def _sync(self):
+        with QSignalBlocker(self.visibility_choice):
+            self.visibility_choice.setCurrentIndex(self.visibility_choice.findData(self.visibility))
+        if self.visibility == 'active':
+            note = ("Aparecem apenas clientes abertos neste computador e seus prazos disponíveis. "
+                    "Alterar uma caixa de IA ativa a seleção manual.")
+        elif self.visibility == 'manual':
+            note = "Os itens marcados ficam visíveis mesmo com o cliente fechado. Um traço indica falta de confirmação."
+        else:
+            note = "A exibição de IA está suspensa. Escolha um modo para retomar."
+        self.visibility_note.setText(note)
         for key, show in self.show_boxes.items():
             mode = self.modes.get(key, "off")
             show.setEnabled(mode is not None)
@@ -151,14 +176,31 @@ class IndicatorOptions(QGroupBox):
             message = "O teste usa o volume atual da saída."
         self.status.setText(message)
 
+    def _choose_visibility(self, index):
+        mode = self.visibility_choice.itemData(index)
+        try:
+            desktop_preferences.set_ai_visibility(mode)
+        except (ValueError, RuntimeError) as exc:
+            self.visibility = None
+            self._error = str(exc)
+        else:
+            self.visibility = mode
+            self._error = ""
+        self._sync()
+        self.changed.emit(dict(self.modes))
+
     def _save(self, key, mode):
         try:
             desktop_preferences.set_tray_mode(key, mode)
         except (ValueError, RuntimeError) as exc:
             self.modes[key] = None
+            if key in ai_tray.KEYS:
+                self.visibility = None
             self._error = str(exc)
         else:
             self.modes[key] = mode
+            if key in ai_tray.KEYS:
+                self.visibility = 'manual'
             self._error = ""
         self._sync()
         self.changed.emit(dict(self.modes))

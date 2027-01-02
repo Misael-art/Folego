@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QLineEdit, QLabel, QPushBut
                               QVBoxLayout, QHBoxLayout, QScrollArea, QGroupBox, QWidget, QSlider,
                               QTabWidget, QLayout)
 from .tune_jobs import TuneJobs
-from .desktop_preferences import STARTUP_VIEWS, set_startup_view, startup_view, tray_modes
+from .desktop_preferences import STARTUP_VIEWS, ai_visibility, set_startup_view, startup_view, tray_modes
 from .theme import TOKENS, THEMES, choose_theme, on_theme_change, choose_transparency, apply_theme, theme_swatch
 
 
@@ -63,6 +63,7 @@ class OptionsTab(QWidget):
         self._care_timer.timeout.connect(self.sync_agent_care)
         self._desktop_options = False
         self.indicator_modes = tray_modes()
+        self.ai_visibility = ai_visibility()
         self.indicator_panel = None
         self._screen_energy_state = {'enabled': False, 'message': 'Verificando o Plasma.'}
         self._power_guard_state = {'enabled': False, 'unavailable': True,
@@ -450,6 +451,7 @@ class OptionsTab(QWidget):
     def _indicators_changed(self, modes):
         if not self._stopped:
             self.indicator_modes = modes
+            self.ai_visibility = self.indicator_panel.visibility
             self.indicators_changed.emit(modes)
 
     def show_indicators(self):
@@ -504,7 +506,7 @@ class OptionsTab(QWidget):
         self.test_sound.clicked.connect(lambda: self.sound_preview.emit(self.sound_kind.currentData()))
         preview.addWidget(self.sound_kind, 1); preview.addWidget(self.test_sound)
         layout.addLayout(preview); layout.addWidget(self.sound_status)
-        self.indicator_panel = IndicatorOptions(self.indicator_modes)
+        self.indicator_panel = IndicatorOptions(self.indicator_modes, self.ai_visibility)
         self.indicator_panel.changed.connect(self._indicators_changed)
         self.indicator_panel.preview_requested.connect(self.indicator_preview_requested)
         self.indicator_panel.test_requested.connect(lambda: self.sound_preview.emit("indicator"))

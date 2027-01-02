@@ -378,7 +378,7 @@ class MainWindow(QMainWindow):
         self._desktop_notices = DesktopNotices(self)
         self.tray = Tray(self, thresholds=self._thresholds, send_notice=self._desktop_notices.send,
                          indicator_alarm=self._indicator_alarm)
-        self.tray.configure_indicators(self.options.indicator_modes)
+        self.tray.configure_indicators(self._display_modes())
         self._ai_view = None
         self.ai_monitor.quotas_ready.connect(self._update_ai_indicators)
         self.options.indicators_changed.connect(self._configure_indicators)
@@ -807,23 +807,44 @@ class MainWindow(QMainWindow):
             self.options.indicator_modes, paused=self._paused or self._audit_restricted)
         self._update_ai_indicators()
 
+    def _display_modes(self, active=()):
+        modes = self.options.indicator_modes
+        if self.options.ai_visibility == 'manual':
+            return modes
+        host = {k: v for k, v in modes.items() if k not in ai_tray.KEYS}
+        if self.options.ai_visibility == 'active':
+            host.update(dict.fromkeys(active, 'show'))
+        return host
+
     def _update_ai_indicators(self, *_, force=True):
         """Reuse the GUI freshness pulse. No writes, I/O, or alarm replay here."""
         indicators = self.tray.indicators
         panel = self.options.indicator_panel
         preview = panel is not None and panel.isVisible()
-        if not indicators.ai_keys and not preview:
+        installed = self.tray.tray is not None
+        auto = self.options.ai_visibility == 'active'
+        if self._quitting or (not preview and not (indicators.ai_keys or (auto and installed))):
             return
         now = time.time()
-        view = (indicators.ai_keys, preview, self._paused, self._audit_restricted)
+        view = (self.options.ai_visibility, installed, preview, self._paused, self._audit_restricted)
         if not force and view == self._ai_view and self._ai_last <= now < self._ai_due:
             return
         reason = ('Modo Auditor' if self._audit_restricted else 'Monitoramento pausado' if self._paused else None)
-        keys = set(indicators.ai_keys)
-        if preview:
-            keys.update(ai_tray.LABELS)
+        if self.options.ai_visibility is None:
+            reason = 'Exibição de IA suspensa'
         rows = self.ai_monitor.items
-        values = ai_tray.project(rows, keys, now=now, reason=reason)
+        if auto:
+            values = {} if reason else ai_tray.project_active(rows, now=now)
+            if installed and values.keys() != set(indicators.ai_keys):
+                self.tray.configure_indicators(self._display_modes(values), self._last_snapshot, self._last_signal)
+            if preview:
+                for key in ai_tray.LABELS.keys() - values.keys():
+                    values[key] = ai_tray.unavailable(key, reason or 'Sem sinal local ou leitura disponível'), None
+        else:
+            keys = set(indicators.ai_keys)
+            if preview:
+                keys.update(ai_tray.LABELS)
+            values = ai_tray.project(rows, keys, now=now, reason=reason)
         indicators.present_ai(values)
         if preview:
             panel.preview_ai(values)
@@ -831,9 +852,11 @@ class MainWindow(QMainWindow):
         self._ai_due = ai_tray.next_update(rows, now)
 
     def _configure_indicators(self, modes):
-        self.tray.configure_indicators(modes, self._last_snapshot, self._last_signal)
+        self.tray.configure_indicators(self._display_modes(self.tray.indicators.ai_keys),
+                                       self._last_snapshot, self._last_signal)
         self._configure_quota_alerts()
-        if self.tray.tray is None and any(mode in ("show", "alarm") for mode in modes.values()):
+        if self.tray.tray is None and (self.options.ai_visibility == 'active'
+                                      or any(mode in ("show", "alarm") for mode in modes.values())):
             self._show_notice("Bandeja indisponível. As escolhas ficam salvas para a próxima abertura.")
 
     def _preview_indicators(self):
