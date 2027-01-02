@@ -193,6 +193,32 @@ def project(items, keys, *, now=None, reason=None):
     return output
 
 
+def project_active(items, *, now):
+    """Keep each metric, deadline and click on the same open account."""
+    live = [row for row in items if ai.client_open(row, now)]
+    output = {}
+    for key in LABELS:
+        if key == 'ai_dot':
+            # The ChatGPT signal travels on the default row, independent of Codex.
+            row = select(items, key, now)
+            if not dot_presence.current(row.get('dot'), now):
+                continue
+        else:
+            row = select(live, key, now)
+            if not row:
+                continue
+        value = reading(key, row, now)
+        if key in ('ai_extra', 'ai_tickets') and value.level == 'unknown':
+            continue
+        account = row.get('account_id')
+        output[key] = value, account
+        if clock := DEADLINES.get(key):
+            deadline = reading(clock, row, now)
+            if deadline.level != 'unknown':
+                output[clock] = deadline, account
+    return output
+
+
 def next_update(items, now):
     """Next real change in a displayed minute, a deadline or a freshness boundary."""
     due = now + 60
@@ -201,7 +227,8 @@ def next_update(items, now):
         dot = row.get('dot') or {}
         for seen, age in ((row.get('observed_at'), ai.MAX_AGE),
                           (credits.get('observed_at'), ai.MAX_AGE),
-                          (row.get('web_instances_at'), 120),
+                          (row.get('web_instances_at'), ai.CLIENT_MAX_AGE),
+                          (row.get('client_seen_at'), ai.CLIENT_MAX_AGE),
                           (dot.get('observed_at'), dot_presence.MAX_AGE)):
             at = ai.timestamp(seen)
             if at and at > now:
@@ -211,7 +238,11 @@ def next_update(items, now):
         moments = [row.get('declared_limit_until'), credits.get('expires_at')]
         moments.extend(m.get('available_at') for m in row.get('models', ()))
         for group in ('windows', 'scoped_windows'):
-            moments.extend(w.get('resets_at') for w in row.get(group, ()))
+            for window in row.get(group, ()):
+                moments.append(window.get('resets_at'))
+                seen = ai.timestamp(window.get('observed_at'))
+                if seen and seen + ai.MAX_AGE >= now:
+                    due = min(due, seen if seen > now else seen + ai.MAX_AGE + .001)
         for value in moments:
             at = ai.timestamp(value)
             if at and at > now:

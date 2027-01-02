@@ -36,6 +36,7 @@ from . import ai_limits, dot_presence
 
 MAX_FILE = 512 * 1024
 MAX_TAIL = 64 * 1024
+CLIENT_MAX_AGE = 120
 WEB_RECOVERY_MAX_AGE = 150
 NAMES = {"codex": "Codex", "web": "Codex Web", "claude": "Claude", "grok": "Grok"}
 _CLAUDE_CACHE = {}  # sanitized observations only; no tokens, no disk writes
@@ -66,9 +67,23 @@ def web_instances(item, now=None):
     now = time.time() if now is None else now
     count = item.get('web_instances')
     seen = timestamp(item.get('web_instances_at'))
-    if type(count) is not int or count < 0 or seen is None or not 0 <= now - seen <= 120:
+    if type(count) is not int or count < 0 or seen is None or not 0 <= now - seen <= CLIENT_MAX_AGE:
         return None
     return count
+
+
+def client_open(item, now):
+    """Positive local evidence only. A missing signal cannot prove the client closed."""
+    if item.get('provider') == 'web':
+        return bool(web_instances(item, now))
+    seen = timestamp(item.get('client_seen_at'))
+    return seen is not None and 0 <= now - seen <= CLIENT_MAX_AGE
+
+
+def _identified(process):
+    token = process.get('identity')
+    return (isinstance(token, tuple) and len(token) == 3 and all(type(i) is int for i in token)
+            and token[0] > 0 and token[1] >= 0 and token[2] > 0 and process.get('pid', token[0]) == token[0])
 
 
 def _rollouts(home):
@@ -557,14 +572,12 @@ def collect(env=None, *, now=None, fetch=http_json, discover=None, grok_query=No
         else:
             processes = list(discover()) if discover is not None else []
         processes_known = native or discover is not None
-        web_counts = {}
-        seen_processes = set()
+        # Reuse the inventory, once per account. Only timestamps/counts leave this worker.
+        clients = {}
         for process in processes:
-            provider, path = process_account(process, env)
-            identity = process.get('identity')
-            if provider == 'web' and identity is not None and identity not in seen_processes:
-                seen_processes.add(identity)
-                web_counts[path] = web_counts.get(path, 0) + 1
+            if _identified(process):
+                key = process_account(process, env)
+                clients.setdefault(key, set()).add(process['identity'])
         from .web_gpt import installed_launchers
         accounts = inventory(env, discover=lambda: processes,
                              discover_web=installed_launchers if native else lambda _env: [])
@@ -594,8 +607,11 @@ def collect(env=None, *, now=None, fetch=http_json, discover=None, grok_query=No
                 item['paid_until'] = timestamp(configuration.get('grok_paid_until')) if account['default'] else None
         except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
             item = unknown(provider, 'Fonte indisponível; confira o login no cliente')
+        count = len(clients.get((provider, account['path']), ()))
         if provider == 'web' and processes_known:
-            item.update(web_instances=web_counts.get(account['path'], 0), web_instances_at=now)
+            item.update(web_instances=count, web_instances_at=now)
+        elif count:
+            item['client_seen_at'] = now
         if provider == 'codex' and account['default']:
             # Device-wide status, carried once. It is not a second Codex quota.
             item['dot'] = dot

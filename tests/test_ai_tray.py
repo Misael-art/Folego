@@ -9,6 +9,40 @@ def account(provider, left, name='main', *, reset=180, minutes=300):
                 observed_at=NOW, windows=[ai.quota_window('Sessão', 100 - left, NOW + reset, NOW, minutes)])
 
 
+def test_only_open_accounts_supply_automatic_icons_even_if_the_default_has_quota():
+    closed = account('codex', 93)
+    closed['reset_credits'] = dict(available=3, observed_at=NOW)
+    alt = dict(account('codex', 0, name='alt', reset=50), client_seen_at=NOW)
+    no_quota = dict(provider='claude', account_id='unknown', client_seen_at=NOW)
+    web = dict(provider='web', account_id='launcher', declared_limit_until=NOW + 500)
+    rows = [closed, alt, no_quota, web, account('grok', 40)]
+    active = tray.project_active(rows, now=NOW)
+    assert set(active) == {'ai_codex', 'reset_codex', 'ai_claude'}
+    assert active['ai_codex'][0].number == '0'
+    assert active['ai_codex'][1] == active['reset_codex'][1] == 'alt'
+    assert active['ai_claude'][0].number == '—'
+    assert set(tray.project_active(rows, now=NOW + 51)) == {'ai_codex', 'ai_claude'}
+    assert not tray.project_active(rows, now=NOW + 121)
+    assert tray.project(rows, ['ai_codex'], now=NOW)['ai_codex'][1] == 'main'
+    assert NOW + 120 <= tray.next_update([no_quota], NOW + 110) < NOW + 121
+
+
+def test_automatic_dot_is_independent_and_tickets_and_clocks_require_evidence():
+    row = dict(account('codex', 73), dot=dict(state='session', observed_at=NOW))
+    web = dict(provider='web', web_instances=0, web_instances_at=NOW, client_seen_at=NOW)
+    assert set(tray.project_active([row, web], now=NOW)) == {'ai_dot'}
+    row.update(dot=dict(state='unknown'), client_seen_at=NOW,
+               scoped_windows=[ai.quota_window('Revisão', 93, NOW + 15, NOW)],
+               reset_credits=dict(available=2, declared=True, observed_at=NOW))
+    web.update(web_instances=1)
+    active = tray.project_active([row, web], now=NOW)
+    assert set(active) == {'ai_codex', 'reset_codex', 'ai_extra', 'reset_extra', 'ai_web'}
+    row['reset_credits'].update(declared=False, expires_at=NOW + 30)
+    assert 'ai_tickets' in tray.project_active([row], now=NOW + 1)
+    assert set(tray.project_active([row], now=NOW + 30)) == {'ai_codex', 'reset_codex'}
+    assert not tray.project_active([row, web], now=NOW - 1)
+
+
 def test_health_is_not_a_quota_and_tickets_are_not_a_reset_clock():
     rows = [account('codex', 18), account('claude', .25), account('grok', 61),
             dict(provider='web', web_instances=1, web_instances_at=NOW, account_id='local')]
