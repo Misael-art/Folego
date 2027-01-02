@@ -409,10 +409,13 @@ class MainWindow(QMainWindow):
 
     # -------------------------------------------------------------------- polling
 
-    def _start_background(self):
+    def _start_background(self, *, from_now=False):
         if self._quitting or self._audit_restricted:
             return
-        self.ai_monitor.start(quotas=not self._paused)
+        if self._paused:
+            self.ai_monitor.start_background(from_now=from_now)
+        else:
+            self.ai_monitor.start(from_now=from_now)
         self._screen_controller.request('reconcile')
         self._screen_timer.start()
 
@@ -520,9 +523,7 @@ class MainWindow(QMainWindow):
                 self._pressure_request("clear")
                 self._relief_level = 0
         elif previously_restricted:
-            self.ai_monitor.start(from_now=True, quotas=not self._paused)
-            self._screen_timer.start()
-            self._screen_controller.request('reconcile')
+            self._start_background(from_now=True)
             self._power_key = None
             self._reset_power_observation = True
             if self.tabs.currentWidget() is self.options:

@@ -99,12 +99,15 @@ class AIMonitor(QObject):
         self.quotas_paused = False
         self.poller.resume()
 
-    def start(self, *, from_now=False, quotas=True):
+    def start(self, *, from_now=False):
+        self.start_background(from_now=from_now)
+        self.resume_quotas()
+
+    def start_background(self, *, from_now=False):
+        """Resume completion and state monitoring without changing the user's quota pause."""
         if from_now:
             self._started_at = time.time()
         self.alerts.start()
-        if quotas:
-            self.resume_quotas()
         for poller in (self.delivery_poller, self.state_poller):
             poller.start(); poller.request()
 

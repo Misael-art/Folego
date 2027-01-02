@@ -184,3 +184,30 @@ def test_simultaneous_resets_coalesce_and_ticket_alert_can_be_disabled(private, 
         assert len(calls) == len(sent) == 1
     finally:
         alerts.shutdown()
+
+
+def test_leaving_auditor_while_paused_only_resumes_background_until_user_resumes(private, monkeypatch):
+    from folego import audit_profile
+
+    profile = dict(audit_profile.status(), enabled=True)
+    monkeypatch.setattr(audit_profile, 'status', lambda: dict(profile))
+    window = make_window()
+    window._started = True
+    monitor = window.ai_monitor
+    calls = []
+    monkeypatch.setattr(window._screen_controller, 'request', lambda *a: None)
+    monkeypatch.setattr(monitor.alerts, 'start', lambda: None)
+    for name, poller in (('deliveries', monitor.delivery_poller), ('state', monitor.state_poller),
+                         ('quotas', monitor.poller)):
+        monkeypatch.setattr(poller, 'request', lambda k=name: calls.append(k))
+    try:
+        window.pause_watching()
+        profile['enabled'] = False
+        window._refresh_profile()
+        assert calls == ['deliveries', 'state']
+        assert monitor.quotas_paused and not monitor.poller._timer.isActive()
+        window.resume_watching()
+        assert calls == ['deliveries', 'state', 'quotas']
+        assert not monitor.quotas_paused and monitor.poller._timer.isActive()
+    finally:
+        window.quit()
