@@ -38,6 +38,7 @@ from .audit_tab import AuditTab
 from .options_tab import OptionsTab
 from .custom_prompts_tab import CustomPromptsTab
 from .ai_monitor import AIMonitor
+from ..core import ai_tray
 from .desktop_shortcuts import DesktopController
 from .screen_energy import ScreenEnergy
 from ..actions.power_profile_guard import PowerProfileGuard
@@ -378,6 +379,8 @@ class MainWindow(QMainWindow):
         self.tray = Tray(self, thresholds=self._thresholds, send_notice=self._desktop_notices.send,
                          indicator_alarm=self._indicator_alarm)
         self.tray.configure_indicators(self.options.indicator_modes)
+        self._ai_view = None
+        self.ai_monitor.quotas_ready.connect(self._update_ai_indicators)
         self.options.indicators_changed.connect(self._configure_indicators)
         self.options.indicator_preview_requested.connect(self._preview_indicators)
         on_theme_change(self, self.tray.refresh_theme)
@@ -409,7 +412,7 @@ class MainWindow(QMainWindow):
     def _start_background(self):
         if self._quitting or self._audit_restricted:
             return
-        self.ai_monitor.start()
+        self.ai_monitor.start(quotas=not self._paused)
         self._screen_controller.request('reconcile')
         self._screen_timer.start()
 
@@ -490,6 +493,7 @@ class MainWindow(QMainWindow):
         previously_restricted = self._profile is not None and self._audit_restricted
         self._profile = result
         self._audit_restricted = result["enabled"] is not False
+        self._configure_quota_alerts()
         if self._audit_restricted:
             self._invalidate_processes()
         self.brand.setText("FÔLEGO · AUDITOR" if result["enabled"] is True else "FÔLEGO")
@@ -508,7 +512,7 @@ class MainWindow(QMainWindow):
         if not self._started:
             return
         if self._audit_restricted:
-            self.ai_monitor.pause()
+            self.ai_monitor.pause(clear_quotas=True)
             self._screen_timer.stop()
             self._power_pending = None
             self._pressure_next = None
@@ -516,7 +520,7 @@ class MainWindow(QMainWindow):
                 self._pressure_request("clear")
                 self._relief_level = 0
         elif previously_restricted:
-            self.ai_monitor.start(from_now=True)
+            self.ai_monitor.start(from_now=True, quotas=not self._paused)
             self._screen_timer.start()
             self._screen_controller.request('reconcile')
             self._power_key = None
@@ -788,8 +792,46 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentWidget(self.options)
         self.options.show_indicators()
 
+    def open_ai_limits(self, provider, account=None):
+        if self._quitting:
+            return
+        if self._audit_restricted or self._paused:
+            self.open_tray_indicators()
+            return
+        self._ensure_compact()
+        self._compact.ai_strip.details(provider, anchor=self, account=account, from_tray=True)
+
+    def _configure_quota_alerts(self):
+        self.ai_monitor.alerts.configure_quotas(
+            self.options.indicator_modes, paused=self._paused or self._audit_restricted)
+        self._update_ai_indicators()
+
+    def _update_ai_indicators(self, *_, force=True):
+        """Reuse the GUI freshness pulse. No writes, I/O, or alarm replay here."""
+        indicators = self.tray.indicators
+        panel = self.options.indicator_panel
+        preview = panel is not None and panel.isVisible()
+        if not indicators.ai_keys and not preview:
+            return
+        now = time.time()
+        view = (indicators.ai_keys, preview, self._paused, self._audit_restricted)
+        if not force and view == self._ai_view and self._ai_last <= now < self._ai_due:
+            return
+        reason = ('Modo Auditor' if self._audit_restricted else 'Monitoramento pausado' if self._paused else None)
+        keys = set(indicators.ai_keys)
+        if preview:
+            keys.update(ai_tray.LABELS)
+        rows = self.ai_monitor.items
+        values = ai_tray.project(rows, keys, now=now, reason=reason)
+        indicators.present_ai(values)
+        if preview:
+            panel.preview_ai(values)
+        self._ai_view, self._ai_last = view, now
+        self._ai_due = ai_tray.next_update(rows, now)
+
     def _configure_indicators(self, modes):
         self.tray.configure_indicators(modes, self._last_snapshot, self._last_signal)
+        self._configure_quota_alerts()
         if self.tray.tray is None and any(mode in ("show", "alarm") for mode in modes.values()):
             self._show_notice("Bandeja indisponível. As escolhas ficam salvas para a próxima abertura.")
 
@@ -800,6 +842,7 @@ class MainWindow(QMainWindow):
         signal = self._last_signal
         panel.preview(self._last_snapshot if signal and signal.readable else None, self._thresholds,
                       signal.unavailable_label if signal else "Aguardando leitura")
+        self._update_ai_indicators(force=False)
 
     def _indicator_alarm(self):
         if not (self._audit_restricted or self._paused or self._quitting):
@@ -863,6 +906,7 @@ class MainWindow(QMainWindow):
             self._gui_delay_samples.popleft()
         self._gui_delay_peak_ms = max(value for _, value in self._gui_delay_samples)
         self._refresh_freshness(now)
+        self._update_ai_indicators(force=False)
 
     def _refresh_freshness(self, now_mono=None):
         """Invalidate old health without collecting or reading the journal.
@@ -1341,6 +1385,8 @@ class MainWindow(QMainWindow):
         if self._paused:
             return
         self._paused = True
+        self._configure_quota_alerts()
+        self.ai_monitor.pause_quotas()
         self.pause_action.setText("Retomar monitoramento")
         if self._profile["enabled"] is True:
             self.audit.show_record_error("Monitoramento pausado.")
@@ -1358,6 +1404,9 @@ class MainWindow(QMainWindow):
         if not self._paused:
             return
         self._paused = False
+        self._configure_quota_alerts()
+        if self._started and not self._audit_restricted:
+            self.ai_monitor.resume_quotas()
         self._collection_error = ""
         self._awaiting_resume = True
         self.pause_action.setText("Pausar monitoramento")

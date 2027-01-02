@@ -16,6 +16,8 @@ class AlertSounds(QObject):
     def __init__(self, parent=None, *, controller=None):
         super().__init__(parent)
         self.tracker = AlertTracker()
+        self._modes = {}
+        self._quota_paused = False
         self.pending = deque()
         self.closed = False
         self.controller = controller or DesktopController(self, backend=NotificationAudio())
@@ -25,17 +27,47 @@ class AlertSounds(QObject):
     def start(self):
         if self.controller.future is None and not self.closed: self.controller.request('alert-recover')
 
+    def configure_quotas(self, modes, *, paused=False):
+        self._modes = dict(modes)
+        self._quota_paused = paused
+        # A queued quota cue must not outlive a mute, pause or account change.
+        self.pending = deque(entry for entry in self.pending if not entry[2])
+
+    def _quotas(self, rows):
+        changes = self.tracker.quota_events(rows)
+        others = (self.tracker.reset_changes(rows) + self.tracker.pace_changes(rows)
+                  + self.tracker.limit_changes(rows))
+        if self._quota_paused:
+            return
+        notices = []
+        tones = {}
+        for event in changes + others:
+            kind = event['kind']
+            key = event.get('metric', 'ai_' + event['provider'])
+            if kind in ('available', 'expiring') and event['provider'] == 'codex' and 'ai_tickets' in self._modes:
+                key = 'ai_tickets'
+            mode = self._modes.get(key, 'legacy')
+            if mode in ('show', 'alarm') or (mode == 'legacy' and kind in (
+                    'available', 'expiring', 'pace', 'limit-over')):
+                notices.append(event)
+            if mode in ('legacy', 'alarm') and (key != 'ai_extra' or mode == 'alarm'):
+                tone = {'pace': 'low', 'limit-over': 'reset', 'available': 'reset',
+                        'model-open': 'restored', 'model-closed': 'empty',
+                        'expiring': 'reset'}.get(kind, kind)
+                tones[tone] = tones.get(tone, False) or mode == 'alarm'
+        if notices:
+            self.accounts_observed.emit(notices)
+        if enabled(SOUNDS):
+            for tone, tray in tones.items():
+                self._enqueue(tone, quota=True, tray=tray)
+
     def observe(self, kind, rows):
         try:
-            changes = (self.tracker.quota_changes(rows) if kind == 'quotas' else self.tracker.delivery_changes(rows))
-            if kind == 'deliveries' and changes:
-                self.deliveries_observed.emit(changes)
             if kind == 'quotas':
-                events = (self.tracker.reset_changes(rows) + self.tracker.pace_changes(rows)
-                          + self.tracker.limit_changes(rows))
-                if events: self.accounts_observed.emit(events)
-                changes = list(dict.fromkeys(list(changes) + [
-                    {'pace': 'low', 'limit-over': 'restored'}.get(e['kind'], 'reset') for e in events]))
+                return self._quotas(rows)
+            changes = self.tracker.delivery_changes(rows)
+            if changes:
+                self.deliveries_observed.emit(changes)
             if not enabled(SOUNDS): return
             for tone in changes: self._enqueue(tone)
         except (ValueError, RuntimeError) as exc: self.feedback.emit(str(exc))
@@ -65,20 +97,21 @@ class AlertSounds(QObject):
     def battery_cue(self, tone):
         if tone in TONES and enabled(SOUNDS): self._enqueue(tone)
 
-    def _enqueue(self, tone, preview=False):
-        if self.closed or any(t == tone for t, _ in self.pending): return
+    def _enqueue(self, tone, preview=False, *, quota=False, tray=False):
+        if self.closed or any(entry[0] == tone for entry in self.pending): return
         # At most one pending instance per known cue. Coincident accounts
         # coalesce while pending, without losing quota/completion identities.
-        self.pending.append((tone, preview))
+        self.pending.append((tone, preview, quota, tray))
         self._next()
 
     def _next(self):
         if self.closed or self.controller.future is not None or not self.pending: return
         while self.pending:
-            tone, preview = self.pending.popleft()
+            tone, preview, quota, tray = self.pending.popleft()
             try:
+                if quota and self._quota_paused: continue
                 if not preview and not enabled(SOUNDS): continue
-                value = dict(tone=tone, raise_volume=enabled(RAISE_VOLUME))
+                value = dict(tone=tone, raise_volume=False if tray else enabled(RAISE_VOLUME))
             except ValueError as exc: self.feedback.emit(str(exc)); return
             self.controller.request('alert-play', value)
             return

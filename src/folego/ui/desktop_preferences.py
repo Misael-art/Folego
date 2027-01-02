@@ -1,6 +1,7 @@
 """Desktop options share the existing Fôlego QSettings authority."""
 from PySide6.QtCore import QSettings
 from ..core.tray_metrics import LABELS as METRICS
+from ..core import ai_tray
 
 SHOW_IN_CAPTURE = 'capture/show_widget'
 SOUNDS = 'alerts/enabled'
@@ -49,16 +50,24 @@ def tray_modes(store=None):
     """One atomic choice per metric. Missing preferences leave the classic tray alone."""
     store = store or QSettings('folego', 'folego')
     modes = {}
-    for key in METRICS:
+    for key in (*METRICS, *ai_tray.KEYS):
+        # An unset AI option preserves the original global quota alerts.
+        if key in ai_tray.KEYS and not store.contains(f"tray/{key}"):
+            continue
         value = store.value(f"tray/{key}", "off")
-        modes[key] = value if value in ("off", "show", "alarm") else None
+        modes[key] = value if _valid_mode(key, value) else None
     if store.status() != QSettings.Status.NoError:
-        return dict.fromkeys(METRICS)
+        return dict.fromkeys((*METRICS, *ai_tray.KEYS))
     return modes
 
 
+def _valid_mode(key, mode):
+    return (key in METRICS or key in ai_tray.KEYS) and (
+        mode in ('off', 'show') or (mode == 'alarm' and key != 'ai_dot' and key not in ai_tray.BASE))
+
+
 def set_tray_mode(key, mode):
-    if key not in METRICS or mode not in ("off", "show", "alarm"):
+    if not _valid_mode(key, mode):
         raise ValueError("Indicador ou opção de bandeja desconhecida")
     _save(f"tray/{key}", mode)
     if tray_modes()[key] != mode:

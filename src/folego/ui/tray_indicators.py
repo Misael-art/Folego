@@ -1,9 +1,10 @@
 """Optional numerical tray items. The main tray owns their lifetime and cadence."""
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QMenu
+from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from ..core.tray_metrics import AlarmGate, LABELS, LEVELS, measure, unavailable
+from ..core import ai_tray
 from .palettes import on_color
 from .theme import TOKENS
 from .title_signal import VERDICT
@@ -49,10 +50,13 @@ class TrayIndicators:
         self.menus = {}
         self.last = {}
         self.armed = set()
+        self.ai_keys = ()
+        self.accounts = {}
 
     def configure(self, modes):
-        selected = [key for key in LABELS if modes.get(key) in ("show", "alarm")]
-        armed = {key for key in selected if modes[key] == "alarm"}
+        selected = [key for key in (*LABELS, *ai_tray.KEYS) if modes.get(key) in ("show", "alarm")]
+        self.ai_keys = tuple(k for k in selected if k in ai_tray.KEYS)
+        armed = {key for key in selected if key in LABELS and modes[key] == "alarm"}
         if self.armed != armed:
             self.gate.interrupt(armed)
             self.armed = armed
@@ -63,21 +67,39 @@ class TrayIndicators:
             if menu := self.menus.pop(key, None):
                 menu.deleteLater()
             self.last.pop(key, None)
+            self.accounts.pop(key, None)
         for key in selected:
             if key in self.items:
                 continue
             item = self.factory(self.window)
-            item.activated.connect(self.activated)
+            ai = key in self.ai_keys
+            if ai and hasattr(self.window, 'open_ai_limits'):
+                item.activated.connect(lambda reason=None, k=key: self._open_ai(k, reason))
+            else:
+                item.activated.connect(self.activated)
             configure = getattr(self.window, "open_tray_indicators", None)
             if configure:
                 menu = QMenu()
+                if ai and hasattr(self.window, 'open_ai_limits'):
+                    menu.addAction("Contas e cotas de IA", lambda checked=False, k=key: self._open_ai(k))
                 menu.addAction("Abrir Fôlego", self.window.raise_to_user)
                 menu.addAction("Configurar indicadores…", configure)
                 item.setContextMenu(menu)
                 self.menus[key] = menu
             self.items[key] = item
-            self._render(key, unavailable(key, "Aguardando leitura"))
+            self._render(key, ai_tray.unavailable(key) if ai else unavailable(key, "Aguardando leitura"))
             item.show()
+
+    def _open_ai(self, key, reason=None):
+        if key in self.items and reason in (None, QSystemTrayIcon.ActivationReason.Trigger,
+                                             QSystemTrayIcon.ActivationReason.DoubleClick):
+            self.window.open_ai_limits(ai_tray.provider(key), self.accounts.get(key))
+
+    def present_ai(self, values):
+        for key in self.ai_keys:
+            reading, account = values[key]
+            self.accounts[key] = account
+            self._render(key, reading)
 
     def _render(self, key, reading):
         previous, theme = self.last.get(key, (None, None))
@@ -97,7 +119,7 @@ class TrayIndicators:
     def present(self, snapshot, reason, *, observe=True):
         if not self.items:
             return
-        readings = measure(snapshot, self.items, self.thresholds, reason=reason)
+        readings = measure(snapshot, self.items.keys() & LABELS.keys(), self.thresholds, reason=reason)
         for key, reading in readings.items():
             self._render(key, reading)
         if observe and self.armed and self.alarm:

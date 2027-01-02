@@ -983,7 +983,7 @@ class CompactWindow(QWidget):
         for provider, name in ai_sessions.NAMES.items():
             button = self.ai_strip.buttons[provider]
             left = button.remaining
-            status = 'sem confirmação' if left is None else f'{left}% disponível'
+            status = 'sem confirmação' if left is None else f'{ai_sessions.percent(left)}% disponível'
             row = next((item for item in self.ai_strip.delivery_items
                         if item.get('provider') == provider), {})
             count = row.get('count')
@@ -998,7 +998,8 @@ class CompactWindow(QWidget):
                 extras.append('túnel local pronto' if tunnel == 'ready' else
                               'túnel local indisponível' if tunnel == 'unavailable' else 'túnel não confirmado')
                 extras.append('limite desconhecido')
-            tickets = sum(n for item in items if (n := ai_sessions.available_resets(item)) is not None and n > 0)
+            tickets = sum(n for item in items if not (item.get('reset_credits') or {}).get('declared')
+                          and (n := ai_sessions.available_resets(item)) is not None and n > 0)
             if tickets:
                 extras.append(f'{tickets} tickets')
             action = self.accounts_menu.addAction(' · '.join([name, status, *extras]))

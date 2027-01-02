@@ -1,9 +1,10 @@
-"""Lazy options and live preview for the four optional system tray numbers."""
+"""Lazy options and live previews for host and AI indicators."""
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QGridLayout, QGroupBox, QHBoxLayout,
                                QLabel, QPushButton, QVBoxLayout)
 
 from ..core.tray_metrics import LABELS, LEVELS, measure
+from ..core import ai_tray
 from . import desktop_preferences
 from .theme import TOKENS, on_theme_change
 from .tray_indicators import metric_icon
@@ -14,6 +15,13 @@ _HELP = {
     "cpu": "GHz ou MHz. No Deck, usa a segunda maior frequência. Vermelho na queda sustentada.",
     "memory": "Porcentagem da RAM em uso. Vermelho quando a memória disponível fica crítica.",
     "battery": "Carga em %. Vermelho na descarga com até 10% ou tensão crítica.",
+    "ai_codex": "CDX · Saldo da janela mais restrita da conta. Inclui o limite individual informado.",
+    "ai_extra": "CX+ · Modelos e recursos adicionais. ! indica indisponibilidade e OK indica acesso sem percentual.",
+    "ai_tickets": "TKT · Tickets de reset do Codex aplicáveis na conta indicada.",
+    "ai_claude": "CLD · Saldo mínimo entre a sessão, a semana e os limites por modelo.",
+    "ai_grok": "GRK · Percentual livre no período informado pelo cliente Grok.",
+    "ai_web": "WEB · OK indica cliente aberto. O prazo usa apenas o seu lembrete de limite.",
+    "ai_dot": "DOT · ON indica tela aberta ou sessão local recente no app ChatGPT. Sem sinal, aparece um traço.",
 }
 
 
@@ -34,7 +42,7 @@ class IndicatorOptions(QGroupBox):
         grid = QGridLayout()
         grid.setColumnStretch(1, 1)
         grid.setHorizontalSpacing(14)
-        grid.addWidget(QLabel("Indicador"), 0, 0, 1, 2)
+        grid.addWidget(QLabel("<b>Recursos do host</b>"), 0, 0, 1, 2)
         center = Qt.AlignmentFlag.AlignCenter
         for col, title in enumerate(("Mostrar", "Alarme"), 2):
             grid.addWidget(QLabel(title), 0, col, center)
@@ -62,6 +70,7 @@ class IndicatorOptions(QGroupBox):
                              "O alarme toca após duas leituras em vermelho, no volume atual.")
         description.setWordWrap(True)
         layout.addWidget(description)
+        self._add_ai(layout)
         actions = QHBoxLayout()
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
@@ -74,17 +83,59 @@ class IndicatorOptions(QGroupBox):
         on_theme_change(self, self._request_preview)
         self._sync()
 
+    def _add_ai(self, layout):
+        grid = QGridLayout()
+        grid.setColumnStretch(1, 1)
+        grid.setHorizontalSpacing(10)
+        heading = QLabel("Limites de IA")
+        heading.setStyleSheet("font-weight: 600")
+        grid.addWidget(heading, 0, 0, 1, 2)
+        center = Qt.AlignmentFlag.AlignCenter
+        for column, caption in enumerate(('Mostrar', 'Prazo', 'Alarme'), 2):
+            grid.addWidget(QLabel(caption), 0, column, center)
+        for row, (key, title) in enumerate(ai_tray.LABELS.items(), 1):
+            icon = self.previews[key] = QLabel()
+            icon.setFixedSize(32, 32)
+            icon.setAccessibleName(title)
+            grid.addWidget(icon, row, 0)
+            label = QLabel(title)
+            label.setWordWrap(True)
+            label.setToolTip(_HELP[key])
+            grid.addWidget(label, row, 1)
+            for column, metric in ((2, key), (3, ai_tray.DEADLINES.get(key))):
+                if metric is None:
+                    continue
+                box = self.show_boxes[metric] = QCheckBox()
+                box.setAccessibleName(('Mostrar na bandeja · ' if column == 2 else 'Prazo de reposição · ') + title)
+                box.setToolTip(_HELP[key] if column == 2 else 'Adicionar um relógio separado com o prazo da janela indicada.')
+                box.clicked.connect(lambda checked, k=metric: self._save(k, 'show' if checked else 'off'))
+                grid.addWidget(box, row, column, center)
+            if key == 'ai_dot':
+                continue
+            sound = self.alarm_boxes[key] = QCheckBox()
+            sound.setAccessibleName('Alarme sonoro · ' + title)
+            sound.setToolTip('Avisar na mudança de saldo, disponibilidade de ticket ou vencimento do lembrete.')
+            sound.clicked.connect(lambda checked, k=key: self._save(k, 'alarm' if checked else 'show'))
+            grid.addWidget(sound, row, 4, center)
+        layout.addLayout(grid)
+        note = QLabel("Prazo mostra a contagem em outro ícone. Clique na bandeja para ver a conta e os horários. "
+                      "Alarme avisa quando restam 20% ou menos, quando a cota acaba e quando o saldo volta.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+
     def permissions(self, *, sound, restricted):
         self._sound, self._restricted = sound, restricted
         self._sync()
 
     def _sync(self):
-        for key, mode in self.modes.items():
-            show = self.show_boxes[key]
-            sound = self.alarm_boxes[key]
+        for key, show in self.show_boxes.items():
+            mode = self.modes.get(key, "off")
             show.setEnabled(mode is not None)
             show.setCheckState(Qt.CheckState.PartiallyChecked if mode is None else
                                Qt.CheckState.Checked if mode != "off" else Qt.CheckState.Unchecked)
+            if key not in self.alarm_boxes:
+                continue
+            sound = self.alarm_boxes[key]
             sound.setChecked(mode == "alarm")
             sound.setEnabled(mode in ("show", "alarm") and not self._restricted and self._sound)
         self.test_button.setEnabled(not self._restricted)
@@ -97,7 +148,7 @@ class IndicatorOptions(QGroupBox):
         elif not self._sound:
             message = "Para ativar alarmes, ligue os avisos sonoros abaixo."
         else:
-            message = "Um aviso por episódio, com intervalo mínimo de um minuto."
+            message = "O teste usa o volume atual da saída."
         self.status.setText(message)
 
     def _save(self, key, mode):
@@ -121,7 +172,13 @@ class IndicatorOptions(QGroupBox):
             self.preview_requested.emit()
 
     def preview(self, snapshot, thresholds, reason):
-        for key, reading in measure(snapshot, LABELS, thresholds, reason=reason).items():
+        self._preview(measure(snapshot, LABELS, thresholds, reason=reason))
+
+    def preview_ai(self, values):
+        self._preview({key: values[key][0] for key in ai_tray.LABELS})
+
+    def _preview(self, readings):
+        for key, reading in readings.items():
             if self._last.get(key) == (reading, TOKENS.key):
                 continue
             image = self.previews[key]

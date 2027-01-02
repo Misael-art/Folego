@@ -50,6 +50,9 @@ def test_reset_expiry_never_invents_new_allowance_and_weekly_never_counts_down(q
     strip = MiniAIStrip(monitor)
     assert strip.values['claude'].text() == 'Reset 10 min'
     assert strip.buttons['grok'].isHidden()
+    monkeypatch.setattr('folego.ui.mini_ai_strip.time.time', lambda: now + 562)
+    strip.refresh()
+    assert strip.values['claude'].text() == 'Reset <1 min'
     monkeypatch.setattr('folego.ui.mini_ai_strip.time.time', lambda: now + 601)
     strip.refresh()
     assert strip.buttons['claude'].isHidden()

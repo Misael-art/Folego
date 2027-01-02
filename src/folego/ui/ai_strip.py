@@ -2,11 +2,12 @@
 import time
 
 from PySide6.QtCore import Qt, QTimer, QUrl, QEvent, QPoint, QSize, QRectF, QVariantAnimation, QEasingCurve
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap, QDesktopServices, QPen
+from PySide6.QtGui import QColor, QCursor, QGuiApplication, QIcon, QPainter, QPixmap, QDesktopServices, QPen
 from PySide6.QtWidgets import (QHBoxLayout, QVBoxLayout, QLabel, QPushButton, QWidget,
-                              QMenu, QInputDialog, QWidgetAction, QGraphicsOpacityEffect, QStyle)
+                              QDialog, QMenu, QInputDialog, QWidgetAction, QGraphicsOpacityEffect, QStyle)
 
 from ..core import ai_sessions
+from ..core.ai_tray import available_account
 from .theme import themed_style, TOKENS, on_theme_change
 from .palettes import on_color
 from .desktop_shortcuts import DesktopController
@@ -30,16 +31,6 @@ def gift_icon():
     painter.drawEllipse(QRectF(12, 2, 7, 6))
     painter.end()
     return QIcon(pixmap)
-
-
-def available_account(items, now):
-    """Choose a confirmed usable account, preferring the default when usable."""
-    usable = [(ai_sessions.effective(item, now), item) for item in items]
-    usable = [(left, item) for left, item in usable if left is not None and left > 0]
-    if not usable:
-        return None, None
-    default = next(((left, item) for left, item in usable if item.get('default')), None)
-    return default or max(usable, key=lambda pair: (pair[0], pair[1].get('account_id') or ''))
 
 
 class AIStrip(QWidget):
@@ -141,7 +132,7 @@ class AIStrip(QWidget):
         self.monitor.quotas_ready.connect(self.set_items)
         self.freshness = QTimer(self)
         self.freshness.setInterval(1000)
-        self.freshness.timeout.connect(self.render)
+        self.freshness.timeout.connect(self._freshness_tick)
         on_theme_change(self, self.render)
         self.render()
 
@@ -162,7 +153,14 @@ class AIStrip(QWidget):
     def delivery_poller(self): return self.monitor.delivery_poller
 
     def refresh(self):
-        self.poller.request()
+        if not self.monitor.quotas_paused:
+            self.poller.request()
+
+    def _freshness_tick(self):
+        if self.isVisible():
+            self.render()
+        else:
+            self._update_panel()
 
     def set_items(self, items):
         self.items = items
@@ -187,6 +185,7 @@ class AIStrip(QWidget):
         # Prefer the default account, but let a gift from another account lead
         # to that account. Ordinary provider hover still starts at the default.
         items = [i for i in self.items if i.get('provider') == provider
+                 and not (i.get('reset_credits') or {}).get('declared')
                  and (ai_sessions.available_resets(i) or 0) > 0]
         if not items: return
         item = next((i for i in items if i.get('default')), items[0])
@@ -265,40 +264,58 @@ class AIStrip(QWidget):
         if self.sender() is self.usage_dialog:
             self.usage_dialog = None
 
-    def details(self, provider, anchor=None):
+    def details(self, provider, anchor=None, *, account=None, from_tray=False):
         if self.account_menu is not None:
             self.account_menu.close()
         button = self.buttons[provider]
         anchor = anchor or button
-        menu = QMenu(anchor)
+        # A Wayland popup needs a mapped parent and an input grab. Neither is
+        # guaranteed for a StatusNotifierItem activation with the Central hidden.
+        menu = QDialog(anchor) if from_tray else QMenu(anchor)
         panel = AccountPanel(provider, [i for i in self.items if i['provider'] == provider])
-        if self.display_accounts.get(provider):
-            panel.select(self.display_accounts[provider])
-        menu.setObjectName('accountPopup')
-        menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        menu.setStyleSheet('QMenu#accountPopup{background:transparent;border:none;padding:0;}')
-        area = anchor.screen().availableGeometry()
-        panel.setFixedSize(min(560, area.width() - 20), min(470, area.height() - 24))
+        account = account or self.display_accounts.get(provider)
+        if account:
+            panel.select(account)
+        point = QCursor.pos() if from_tray else anchor.mapToGlobal(QPoint(0, anchor.height()))
+        screen = QGuiApplication.screenAt(point) if from_tray else None
+        area = (screen or anchor.screen()).availableGeometry()
+        width, height = min(560, area.width() - 20), min(470, area.height() - 24)
         panel.open_requested.connect(lambda p, a: (menu.close(), self.open_agent(p, a)))
         panel.billing_requested.connect(lambda p, a: (menu.close(), self.billing(p, a)))
         panel.reset_note_requested.connect(lambda p, a: (menu.close(), self.reset_note(p, a)))
         panel.limit_note_requested.connect(lambda p, a: (menu.close(), self.reset_note(p, a, limit=True)))
         panel.refresh_requested.connect(self.refresh)
         panel.usage_requested.connect(self.usage)
-        action = QWidgetAction(menu)
-        action.setDefaultWidget(panel)
-        menu.addAction(action)
         self.account_menu, self.account_panel = menu, panel
-        menu.aboutToHide.connect(lambda: self._panel_hidden(menu))
-        point = anchor.mapToGlobal(QPoint(0, anchor.height()))
-        point.setX(max(area.left(), min(point.x(), area.right() + 1 - panel.width() - 4)))
-        point.setY(max(area.top(), min(point.y(), area.bottom() + 1 - panel.height() - 4)))
-        menu.popup(point)
+        if from_tray:
+            menu.setWindowTitle(ai_sessions.NAMES[provider] + ' · Contas e cotas de IA · Fôlego')
+            layout = QVBoxLayout(menu)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.addWidget(panel)
+            menu.resize(width, height)
+            menu.finished.connect(lambda _: self._panel_hidden(menu))
+            menu.show()
+        else:
+            menu.setObjectName('accountPopup')
+            menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            menu.setStyleSheet('QMenu#accountPopup{background:transparent;border:none;padding:0;}')
+            panel.setFixedSize(width, height)
+            action = QWidgetAction(menu)
+            action.setDefaultWidget(panel)
+            menu.addAction(action)
+            menu.aboutToHide.connect(lambda: self._panel_hidden(menu))
+            point.setX(max(area.left(), min(point.x(), area.right() + 1 - panel.width() - 4)))
+            point.setY(max(area.top(), min(point.y(), area.bottom() + 1 - panel.height() - 4)))
+            menu.popup(point)
+        if not self.isVisible():
+            self.freshness.start()
 
     def _panel_hidden(self, menu):
         if self.account_menu is menu:
             self.account_menu = None
             self.account_panel = None
+            if not self.isVisible():
+                self.freshness.stop()
         menu.deleteLater()
 
     def eventFilter(self, watched, event):
@@ -367,7 +384,7 @@ class AIStrip(QWidget):
                                  left if selected else ai_sessions.effective(self.default_item(provider), now))
             summary = (f'{instances} instância(s) aberta(s) · {selected.get("label", "conta")}; cota não informada'
                        if provider == 'web' and instances is not None else
-                       f'{left}% disponível · {selected.get("label", "conta")}' if selected else
+                       f'{ai_sessions.percent(left)}% disponível · {selected.get("label", "conta")}' if selected else
                        '0% disponível' if button.remaining == 0 else 'cota desconhecida ou vencida')
             delivery = next((r for r in self.delivery_items if r['provider'] == provider), {})
             count = delivery.get('count')
@@ -397,7 +414,8 @@ class AIStrip(QWidget):
                              if web_capacity_error else
                              'O agente relatou sessão MCP encerrada; abra o Codex Web para conferir.'
                              if web_mcp_report else completed)
-            confirmed = [(i, ai_sessions.available_resets(i)) for i in items]
+            confirmed = [(i, ai_sessions.available_resets(i, now)) for i in items
+                         if not (i.get('reset_credits') or {}).get('declared')]
             offers = [(i, n) for i, n in confirmed if n is not None and n > 0]
             total = sum(n for _, n in offers)
             reset_badge = self.reset_badges[provider]
@@ -458,6 +476,9 @@ class AIStrip(QWidget):
             self.reset_blink.stop()
             self._reset_bright = True
             self._paint_reset_phase()
+        self._update_panel()
+
+    def _update_panel(self):
         if self.account_panel is not None:
             panel = self.account_panel
             items = [i for i in self.items if i['provider'] == panel.provider]
@@ -468,11 +489,13 @@ class AIStrip(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
-        if self._owns_monitor: self.monitor.start()
+        if self._owns_monitor:
+            self.monitor.start()
+        else:
+            self.refresh()
+            self.delivery_poller.request()
         self.freshness.start()
         self.render()
-        self.refresh()
-        self.delivery_poller.request()
 
     def hideEvent(self, event):
         if self.account_menu is not None: self.account_menu.close()

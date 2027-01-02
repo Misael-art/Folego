@@ -141,6 +141,11 @@ class Tray:
         menu.addAction(open_action)
         if hasattr(self._window, "open_tray_indicators"):
             menu.addAction("Configurar indicadores…", self._window.open_tray_indicators)
+        if hasattr(self._window, "open_ai_limits"):
+            from ..core.ai_sessions import NAMES
+            accounts = menu.addMenu("Contas e cotas de IA")
+            for provider, name in NAMES.items():
+                accounts.addAction(name, lambda checked=False, p=provider: self._window.open_ai_limits(p))
         background_actions(menu, self._window)
         widget_actions(menu.addMenu("Visualizações"), self._window.show_widget_view)
         review_menu(menu, self._window)
@@ -345,9 +350,34 @@ class Tray:
             self._notice('agent', title, body)
 
     def show_account_events(self, events):
-        from ..core.ai_sessions import NAMES, stamp
+        from ..core.ai_sessions import NAMES, percent, stamp
+        if len(events) > 3:
+            # A common reset can change many account and model windows together.
+            # Keep the desktop notification queue free for actual host alerts.
+            counts = {}
+            for event in events:
+                name = NAMES[event['provider']]
+                counts[name] = counts.get(name, 0) + 1
+            changes = ' · '.join(f'{name} ({n})' for name, n in counts.items())
+            self._notice('agent', f'{len(events)} avisos de limites de IA',
+                         changes + '\nConfira os detalhes em Contas e cotas de IA.')
+            return
         for event in events:
             title = f"Contas · {NAMES[event['provider']]}"
+            if event['kind'] in ('model-open', 'model-closed'):
+                body = event['window'] + ' · ' + event['label']
+                if event['kind'] == 'model-closed' and event.get('at'):
+                    body += '\nPrevisão de retorno em ' + stamp(event['at'])
+                state = 'disponível' if event['kind'] == 'model-open' else 'indisponível'
+                self._notice('agent', f"Modelo {state} · {NAMES[event['provider']]}", body)
+                continue
+            if event['kind'] in ('low', 'empty', 'restored'):
+                state = {'low': 'Cota baixa', 'empty': 'Janela esgotada',
+                         'restored': 'Saldo recuperado'}[event['kind']]
+                body = (f"{event['label']} · {event['window']} · {percent(event['remaining'])}% disponíveis"
+                        + '\nReposição prevista para ' + stamp(event['at']))
+                self._notice('agent', f"{state} · {NAMES[event['provider']]}", body)
+                continue
             if event['kind'] == 'pace':
                 self._notice('agent', title, f"Nesse ritmo, {event['window']} de {event['label']} esgota por volta de "
                              + stamp(event['at']) + ', antes da reposição. Estimativa local.')
@@ -360,7 +390,8 @@ class Tray:
             body = ('Um reset disponível' if count == 1 else f'{count} resets disponíveis') + ' em ' + event['label']
             if event['expires_at']:
                 body += (' · vence em menos de 24 h (' if event['kind'] == 'expiring' else ' · vale até (') + stamp(event['expires_at']) + ')'
-            self._notice('agent', title, body + '. Resgate no cliente.')
+            self._notice('agent', title, ('Lembrete pessoal · ' if event.get('declared') else '')
+                         + body + '. Confira no cliente.')
 
     def show_accessibility(self, report):
         alerts = report.get("alerts", [])
