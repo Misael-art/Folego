@@ -246,9 +246,9 @@ próximas aberturas. A atualização respeita escolhas já salvas. Se a bandeja
 estiver indisponível ao tentar usá-la, o Fôlego exibe a Central.
 
 Em **Opções → Aparência → Indicadores da bandeja**, marque **Mostrar** em cada
-linha desejada. A escolha fica salva e vale imediatamente. Os quatro ícones
+linha desejada. A escolha fica salva e vale imediatamente. Os ícones
 extras começam desligados. Também é possível chegar ali com o botão direito
-no ícone do Fôlego e **Configurar indicadores…**. Clique em qualquer número
+no ícone do Fôlego e **Configurar indicadores…**. Clique em um número do host
 para abrir a Central ou passe o ponteiro para conferir a unidade e o estado.
 
 ![Painel de indicadores com as quatro leituras visíveis e alarme para ACPI e CPU](docs/assets/indicadores-bandeja.png)
@@ -275,6 +275,29 @@ consecutivas disparam um único aviso por episódio, com intervalo mínimo de
 um minuto entre avisos. Duas leituras válidas fora do vermelho liberam um
 novo episódio. Desmarcar **Mostrar** desarma aquela linha. O Modo Auditor
 mantém os alarmes em silêncio.
+
+Na mesma página, em **Limites de IA**, escolha os ícones de saldo e marque
+**Prazo** para ver um relógio separado. Passe o ponteiro para conferir a conta,
+o horário local e a janela. Clique para abrir os detalhes daquela conta.
+O menu principal da bandeja também oferece **Contas e cotas de IA**.
+
+![Exemplo de opções da bandeja com saldo, prazo e alarme do Codex e presença da Dot](docs/assets/ia-opcoes.png)
+
+<sub>Dados de demonstração. A opção Prazo pode ser usada sozinha.</sub>
+
+| Ícone | O que acompanha |
+|---|---|
+| CDX, CLD, GRK | Percentual restante na janela mais restrita de Codex, Claude e Grok. |
+| CX+ | Limites adicionais do Codex, como revisão de código. Quando só há disponibilidade por modelo, mostra **OK** ou **!**. |
+| TKT | Tickets de reset do Codex da conta indicada. Usa a quantidade aplicável quando informada. |
+| WEB | Cliente local do Codex Web aberto (**OK**) ou lembrete de limite em vigor (**!**). |
+| DOT | **ON** quando o ChatGPT sinaliza a tela da Dot aberta ou uma sessão local ativa neste computador. |
+
+Com **Mostrar**, a cota avisa ao cair para 20% ou menos, ao esgotar e ao
+recuperar saldo confirmado. Para ouvir também, marque **Alarme** nessa linha.
+Um traço indica falta de confirmação recente. O fim da contagem regressiva
+exige nova leitura para confirmar o saldo. [Como são verificados os prazos,
+os modelos e a presença da Dot](docs/COMPACTO.md#limites-de-ia-na-bandeja).
 
 Para acompanhar o host sem uma janela flutuante, selecione **Barra de tarefas**
 na Central, no widget ou na bandeja. A Central fica minimizada e o título mostra
