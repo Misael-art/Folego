@@ -117,16 +117,36 @@ abertura inicia no compacto.
 
 ### Limites de IA na bandeja
 
-Em **Opções → Aparência → Indicadores da bandeja → Limites de IA**, marque
-**Mostrar** para ver o saldo ou estado e **Prazo** para ver um relógio
-separado. Cada escolha é opcional e fica salva. Os ícones usam a observação
+Em **Opções → Aparência → Indicadores da bandeja → Limites de IA**, escolha a exibição.
+
+- **Somente ativos (padrão)** acompanha os agentes ou clientes identificados
+  em execução neste computador. Um cadastro, uma cota válida ou um lançador
+  instalado por si só não basta. Se a conta principal estiver fechada, o
+  saldo, o relógio e o clique correspondem a uma conta aberta. O cliente
+  pode aparecer com saldo zero ou com um traço enquanto a consulta estiver
+  pendente. Os relógios só aparecem com prazo válido, os recursos extras
+  com uma leitura confirmada e os tickets com quantidade positiva confirmada.
+  A Dot depende do sinal local do ChatGPT, independentemente do Codex.
+- **Escolha manual** mantém os itens marcados, mesmo com o cliente fechado.
+  Marque **Mostrar** para saldo ou estado e **Prazo** para um relógio
+  separado. Alterar uma caixa de IA ativa a escolha manual. Você pode voltar
+  ao automático e recuperar a seleção depois. Uma escolha anterior de IA,
+  inclusive a de desligar tudo, tem prioridade ao atualizar da b38.
+
+O inventário é o da consulta de IA, normalmente a cada minuto. A abertura ou
+o fechamento pode levar até a próxima leitura para aparecer. Sem novo sinal,
+a evidência de cliente aberto vence após dois minutos. Uma pausa ou o Modo
+Auditor oculta os ícones automáticos e deixa os manuais sem valor atual.
+Os indicadores do host e as preferências de som são independentes do seletor.
+
+Os ícones usam a observação
 da Central, inclusive quando ela está recolhida. A atualização do relógio
 é local. A bandeja não inicia consultas extras. O clique abre os detalhes da
 conta indicada. O menu **Contas e cotas de IA** funciona mesmo sem ícones extras.
 Na bandeja, a conta abre em uma janela independente. Use Escape ou o botão
 de fechar para voltar. A Central pode permanecer recolhida durante a consulta.
 
-![Configuração dos limites de IA na bandeja](assets/ia-opcoes.png)
+![Seleção de modo e indicadores de IA na bandeja](assets/ia-exibicao.png)
 
 *Neste exemplo, o Codex mostra o saldo e o prazo em dois ícones, com alarme.
 A Dot tem um ícone próprio. Todos os valores são de demonstração.*

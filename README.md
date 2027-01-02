@@ -246,8 +246,8 @@ próximas aberturas. A atualização respeita escolhas já salvas. Se a bandeja
 estiver indisponível ao tentar usá-la, o Fôlego exibe a Central.
 
 Em **Opções → Aparência → Indicadores da bandeja**, marque **Mostrar** em cada
-linha desejada. A escolha fica salva e vale imediatamente. Os ícones
-extras começam desligados. Também é possível chegar ali com o botão direito
+linha desejada. A escolha fica salva e vale imediatamente. Os quatro
+indicadores do host começam desligados. Também é possível chegar ali com o botão direito
 no ícone do Fôlego e **Configurar indicadores…**. Clique em um número do host
 para abrir a Central ou passe o ponteiro para conferir a unidade e o estado.
 
@@ -276,12 +276,21 @@ um minuto entre avisos. Duas leituras válidas fora do vermelho liberam um
 novo episódio. Desmarcar **Mostrar** desarma aquela linha. O Modo Auditor
 mantém os alarmes em silêncio.
 
-Na mesma página, em **Limites de IA**, escolha os ícones de saldo e marque
-**Prazo** para ver um relógio separado. Passe o ponteiro para conferir a conta,
+Na mesma página, em **Limites de IA**, escolha como preencher a bandeja.
+
+- **Somente ativos** é o padrão para quem ainda não escolheu indicadores de IA.
+  Mostra clientes abertos neste computador, os prazos disponíveis e a Dot
+  quando o ChatGPT sinaliza a tela aberta ou a sessão local.
+- **Escolha manual** mantém os itens marcados, mesmo com o cliente fechado.
+  Perfis que já configuraram a bandeja de IA continuam neste modo.
+  Alterar uma caixa de IA ativa a escolha manual. Alternar o seletor preserva
+  as marcações e os alarmes.
+
+Marque **Prazo** para ver um relógio separado. Passe o ponteiro para conferir a conta,
 o horário local e a janela. Clique para abrir os detalhes daquela conta.
 O menu principal da bandeja também oferece **Contas e cotas de IA**.
 
-![Exemplo de opções da bandeja com saldo, prazo e alarme do Codex e presença da Dot](docs/assets/ia-opcoes.png)
+![Escolha manual com saldo, prazo e alarme do Codex e presença da Dot](docs/assets/ia-exibicao.png)
 
 <sub>Dados de demonstração. A opção Prazo pode ser usada sozinha.</sub>
 
