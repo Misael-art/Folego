@@ -37,6 +37,25 @@ def env(fake_proc, syszram, tmp_path):
     return fake_proc, syszram
 
 
+def test_floor_reduces_optional_scan_and_keeps_sensors(env, monkeypatch):
+    proc, sys = env
+    tick = [10]
+    monkeypatch.setattr(sysfs, "is_jupiter", lambda _: True)
+    monkeypatch.setattr(sysfs, "cpu_frequencies", lambda *_: (400000,)*8)
+    watcher = collector.MetricsCollector(proc_root=proc, sys_root=sys, clock=lambda: tick[0],
+                                         adaptive=True, tmpfs_fn=lambda _: ())
+    assert watcher.collect().process_scan_ms is not None
+    for tick[0] in (15, 35, 50):
+        row = watcher.collect()
+        assert row.process_scan_ms is None and not row.processes_known
+        assert row.cpu_frequency_khz == (400000,)*8
+    tick[0] = 55
+    assert watcher.collect().process_scan_ms is not None
+    watcher.adaptive = False
+    tick[0] = 60
+    assert watcher.collect().process_scan_ms is not None
+
+
 def test_snapshot_aggregates_memory_and_swap(env):
     proc_root, sys_root = env
     snap = collector.MetricsCollector(proc_root=proc_root, sys_root=sys_root).collect()

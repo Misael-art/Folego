@@ -29,7 +29,8 @@ def main():
         "rss_peak_growth_mib": (data["peak"]["rss_kb"] - baseline["VmRSS"]) / 1024,
         "rss_trend_mib_per_hour": data["rss_trend_kb_per_hour"] / 1024 if data["rss_trend_kb_per_hour"] is not None else None,
         "fd_peak_growth": data["peak"]["fds"] - baseline["fds"],
-        "widget_peak_growth": data["peak"]["widgets"] - baseline["widgets"],
+        "widget_peak_growth": (data["peak"]["widgets"] - baseline["widgets"]
+                               if "widgets" in baseline else None),
         "heartbeat_p99_upper_ms": p99, "heartbeat_max_delay_ms": data["heartbeat_max_delay_ms"],
         "read_mib_per_hour": (data["metrics"]["io"]["read_bytes"] - data["initial"]["io"]["read_bytes"]) / 1024**2 / (data["elapsed_s"] / 3600),
         "write_mib_per_hour": (data["metrics"]["io"]["write_bytes"] - data["initial"]["io"]["write_bytes"]) / 1024**2 / (data["elapsed_s"] / 3600)}

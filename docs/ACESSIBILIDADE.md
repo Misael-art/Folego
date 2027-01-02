@@ -65,6 +65,24 @@ Sem painel utilizável, a autenticação não é solicitada. Senha permanece no
 diálogo do sistema e nunca passa pelo Fôlego. Exige as APIs `recover-touch` e
 `persist-touch` do owner atualizado e seu watcher carregado.
 
+### Teclado por toque e teclado do Fôlego
+
+No Plasma, o modo automático precisa de toque e de um campo que o aplicativo
+exponha ao KWin. A disponibilidade do provedor não confirma a digitação.
+Em **Acessibilidade**, toque em **Teclado virtual** para pedir o painel do KDE.
+O Fôlego verifica se ele continua visível depois de devolver o modo anterior.
+Se o pedido manual terminar com resultado parcial e a aba continuar visível,
+o Fôlego abre seu próprio teclado. **Abrir teclado do Fôlego** também funciona
+diretamente, inclusive durante uma pendência. Selecione o campo no aplicativo
+de destino antes de digitar.
+
+O teclado próprio aguarda a confirmação de posição e de que a janela não aceita
+foco. O script de posicionamento é privado e dura só até a descarga no KWin.
+Na ausência de ydotool ou ydotoold, o Fôlego usa o acesso já concedido a
+`/dev/uinput` e confere a saída virtual no KWin. Não captura dispositivos do
+Deck. O controlador fecha a saída ao encerrar. Não há fila ou repetição de
+teclas recusadas.
+
 O card **Teclado virtual** permanece disponível quando uma operação anterior
 está pendente: abrir o painel explicitamente é uma saída de emergência
 independente do reparo de hardware. Isso não encerra nem repete o ID incerto.
@@ -107,6 +125,22 @@ O reparo tem limite de três tentativas por hora e intervalo de 120 s por perfil
 Resultado incerto abre um disjuntor e nunca é repetido automaticamente.
 Mute, fonte externa, outro perfil da Steam, template alterado ou API ausente
 ficam para revisão; o Fôlego não interpreta isso como defeito recuperável.
+
+### Voz que corta com o filtro BigLinux
+
+A entrada física e o Echo têm controles de ganho independentes. Confira também
+qual entrada o aplicativo usa. Se for a física, o áudio pode não passar pelo
+Echo. O cartão **Microfone** mostra os níveis reconhecidos no Deck. Ao solicitar
+apenas **Microfone**, com o Echo mono do BigLinux identificado abaixo de 85%,
+é possível confirmar um ajuste para 85%. Esse valor é uma referência para
+teste. Não há medição da voz. A CLI inclui a proposta em
+`accessibility activation-plan microphone --json` e exige confirmação do plano.
+
+A operação confere novamente a fonte, o índice, a placa, a entrada padrão e o
+ganho antes da escrita. Não troca a entrada padrão, não retira mute e não
+abaixa um volume maior. **Habilitar tudo** e o monitor não aplicam esse aumento.
+Teste uma frase longa no aplicativo de destino. Se a voz ainda cortar com a
+entrada filtrada, compare com a entrada física antes de alterar outros ajustes.
 
 ### Enumeração incompleta do microfone interno
 

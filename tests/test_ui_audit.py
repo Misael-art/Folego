@@ -90,6 +90,8 @@ def test_blocked_tabs_explain_the_auditor_and_lead_to_options(qapp, tmp_path, mo
     assert window.tabs.currentWidget() is before and window.restriction_notice.isVisible()
     window.restriction_notice.click()
     assert window.tabs.currentWidget() is window.options and not window.restriction_notice.isVisible()
+    assert window.options.sections.tabText(window.options.sections.currentIndex()) == "Diagnóstico"
+    assert window.options.audit_choice.isVisible()
     # An enabled tab still opens normally.
     QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=bar.tabRect(window.tabs.indexOf(window.audit)).center())
     assert window.tabs.currentWidget() is window.audit

@@ -187,6 +187,21 @@ class Snapshot:
     battery: BatteryInfo | None = None
     external_power_online: bool | None = None
     gui_tick_delay_ms: float | None = None
+    gui_delay_peak_ms: float | None = None
+    process_scan_ms: float | None = None
+    tmpfs_scan_ms: float | None = None
+    cpu_frequency_state: str | None = None
+    cpu_frequency_khz: tuple[int, ...] | None = None
+    desktop: dict | None = None
+    swap_activity: dict | None = None
+    jupiter: bool = False
+    fan_status: str | None = None
+    fan_flagged: bool = False  # Measured speed that the controller still marks abnormal.
+    recovery_guard: dict | None = None
+    usb_pd: dict | None = None  # Negotiated supply, independent of battery and APU draw.
+    zero_hot: bool = False  # Repeated measured zero near a documented thermal trip.
+    apu: dict | None = None  # Optional Van Gogh frame and delivered CPPC performance.
+    system_read_ms: float | None = None  # Base /proc reads only. Excludes process inventory.
 
     @property
     def ts_iso(self) -> str:
@@ -203,6 +218,39 @@ class Snapshot:
 
     def usable(self, name: str) -> bool:
         return self.source(name).usable
+
+    @property
+    def measured_memory(self) -> MemInfo | None:
+        """For reporting only. As with swap, legacy samples have no source list."""
+        if self.sources and self.source("meminfo").status != OK:
+            return None
+        if (self.mem is None or self.mem.mem_total_kb <= 0
+                or not 0 <= self.mem.mem_available_kb <= self.mem.mem_total_kb):
+            return None
+        return self.mem
+
+    @property
+    def measured_self_rss_kb(self) -> int | None:
+        # The collector's integer field also carries a placeholder on failure.
+        if self.sources and self.source("self_rss").status != OK:
+            return None
+        return self.self_rss_kb
+
+    @property
+    def measured_memory_pressure(self) -> Pressure | None:
+        if self.sources and self.source("pressure_memory").status != OK:
+            return None
+        return self.pressure_memory
+
+    @property
+    def processes_known(self) -> bool:
+        return not self.sources or self.source("processes").status == OK
+
+    @property
+    def tmpfs_known(self) -> bool:
+        """A measured volume alone does not establish the combined margin."""
+        return ((not self.sources or self.source("tmpfs").status == OK)
+                and all(v.quality == OK and v.total_bytes > 0 for v in self.tmpfs))
 
     @property
     def swap_known(self) -> bool:

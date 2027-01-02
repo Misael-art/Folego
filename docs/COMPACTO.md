@@ -53,12 +53,16 @@ aumentar a altura. O ícone de grade abre a **Central** e recolhe o widget.
 A seta abre os controles, incluindo **Monitoramento → Pausar monitoramento**
 ou **Retomar monitoramento**.
 O ícone de teclado e sua seta são um grupo separado para abrir o teclado embaixo
-ou no topo. A Central oferece dois botões empilhados, **Widget flutuante**
-e **Mini horizontal**. Em outras abas, use
-**Posição do widget** no menu do cabeçalho. A aba e os campos em edição são
-preservados. Em **Opções → Modo de abertura**, selecione Central, mini horizontal,
-widget flutuante, lateral esquerda, lateral direita ou barra superior para a
-próxima abertura. A Central é o padrão quando ainda não há escolha salva.
+ou no topo. A Central oferece **Widget compacto**, **Mini horizontal**,
+**Barra de tarefas** e **Bandeja do sistema**. O último botão recolhe a
+Central e o widget. Clique no ícone do Fôlego para voltar à aba anterior.
+O menu do cabeçalho também oferece esses modos nas outras abas.
+
+Em **Opções → Sessão → Modo de abertura**, selecione a bandeja, a Central,
+o mini horizontal, o widget compacto, uma das laterais, a barra superior ou a
+barra de tarefas. O Fôlego abre na bandeja do sistema quando ainda não há
+escolha salva. Se o ícone estiver indisponível ao usar a bandeja, a Central
+fica visível. Trocar a visualização pelos botões preserva a preferência salva.
 As duas interfaces dispensam minimizar, maximizar e fechar.
 Para encerrar, use a seta da Central → **Sair do Fôlego** ou a bandeja. **Ocultar widget**,
 no mesmo menu, mantém um caminho de retorno: sem bandeja e com a central
@@ -110,6 +114,85 @@ pedido por conta própria. O modo de encaixe vale para a janela atual; uma nova
 abertura inicia no compacto.
 
 ## Sessões de IA
+
+### Limites de IA na bandeja
+
+Em **Opções → Aparência → Indicadores da bandeja → Limites de IA**, escolha a exibição.
+
+- **Somente ativos (padrão)** acompanha os agentes ou clientes identificados
+  em execução neste computador. Um cadastro, uma cota válida ou um lançador
+  instalado por si só não basta. Se a conta principal estiver fechada, o
+  saldo, o relógio e o clique correspondem a uma conta aberta. O cliente
+  pode aparecer com saldo zero ou com um traço enquanto a consulta estiver
+  pendente. Os relógios só aparecem com prazo válido, os recursos extras
+  com uma leitura confirmada e os tickets com quantidade positiva confirmada.
+  A Dot depende do sinal local do ChatGPT, independentemente do Codex.
+- **Escolha manual** mantém os itens marcados, mesmo com o cliente fechado.
+  Marque **Mostrar** para saldo ou estado e **Prazo** para um relógio
+  separado. Alterar uma caixa de IA ativa a escolha manual. Você pode voltar
+  ao automático e recuperar a seleção depois. Uma escolha anterior de IA,
+  inclusive a de desligar tudo, tem prioridade ao atualizar da b38.
+
+O inventário é o da consulta de IA, normalmente a cada minuto. A abertura ou
+o fechamento pode levar até a próxima leitura para aparecer. Sem novo sinal,
+a evidência de cliente aberto vence após dois minutos. Uma pausa ou o Modo
+Auditor oculta os ícones automáticos e deixa os manuais sem valor atual.
+Os indicadores do host e as preferências de som são independentes do seletor.
+
+Os ícones usam a observação
+da Central, inclusive quando ela está recolhida. A atualização do relógio
+é local. A bandeja não inicia consultas extras. O clique abre os detalhes da
+conta indicada. O menu **Contas e cotas de IA** funciona mesmo sem ícones extras.
+Na bandeja, a conta abre em uma janela independente. Use Escape ou o botão
+de fechar para voltar. A Central pode permanecer recolhida durante a consulta.
+
+![Seleção de modo e indicadores de IA na bandeja](assets/ia-exibicao.png)
+
+*Neste exemplo, o Codex mostra o saldo e o prazo em dois ícones, com alarme.
+A Dot tem um ícone próprio. Todos os valores são de demonstração.*
+
+- **CDX**, **CLD** e **GRK** mostram o menor percentual restante da conta
+  selecionada. Verde significa mais de 60%, amarelo mais de 20% até 60% e
+  vermelho até 20%. **<1** preserva um saldo positivo abaixo de 1%.
+  Passe o ponteiro sobre o ícone para ver o valor mais preciso e os resets em horário local.
+  Se duas janelas igualmente restritivas esgotaram, vale o prazo mais distante.
+  Quando o prazo chega, o saldo fica pendente até a fonte confirmar o novo valor.
+- **CX+** acompanha os limites adicionais do Codex e o acesso por modelo.
+  Um modelo indisponível gera **!** e mostra a previsão de retorno se houver.
+  **OK** indica acesso confirmado quando só há informação de disponibilidade.
+  Limites de recursos como revisão de código ficam separados da cota geral.
+- **TKT** mostra os tickets da conta indicada, priorizando contas com tickets
+  aplicáveis. Quando a fonte distingue os totais, por exemplo três disponíveis
+  e um aplicável, o número é **1**. Quando chega o primeiro vencimento conhecido,
+  a contagem fica suspensa até nova consulta. Lembretes pessoais ficam identificados no painel.
+- **WEB** mostra **OK** para o cliente local aberto ou **!** para um lembrete
+  de bloqueio em vigor. O relógio usa apenas a data informada pelo usuário.
+- **DOT** mostra **ON** quando o ChatGPT deste computador acabou de sinalizar
+  a tela da Dot aberta ou a sessão local ativa. No Linux, o Fôlego usa o
+  inventário de processos existente e apenas o fim dos logs de diagnóstico
+  abertos pelos processos principais do ChatGPT. Confere o processo e o arquivo,
+  reconhece eventos de estado específicos e devolve apenas o estado e a hora.
+  Não envia mensagens nem guarda conteúdo. Sem sinal válido por mais de
+  dois minutos, mostra **—** e, quando disponível, o horário do último sinal.
+  Abrir o ChatGPT por si só não confirma a Dot. O sinal local não informa
+  tarefas na nuvem, identidade da conta ou saldo da Dot.
+
+Marque **Alarme** na linha desejada para acrescentar som aos avisos visuais
+usando os avisos sonoros de Aparência. A linha configurada respeita o volume
+e o mudo da saída. A pausa e o Modo Auditor suspendem os avisos das cotas.
+As preferências sonoras anteriores continuam valendo nas linhas ainda não
+configuradas. A Dot tem apenas indicação visual.
+Se mais de três mudanças coincidirem, uma única notificação resume os
+avisos por provedor. O painel mantém os horários e os valores por conta.
+O vencimento de um lembrete Web usa o aviso de prazo. Só uma nova
+observação pode disparar o som de recuperação de saldo.
+
+### Painel de contas e fontes
+
+![Painel do Codex com saldo, tickets aplicáveis e horários separados para a semana e a revisão](assets/ia-conta.png)
+
+*Exemplo com dados de demonstração. Há 48% de saldo semanal e 12% para revisão
+de código. A conta tem dois tickets, dos quais um é aplicável.*
 
 No compacto e nas barras, as cotas positivas confirmadas aparecem do maior
 para o menor **percentual disponível**. Um empate mantém a ordem Codex, Codex Web,
@@ -165,12 +248,23 @@ quando a fonte daquele provedor informa tickets (atualmente confirmado no Codex)
   reposição com data/hora e contagem regressiva, tickets disponíveis com validade
   quando informada e saldo extra. Não resgata tickets. Se a consulta não estiver
   disponível, tenta os registros `rate_limits` locais e identifica a fonte.
-  A menor disponibilidade das janelas conhecidas determina a cor. Observação de mais de 15 minutos, futura ou com reposição já
-  vencida deixa de fornecer um percentual atual. Não se inventa 100% no reset.
+  Nesse caminho, mantém a última leitura de `codex` e trata separadamente
+  os recursos nomeados `codex_*` em eventos de uso, com o horário de cada
+  observação. Registros anteriores à última alteração da credencial não valem.
+  A menor disponibilidade das janelas gerais, incluindo um eventual limite
+  individual de gasto, determina a cor. Uma observação de mais de 15 minutos,
+  futura ou com reposição vencida deixa de fornecer um percentual atual.
+  O saldo só volta a aparecer após nova confirmação.
+  A [referência de limites do Codex](https://developers.openai.com/codex/app-server/)
+  distingue a janela de consumo, a quantidade disponível e a lista parcial
+  de detalhes dos tickets. A lista não serve para recontar os tickets.
 - Claude: consulta de uso ao endpoint OAuth da Anthropic com a credencial local
   já existente. Credencial expirada ou alterada durante a consulta invalida a
   resposta. Não se renova, copia ou grava a credencial; redirecionamentos HTTP
-  são recusados. Inclui uso extra e teto mensal quando retornados. A referência
+  são recusados. As janelas de sessão, semana e modelos podem vir nos campos
+  tradicionais ou em uma lista de limites tipados. Se duas fontes da mesma
+  resposta divergem, o saldo fica sem confirmação.
+  Inclui uso extra e teto mensal quando retornados. A referência
   mensal derivada do início da assinatura ativa é **estimativa**, não recibo de
   cobrança. Leituras de uso são reaproveitadas por 5 minutos; perfil por 6 horas.
   HTTP 429 suspende novas consultas pelo prazo informado, com observação recente
@@ -386,8 +480,9 @@ Grok têm quatro melodias curtas distintas. Escolha o aviso na lista e use
 
 Há três outros toques: atenção ao cruzar **20% restantes**, notas descendentes
 quando a franquia chega a **zero** e uma melodia ascendente quando a fonte confirma
-a disponibilidade novamente. Todas as contas são acompanhadas; considera-se a
-menor disponibilidade das janelas válidas de cada conta. Se a leitura salta de
+a disponibilidade novamente. Cada janela é comparada com sua própria
+observação anterior na mesma conta. O desaparecimento de uma janela não
+dispara um aviso de recuperação. Se a leitura salta de
 mais de 20% direto para zero, toca o aviso de esgotamento. Uma data de reset
 vencida, dado desconhecido ou uma estimativa de assinatura não significa reposição.
 Web/Grok continuam sem alertas percentuais quando a fonte não informa a franquia.

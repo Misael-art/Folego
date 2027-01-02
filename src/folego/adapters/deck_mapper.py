@@ -166,7 +166,7 @@ def _virtual(stack, name, keys, rel=(), *, pointer_token=None):
     return fd, ident
 
 
-def _ready_outputs(outputs):
+def _ready_outputs(outputs, names_expected=NAMES):
     from .accessibility import NativeInput, DEVICE_ROOT, DEVICE_IFACE, PROPERTIES
     native = NativeInput()
     from shutil import which
@@ -181,12 +181,12 @@ def _ready_outputs(outputs):
         ready = []
         names = native.call([binary, owner, DEVICE_ROOT, PROPERTIES + '.Get',
                              DEVICE_IFACE+'Manager', 'devicesSysNames']).splitlines()
-        for (_, ident), expected in zip(outputs, NAMES):
+        for (_, ident), expected in zip(outputs, names_expected, strict=True):
             nodes = list((Path('/sys/class/input')/ident).glob('event*'))
             if len(nodes) == 1 and nodes[0].name in names:
                 props = native.props(owner, DEVICE_ROOT+'/'+nodes[0].name, DEVICE_IFACE)
                 ready.append(props.get('enabled') == 'true' and props.get('name') == expected)
-        if ready == [True, True]:
+        if names_expected and ready == [True] * len(names_expected):
             return True
         time.sleep(.12)
     return False

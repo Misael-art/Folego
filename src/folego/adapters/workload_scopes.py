@@ -22,20 +22,29 @@ def _member(proc, root):
 class WorkloadScopes:
     def __init__(self):
         self.previous = {}
+        self.partial = False
 
     def sample(self, snapshot):
         root = Path(paths.proc_root())
         cgroups = Path(paths.sys_root()) / "fs/cgroup"
         groups = {}
-        seen = set()
+        checked = 0
+        self.partial = False
         for proc in snapshot.procs:
             provider = provider_of(proc)
-            if not provider or provider in seen or is_helper(proc):
+            if not provider or is_helper(proc):
                 continue
-            seen.add(provider)
+            if checked >= 32:
+                self.partial = True
+                break
+            checked += 1
             group = _member(proc, root)
-            if group:
-                groups.setdefault(group, []).append(provider)
+            if not group or (group not in groups and len(groups) >= 12):
+                self.partial = True
+                continue
+            labels = groups.setdefault(group, [])
+            if provider not in labels:
+                labels.append(provider)
         # Only the exact Fôlego units in this user's app slice.
         prefix = f"/user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service/app.slice/"
         for unit in ("app-folego@autostart.service", "folego-accessibility.service"):
@@ -50,8 +59,11 @@ class WorkloadScopes:
                 counters = dict(line.split() for line in (folder / "cpu.stat").read_text().splitlines())
                 cpu = int(counters["usage_usec"])
                 if inode != folder.stat().st_ino:
+                    self.partial = True
                     continue
             except (OSError, ValueError, KeyError):
+                if labels != ["folego"]:
+                    self.partial = True
                 continue
             key = snapshot.boot_id, group, inode
             prior = self.previous.get(key)

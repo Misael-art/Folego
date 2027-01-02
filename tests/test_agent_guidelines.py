@@ -279,12 +279,15 @@ def test_other_editor_extensions_do_not_invent_a_continue_installation(manager):
     assert str(manager.home / '.continue/rules/host-care.md') not in manager._catalog()
 
 
-def test_upgrade_of_receipted_block_preserves_later_text_and_mode(manager):
+@pytest.mark.parametrize("edition", [1, 2])
+def test_upgrade_of_receipted_block_preserves_later_text_and_mode(manager, edition):
     target, original = personal(manager)
     manager.configure(True)
     state = json.loads(manager.state.read_text())
     for entry in state["entries"]:
         entry.pop("edition")
+        if edition == 2:
+            entry["edition"] = edition
         Path(entry["path"]).write_bytes(care._bytes(manager._added(entry)))
     for change in state["changes"]:
         entry = next(e for e in state["entries"] if e["path"] == change["path"])

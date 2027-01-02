@@ -21,6 +21,39 @@ class ProbeError(Exception):
     pass
 
 
+def _input_properties(text):
+    """Read only the scalar KWin fields used by the existing device checks."""
+    def unique(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError
+        return fields
+
+    try:
+        answer = json.loads(text, object_pairs_hook=unique)
+        if (not isinstance(answer, dict) or answer.get("type") != "a{sv}"
+                or not isinstance(answer.get("data"), list) or len(answer["data"]) != 1
+                or not isinstance(answer["data"][0], dict)):
+            raise ValueError
+        fields = answer["data"][0]
+        output = {}
+        for key in ("name", "sysName", "enabled", "isVirtual", "keyboard", "pointer",
+                    "touch", "touchpad", "alphaNumericKeyboard", "supportsDisableEvents"):
+            field = fields[key]
+            value = field["data"]
+            if key in ("name", "sysName"):
+                if field["type"] != "s" or not isinstance(value, str) or "\ufffd" in value:
+                    raise ValueError
+                output[key] = value
+            else:
+                if field["type"] != "b" or type(value) is not bool:
+                    raise ValueError
+                output[key] = "true" if value else "false"
+        return output
+    except (ValueError, TypeError, KeyError, RecursionError) as exc:
+        raise ProbeError("propriedades de entrada do KWin incompletas ou inválidas") from exc
+
+
 def bounded_command(argv, *, timeout, max_bytes=262144, **kwargs):
     """Bound both elapsed time and output, including a broken optional tool."""
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -134,14 +167,24 @@ class NativeInput:
                     raise ProbeError("compositor não pertence ao usuário corrente")
                 events = self.call([self.qdbus, service, DEVICE_ROOT, PROPERTIES + ".Get",
                                    DEVICE_IFACE + "Manager", "devicesSysNames"]).splitlines()
-                if len(events) > 64 or any(not re.fullmatch(r"event\d+", event) for event in events):
+                if (len(events) > 64 or len(set(events)) != len(events)
+                        or any(not re.fullmatch(r"event\d+", event) for event in events)):
                     raise ProbeError("inventário do compositor excede limite ou schema")
                 by_event = {device["event"]: device for device in report["devices"]}
+                busctl = self.which("busctl")
                 for event in events:
-                    props = self.props(service, DEVICE_ROOT + "/" + event, DEVICE_IFACE)
                     device = by_event.get(event)
                     if device is None:
                         raise ProbeError("kernel e compositor divergiram; reenumerar")
+                    path = DEVICE_ROOT + "/" + event
+                    if busctl:
+                        # Avoid initializing a Qt command-line client for every device.
+                        # Never retry a partial reply through a second backend.
+                        props = _input_properties(self.call([
+                            busctl, "--user", "--auto-start=no", "--json=short", "call",
+                            service, path, PROPERTIES, "GetAll", "s", DEVICE_IFACE]))
+                    else:
+                        props = self.props(service, path, DEVICE_IFACE)
                     if props.get("sysName") != event or props.get("name") != device["name"]:
                         raise ProbeError("identidade do dispositivo mudou durante a leitura")
                     if props.get("enabled") not in ("true", "false"):
@@ -176,13 +219,21 @@ class NativeInput:
         if report["backend"] == "kwin":
             try:
                 props = self.props(report["service_owner"], "/VirtualKeyboard", "org.kde.kwin.VirtualKeyboard")
-                report["virtual_keyboard"] = {key: props.get(key) for key in ("available", "mode", "active", "visible")}
+                report["virtual_keyboard"] = {key: props.get(key) for key in ("available", "mode", "active", "visible", "activeClientSupportsTextInput")}
                 state = "observed" if props.get("available") == "true" else "unavailable"
                 touch = any("touch" in d["kinds"] and d["enabled"] is True for d in report["devices"])
-                if props.get("mode") == "2":
-                    how = "abre ao clicar em campo de texto"
+                if props.get("mode") == "0":
+                    state, how = "degraded", "desativado no KDE"
+                elif props.get("mode") not in ("1", "2"):
+                    state, how = "unknown", "modo desconhecido"
+                elif props.get("active") == "true" and props.get("visible") == "false":
+                    state, how = "degraded", "ativado sem painel visível. Use o teclado do Fôlego"
+                elif props.get("mode") == "2":
+                    how = "abre ao clicar em campo de texto compatível"
                 elif touch:
-                    how = "abre automaticamente ao tocar na tela"
+                    how = "toque em um campo compatível para abrir"
+                    if props.get("activeClientSupportsTextInput") == "false":
+                        how = "janela atual sem suporte de texto do KWin. Use o teclado do Fôlego"
                 else:
                     # Mode 1 needs touchscreen input; trackpad clicks never open it.
                     state = "degraded" if state == "observed" else state

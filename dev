@@ -16,6 +16,7 @@ case "$command" in
 ./dev run [CLI arguments]               CLI; no arguments launches GUI
 ./dev doctor                           Read-only application diagnostics
 ./dev status                           Paths and retained QA workspaces
+./dev qa-status [--json]               Review retained QA evidence
 ./dev export --output DIRECTORY [...]   Export committed recovery archives
 ./dev system-deps [--apply]             Preview/apply native package installation
 
@@ -31,8 +32,18 @@ HELP
     if [[ -d .dev ]]; then du -sh .dev; fi
     if [[ -d .scratch/dev-tests ]]; then du -sh .scratch/dev-tests; fi
     exit 0 ;;
+  qa-status)
+    environment="$ROOT/.dev/venv-headless"
+    if [[ ! -x "$environment/bin/python" ]]; then
+      echo 'QA review requires the managed headless environment (./dev setup --headless).' >&2
+      exit 2
+    fi
+    exec "$environment/bin/python" -I "$ROOT/tools/dev_session.py" qa-status "$@" ;;
   check)
     "$ROOT/dev" test-headless
+    if [[ ${FOLEGO_RESERVED_JOB:-} == 1 ]]; then
+      "$ROOT/dev" run session checkpoint --ram-mib 1536 --disk-mib 512 --destination "$ROOT"
+    fi
     "$ROOT/dev" test
     if command -v git >/dev/null 2>&1 && [[ -e .git ]]; then
       git diff --check

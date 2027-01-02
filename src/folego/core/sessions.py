@@ -20,6 +20,7 @@ import fcntl
 import json
 import math
 import os
+import stat
 import time
 import uuid
 from dataclasses import dataclass, field, replace
@@ -204,6 +205,8 @@ class SessionRegistry:
         self._boot_id_fn = boot_id_fn
         self.policy = policy or SessionPolicy()
         self._lock_path = self.path.with_name(self.path.name + ".lock")
+        self._display_cache = None
+        self._display_seen = False
 
     # ------------------------------------------------------------- persistence
 
@@ -225,6 +228,10 @@ class SessionRegistry:
             raw = json.loads(self.path.read_text())
         except (OSError, ValueError) as exc:
             raise SessionError(f"registro de sessões ilegível: {exc}") from exc
+        return self._decode(raw)
+
+    @staticmethod
+    def _decode(raw) -> list[Session]:
         if not isinstance(raw, dict):
             raise SessionError("registro de sessões não é um objeto")
         if raw.get("version") != SCHEMA_VERSION:
@@ -318,6 +325,51 @@ class SessionRegistry:
         boot = self._current_boot_for_read()
         sessions, _ = self._refresh_all(sessions, self._clock(), boot)
         return tuple(sessions)
+
+    def active_for_display(self) -> tuple[Session, ...]:
+        """UI only. Cache parsed records, never liveness, exclusions or action checks."""
+        try:
+            try:
+                info = self.path.lstat()
+            except FileNotFoundError:
+                if not self._display_seen:
+                    return ()
+                raise
+            self._display_seen = True
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise SessionError("tipo ou vínculos inesperados no registro de sessões")
+            with self._locked():
+                active = self._display_records()
+        except (OSError, ValueError, TypeError, AttributeError, OverflowError,
+                RecursionError, SessionError) as exc:
+            self._display_cache = None
+            raise SessionError(f"registro de sessões indisponível: {exc}") from exc
+        boot = self._current_boot_for_read()
+        now = self._clock()
+        refreshed = (self._refresh(item, now, boot) for item in active)
+        return tuple(item for item in refreshed if not item.ended)
+
+    def _display_records(self):
+        def identity(info):
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise SessionError("tipo ou vínculos inesperados no registro de sessões")
+            return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
+                    info.st_ctime_ns, info.st_mode, info.st_uid, info.st_gid)
+
+        # Reopen even on a hit, so lost access never becomes a stale success.
+        fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as source:
+            key = identity(os.fstat(fd))
+            if self._display_cache is not None and self._display_cache[0] == key:
+                active = self._display_cache[1]
+            else:
+                records = self._decode(json.load(source))
+                active = tuple(item for item in records if not item.ended)
+            if identity(os.fstat(fd)) != key or identity(self.path.lstat()) != key:
+                raise SessionError("registro de sessões mudou durante a leitura")
+            self._display_cache = ((key, active) if key[2] <= 8 * 1024 * 1024
+                                   and len(active) <= 256 else None)
+            return active
 
     def _current_boot_for_read(self) -> str:
         """Leitura nunca inventa sessões se o boot_id sumiu; refresh vira no-op."""

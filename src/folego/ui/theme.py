@@ -1,7 +1,7 @@
 """One live theme authority for every Qt surface, with persistent selection."""
 from pathlib import Path
-from PySide6.QtCore import QSettings, QObject, QEvent, Qt
-from PySide6.QtGui import QColor, QPalette, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QSettings, QObject, QEvent, QRectF, Qt
+from PySide6.QtGui import QColor, QPalette, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget, QStyle, QStyleOption, QDialog
 from .palettes import THEMES, DEFAULT_THEME, Tokens, luminance, on_color
 
@@ -62,7 +62,9 @@ class _SurfacePreparation(QObject):
 def themed_style(widget, factory):
     """Keep the recipe on its owner, never a global strong reference to a widget."""
     widget._folego_theme_style = factory
-    widget.setStyleSheet(factory())
+    style = factory()
+    if style != widget.styleSheet():
+        widget.setStyleSheet(style)
 
 
 def on_theme_change(widget, callback):
@@ -106,7 +108,33 @@ def set_control_icon(widget, name, fallback, *, fallback_icon=None):
 
 
 def control_icon(style, name, fallback, *, fallback_icon=None):
-    """Native theme/Qt icons with a readable monochrome mask on dark surfaces."""
+    """Small navigation marks need transparent interiors even with opaque Qt fallbacks."""
+    if name in ('application-menu', 'view-grid', 'go-up', 'go-down', 'view-restore'):
+        pixmap = QPixmap(48, 48)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.scale(2, 2)
+        painter.setPen(QPen(QColor(TOKENS.text), 2, Qt.PenStyle.SolidLine,
+                            Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        if name == 'application-menu':
+            for y in (5, 12, 19):
+                painter.drawLine(3, y, 21, y)
+        elif name == 'view-grid':
+            for x in (3, 14):
+                for y in (3, 14):
+                    painter.drawRoundedRect(QRectF(x, y, 7, 7), 1.5, 1.5)
+        elif name == 'view-restore':
+            for x, y, step in ((4, 20, 6), (20, 4, -6)):
+                painter.drawLine(x, y, x + step, y)
+                painter.drawLine(x, y, x, y - step)
+                painter.drawLine(x, y, x + step, y - step)
+        else:
+            top, bottom = (9, 15) if name == 'go-down' else (15, 9)
+            painter.drawLine(5, top, 12, bottom)
+            painter.drawLine(12, bottom, 19, top)
+        painter.end()
+        return QIcon(pixmap)
     icon = QIcon.fromTheme(name, fallback_icon if fallback_icon is not None else style.standardIcon(fallback))
     return tint_icon(icon)
 
@@ -157,7 +185,9 @@ QTabWidget#sidebar::pane {{
     border-left: 1px solid {TOKENS.border};
     border-radius: 0;
 }}
-QTabWidget#sidebar QTabBar::tab {{
+QTabBar#navigationTabs::tab {{
+    background: transparent;
+    color: {TOKENS.text};
     min-width: 128px;
     padding: 8px 16px;
     margin: 2px 6px;
@@ -166,26 +196,39 @@ QTabWidget#sidebar QTabBar::tab {{
     border-radius: {TOKENS.radius}px;
     text-align: left;
 }}
-QTabWidget#sidebar QTabBar::tab:selected {{
+QTabBar#navigationTabs::tab:!selected:hover:enabled {{
+    background: {background(TOKENS.surface)};
+    color: {TOKENS.text};
+}}
+QTabBar#navigationTabs::tab:selected {{
     background: {background(TOKENS.surface_alt)};
     color: {TOKENS.text};
     border-left: 3px solid {TOKENS.accent};
 }}
-QTabWidget#sidebar QTabBar::tab:focus {{
-    border: 2px solid {TOKENS.focus};
+QTabBar#navigationTabs::tab:selected:focus {{
+    border: 1px solid {TOKENS.focus};
+    border-left: 3px solid {TOKENS.accent};
+}}
+QTabBar#navigationTabs::tab:disabled {{
+    color: {TOKENS.muted};
+    font-style: italic;
 }}
 QFrame#hero, QFrame#card {{
     background: {background(TOKENS.surface)};
     border: 1px solid {TOKENS.border};
     border-radius: {TOKENS.radius * 2}px;
 }}
+QFrame#hero {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0.5,
+        stop:0 {background(TOKENS.surface_alt)}, stop:0.7 {background(TOKENS.surface)});
+}}
 QFrame#hero QLabel, QFrame#card QLabel {{
     background: transparent;
 }}
-QFrame#card[level="warning"] {{
+QFrame#card[level="warning"], QFrame#hero[level="warning"] {{
     border-color: {TOKENS.warning};
 }}
-QFrame#card[level="danger"] {{
+QFrame#card[level="danger"], QFrame#hero[level="danger"] {{
     border-color: {TOKENS.danger};
 }}
 QLabel#cardTitle {{
@@ -225,13 +268,13 @@ QPushButton#primary:disabled {{
     color: {TOKENS.muted};
     border-color: {TOKENS.border};
 }}
-QFrame#card[level="warning"] QProgressBar::chunk {{
+QProgressBar[level="warning"]::chunk {{
     background: {TOKENS.warning};
 }}
-QFrame#card[level="danger"] QProgressBar::chunk {{
+QProgressBar[level="danger"]::chunk {{
     background: {TOKENS.danger};
 }}
-QFrame#card[level="ok"] QProgressBar::chunk {{
+QProgressBar[level="ok"]::chunk {{
     background: {TOKENS.ok};
 }}
 QLabel#headline {{
@@ -286,6 +329,17 @@ QToolButton#windowControls:hover, QToolButton#windowControls:pressed {{
 }}
 QToolButton#windowControls:focus {{border:2px solid {TOKENS.focus};padding:4px;}}
 QToolButton#windowControls::menu-indicator {{image:none;width:0;height:0;}}
+QToolButton#liveStatus {{
+    background: {background(TOKENS.surface)};
+    border: 1px solid {TOKENS.border};
+    border-radius: 14px;
+    padding: 3px 9px;
+    font-weight: 600;
+}}
+QToolButton#liveStatus:hover, QToolButton#liveStatus:focus {{
+    background: {background(TOKENS.surface_alt)};
+    border-color: {TOKENS.focus};
+}}
 QTableWidget, QTreeWidget, QListView {{
     background: {background(TOKENS.surface)};
     alternate-background-color: {background(TOKENS.surface_alt)};

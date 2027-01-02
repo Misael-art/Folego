@@ -18,6 +18,7 @@ import datetime as dt
 import json
 import math
 import os
+import re
 import selectors
 import shutil
 import subprocess
@@ -27,16 +28,21 @@ import time
 import urllib.request
 import urllib.error
 
-MAX_AGE = 900
+from .ai_limits import (
+    DAY, MAX_AGE, available_resets, band, countdown, effective, percent,
+    model_state, model_text, quota_window, reset_credits, session_reset_at, timestamp, window_remaining,
+)
+from . import ai_limits, dot_presence
+
 MAX_FILE = 512 * 1024
 MAX_TAIL = 64 * 1024
+CLIENT_MAX_AGE = 120
 WEB_RECOVERY_MAX_AGE = 150
 NAMES = {"codex": "Codex", "web": "Codex Web", "claude": "Claude", "grok": "Grok"}
 _CLAUDE_CACHE = {}  # sanitized observations only; no tokens, no disk writes
 _GROK_CACHE = {}
 _CLAUDE_RENEWALS = {}  # config -> last request to the client, bounded attempts
 STALE_CLAUDE = "Token de acesso vencido; use o Claude Code para renová-lo e atualizar a cota"
-DAY = 86400
 
 
 def read_json(path):
@@ -50,88 +56,10 @@ def read_json(path):
     return value
 
 
-def timestamp(value):
-    try:
-        if isinstance(value, str):
-            parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-            return parsed.timestamp() if parsed.tzinfo else None
-        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
-            return float(value) if value > 0 else None
-    except (ValueError, OverflowError, OSError):
-        pass
-    return None
-
-
 def unknown(provider, reason="Ainda não consultado", label=None):
     return dict(provider=provider, label=label or NAMES[provider], windows=[],
                 remaining=None, observed_at=None, reason=reason, plan=None,
                 paid_until=None, access="não verificado", renewal="não verificada")
-
-
-def quota_window(name, used, reset, now, minutes=None):
-    if (isinstance(used, bool) or not isinstance(used, (int, float))
-            or not math.isfinite(used) or not 0 <= used <= 100):
-        return None
-    reset = timestamp(reset)
-    known_duration = (isinstance(minutes, (int, float)) and not isinstance(minutes, bool)
-                      and math.isfinite(minutes) and minutes > 0)
-    if known_duration:
-        name = 'Semana' if minutes == 10080 else f'Sessão ({minutes / 60:g} h)' if minutes < 1440 else f'Janela ({minutes / 1440:g} dias)'
-    window = dict(name=name, used=round(used), remaining=round(100 - used), resets_at=reset,
-                  valid=reset is not None and reset > now)
-    if known_duration:
-        window['duration_minutes'] = minutes
-    return window
-
-
-def effective(item, now=None):
-    """Re-evaluate freshness at display time, even without a collector response."""
-    now = time.time() if now is None else now
-    seen = item.get("observed_at")
-    windows = item.get("windows", [])
-    if (not seen or not 0 <= now - seen <= MAX_AGE or not windows
-            or any(not w.get("valid") or not w.get("resets_at") or w["resets_at"] <= now
-                   for w in windows)):
-        return None
-    return min(w["remaining"] for w in windows)
-
-
-def band(remaining):
-    return "unknown" if remaining is None else "green" if remaining > 60 else "yellow" if remaining > 20 else "red"
-
-
-def session_reset_at(item, now=None):
-    """Return a confirmed five-hour reset only when it clears every exhausted window."""
-    now = time.time() if now is None else now
-    if effective(item, now) != 0:
-        return None
-    exhausted = [window for window in item['windows'] if window['remaining'] == 0]
-    for window in exhausted:
-        duration = window.get('duration_minutes')
-        if duration != 300 and not (duration is None and window.get('name') == 'Sessão (5 h)'):
-            return None
-    return max(window['resets_at'] for window in exhausted) if exhausted else None
-
-
-def available_resets(item, now=None):
-    """Confirmed redeemable tickets, independent of the quota window's reset.
-
-    None means unknown or outdated, including after the first known expiry.
-    Do not decrement a provider's count locally or assume a new allowance.
-    """
-    now = time.time() if now is None else now
-    credits = item.get('reset_credits')
-    if not isinstance(credits, dict): return None
-    count = credits.get('available')
-    seen = timestamp(credits.get('observed_at'))
-    expiry = credits.get('expires_at')
-    if (type(count) is not int or count < 0 or seen is None
-            or not 0 <= now - seen <= MAX_AGE):
-        return None
-    if expiry is not None:
-        expiry = timestamp(expiry)
-        if expiry is None or expiry <= now: return None
-    return count
 
 
 def web_instances(item, now=None):
@@ -139,9 +67,23 @@ def web_instances(item, now=None):
     now = time.time() if now is None else now
     count = item.get('web_instances')
     seen = timestamp(item.get('web_instances_at'))
-    if type(count) is not int or count < 0 or seen is None or not 0 <= now - seen <= 120:
+    if type(count) is not int or count < 0 or seen is None or not 0 <= now - seen <= CLIENT_MAX_AGE:
         return None
     return count
+
+
+def client_open(item, now):
+    """Positive local evidence only. A missing signal cannot prove the client closed."""
+    if item.get('provider') == 'web':
+        return bool(web_instances(item, now))
+    seen = timestamp(item.get('client_seen_at'))
+    return seen is not None and 0 <= now - seen <= CLIENT_MAX_AGE
+
+
+def _identified(process):
+    token = process.get('identity')
+    return (isinstance(token, tuple) and len(token) == 3 and all(type(i) is int for i in token)
+            and token[0] > 0 and token[1] >= 0 and token[2] > 0 and process.get('pid', token[0]) == token[0])
 
 
 def _rollouts(home):
@@ -206,23 +148,6 @@ def token_claims(token):
         return {}
 
 
-def reset_credits(payload, now):
-    count = payload.get('available_count', payload.get('availableCount'))
-    if type(count) is not int or count < 0: raise ValueError('contagem de tickets inválida')
-    details = payload.get('credits')
-    if details is not None and (not isinstance(details, list) or len(details) > 128):
-        raise ValueError('detalhes de tickets inválidos')
-    expiry = []
-    for credit in details or []:
-        if not isinstance(credit, dict): raise ValueError('ticket inválido')
-        if credit.get('status') != 'available': continue
-        at = timestamp(credit.get('expires_at', credit.get('expiresAt')))
-        # Keep an expired available entry as a freshness boundary too. A stale
-        # server count must not look redeemable merely because we filtered it.
-        if at: expiry.append(at)
-    return dict(available=count, expires_at=min(expiry) if expiry else None, observed_at=now)
-
-
 def codex_remote(home, result, now, fetch):
     """Read the same first-party GETs as Codex, never redeem or refresh auth."""
     auth_path = home / 'auth.json'
@@ -238,26 +163,14 @@ def codex_remote(home, result, now, fetch):
     payload = fetch('https://chatgpt.com/backend-api/wham/usage', headers)
     if payload.get('account_id') and payload['account_id'] != account_id:
         return unknown('codex', 'Conta da resposta difere da conta selecionada', result['label'])
-    windows = []
-    limits = payload.get('rate_limit')
-    if isinstance(limits, dict):
-        for key, name in (('primary_window', 'Sessão'), ('secondary_window', 'Semana')):
-            data = limits.get(key)
-            if data is None: continue
-            minutes = data.get('limit_window_seconds')
-            minutes = minutes / 60 if type(minutes) in (int, float) else None
-            window = quota_window(name, data.get('used_percent'), data.get('reset_at'), now, minutes)
-            if not window: raise ValueError('janela remota inválida')
-            windows.append(window)
-    result.update(windows=windows, observed_at=now, plan=payload.get('plan_type') or result.get('plan'),
-                  access='aceito pelo provedor nesta observação', source='consulta ao Codex', reason='')
-    result['remaining'] = effective(result, now)
-    if result['remaining'] is None: result['reason'] = 'Provedor não retornou uma janela percentual atual'
-    summary = payload.get('rate_limit_reset_credits')
-    if isinstance(summary, dict): result['reset_credits'] = reset_credits(summary, now)
+    result.update(observed_at=now, plan=payload.get('plan_type') or result.get('plan'),
+                  access='aceito pelo provedor nesta observação', source='consulta ao Codex')
+    ai_limits.codex_limits(result, payload, now)
     try:
         details = fetch('https://chatgpt.com/backend-api/wham/rate-limit-reset-credits', headers)
-        result['reset_credits'] = reset_credits(details, now)
+        if details.get('account_id') and details['account_id'] != account_id:
+            return unknown('codex', 'Conta dos tickets difere da conta selecionada', result['label'])
+        ai_limits.ticket_details(result, details, now)
     except (OSError, ValueError, TypeError, AttributeError):
         pass  # a failed optional detail read never becomes zero available
     credits = payload.get('credits')
@@ -299,41 +212,43 @@ def codex(home, now, *, provider="codex", label=None, fetch=None):
         except (OSError, ValueError, TypeError, AttributeError):
             result['source'] = 'último registro local; consulta atual indisponível'
     best = None
+    features = {}
     for path in _rollouts(home):
         for line in _tail(path):
             if b'"rate_limits"' not in line:
                 continue
             try:
                 record = json.loads(line)
-                limits = record.get("payload", {}).get("rate_limits")
+                payload = record.get("payload", {})
+                limits = payload.get("rate_limits")
                 seen = timestamp(record.get("timestamp"))
-                if (isinstance(limits, dict) and limits.get("limit_id") == "codex"
-                        and seen and (best is None or seen > best[0])):
+                if not seen or not isinstance(limits, dict):
+                    continue
+                feature = limits.get('limit_id')
+                if feature == 'codex' and (best is None or seen > best[0]):
                     best = seen, limits
+                elif (isinstance(feature, str) and re.fullmatch(r'codex_[a-z0-9_-]{1,60}', feature)
+                      and record.get('type') == 'event_msg' and payload.get('type') == 'token_count'
+                      and auth_changed <= seen <= now and now - seen <= MAX_AGE
+                      and (feature in features or len(features) < 32)
+                      and seen > features.get(feature, (0,))[0]):
+                    features[feature] = seen, limits
             except (ValueError, AttributeError):
                 continue
     if best:
         seen, limits = best
         if seen < auth_changed:
             result["reason"] = "Conta/credencial alterada após a observação; use a conta para atualizar"
-            return result
-        result["observed_at"] = seen
-        result["plan"] = result["plan"] or limits.get("plan_type")
-        for key, name in (("primary", "Sessão"), ("secondary", "Semana")):
-            data = limits.get(key)
-            if isinstance(data, dict):
-                value = quota_window(name, data.get("used_percent"), data.get("resets_at"), now, data.get('window_minutes'))
-                if value:
-                    result["windows"].append(value)
-                else:
-                    result["reason"] = "Janela de cota inválida"
-                    result["windows"] = []
-                    return result
-        result["remaining"] = effective(result, now)
-        result["reason"] = "" if result["remaining"] is not None else "Observação vencida/incompleta; aguardando o provedor"
-        summary = limits.get('rate_limit_reset_credits')
-        if isinstance(summary, dict): result['reset_credits'] = reset_credits(summary, seen)
-    if auth is not None and read_json(home / "auth.json") != auth:
+        else:
+            result["observed_at"] = seen
+            result["plan"] = result["plan"] or limits.get("plan_type")
+            result.setdefault('source', 'último registro local do Codex')
+            ai_limits.codex_limits(result, limits, now, local=True)
+    if features:
+        result.setdefault('source', 'último registro local do Codex')
+        ai_limits.local_features(result, features, now)
+    if ((auth is not None and read_json(home / "auth.json") != auth)
+            or (auth is None and (home / 'auth.json').exists())):
         return unknown(provider, "Conta alterada durante a leitura", label)
     return result
 
@@ -406,10 +321,6 @@ def pace_forecast(item, now=None):
         if at < window['resets_at'] - .1 * length:
             rows.append(dict(name=window['name'], at=at, resets_at=window['resets_at'], duration_minutes=minutes))
     return rows
-
-
-def valid_scope(title):
-    return isinstance(title, str) and bool(title.strip()) and all(ord(c) >= 32 for c in title)
 
 
 def claude_account_context(config):
@@ -505,34 +416,11 @@ def claude(config, now, fetch, *, cache=None):
     if not unchanged():
         result["reason"] = "Conta alterada durante a consulta; aguardando nova observação"
         return result
-    for key, name in (("five_hour", "Sessão"), ("seven_day", "Semana"),
-                      ("seven_day_opus", "Semana Opus"), ("seven_day_sonnet", "Semana Sonnet")):
-        data = payload.get(key)
-        if isinstance(data, dict):
-            value = quota_window(name, data.get("utilization"), data.get("resets_at"), now,
-                                 300 if key == "five_hour" else None)
-            if value is None:
-                result["reason"] = "Resposta parcial: janela inválida"
-                return result
-            if key != "five_hour": value['duration_minutes'] = 10080
-            result["windows"].append(value)
-    # Model-scoped weekly limits (e.g. Fable) arrive only in `limits`; a scoped
-    # window can be tighter than the general week and must not stay invisible.
-    scoped = payload.get('limits')
-    if isinstance(scoped, list) and len(scoped) <= 32:
-        for limit in scoped:
-            if not isinstance(limit, dict) or limit.get('kind') != 'weekly_scoped': continue
-            scope = limit.get('scope')
-            model = scope.get('model') if isinstance(scope, dict) else None
-            title = model.get('display_name') if isinstance(model, dict) else None
-            name = 'Semana ' + title.strip()[:24] if valid_scope(title) else 'Semana · escopo'
-            if any(w['name'] == name for w in result['windows']): continue
-            value = quota_window(name, limit.get('percent'), limit.get('resets_at'), now)
-            if value is None:
-                result["reason"] = "Resposta parcial: janela inválida"
-                return result
-            value['duration_minutes'] = 10080
-            result["windows"].append(value)
+    try:
+        result["windows"] = ai_limits.claude_windows(payload, now)
+    except ValueError:
+        result['reason'] = 'Resposta parcial: janela inválida ou divergente'
+        return result
     result.update(observed_at=now, plan=oauth.get("subscriptionType"),
                   access="aceito pelo provedor nesta observação", reason="")
     result["renewal"] = "token presente; validade futura não verificada" if oauth.get("refreshToken") else "não informada"
@@ -675,19 +563,21 @@ def collect(env=None, *, now=None, fetch=http_json, discover=None, grok_query=No
     now = time.time() if now is None else now
     try:
         configuration = settings(env)
+        dot = dict(state='unknown')
         if discover is None and native:
             from .agent_deliveries import running_agents
-            discover = running_agents
-        processes_known = discover is not None
-        processes = list(discover()) if discover is not None else []
-        web_counts = {}
-        seen_processes = set()
+            desktops = []
+            processes = running_agents(desktops=desktops)
+            dot = dot_presence.observe(desktops, env, now)
+        else:
+            processes = list(discover()) if discover is not None else []
+        processes_known = native or discover is not None
+        # Reuse the inventory, once per account. Only timestamps/counts leave this worker.
+        clients = {}
         for process in processes:
-            provider, path = process_account(process, env)
-            identity = process.get('identity')
-            if provider == 'web' and identity is not None and identity not in seen_processes:
-                seen_processes.add(identity)
-                web_counts[path] = web_counts.get(path, 0) + 1
+            if _identified(process):
+                key = process_account(process, env)
+                clients.setdefault(key, set()).add(process['identity'])
         from .web_gpt import installed_launchers
         accounts = inventory(env, discover=lambda: processes,
                              discover_web=installed_launchers if native else lambda _env: [])
@@ -717,8 +607,14 @@ def collect(env=None, *, now=None, fetch=http_json, discover=None, grok_query=No
                 item['paid_until'] = timestamp(configuration.get('grok_paid_until')) if account['default'] else None
         except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
             item = unknown(provider, 'Fonte indisponível; confira o login no cliente')
+        count = len(clients.get((provider, account['path']), ()))
         if provider == 'web' and processes_known:
-            item.update(web_instances=web_counts.get(account['path'], 0), web_instances_at=now)
+            item.update(web_instances=count, web_instances_at=now)
+        elif count:
+            item['client_seen_at'] = now
+        if provider == 'codex' and account['default']:
+            # Device-wide status, carried once. It is not a second Codex quota.
+            item['dot'] = dot
         item.update(account_id=account['account_id'], label=account['label'], default=account['default'])
         if account.get('inventory_warning'):
             item['reason'] = (item.get('reason', '') + '; ' + account['inventory_warning']).strip('; ')
@@ -911,20 +807,20 @@ def describe(item, now=None):
             lines.append(item['reason'])
         return '\n'.join(lines)
     left = effective(item, now)
-    lines = [item['label'], 'Percentual não confirmado' if left is None else f'{left}% disponível na janela mais restrita']
-    def date(value):
-        return dt.datetime.fromtimestamp(value).astimezone().strftime('%d/%m/%Y %H:%M')
-    def countdown(value):
-        seconds = max(0, int(value - now))
-        days, hours = divmod(seconds // 3600, 24)
-        minutes = seconds // 60 % 60
-        return f'{days}d {hours}h' if days else f'{hours}h {minutes:02}min'
+    lines = [item['label'], 'Percentual não confirmado' if left is None else f'{percent(left)}% disponível na janela mais restrita']
+    if 'dot' in item:
+        lines.append(dot_presence.describe(item['dot'], now))
+    date = stamp
     windows = item.get('windows', [])
-    for window in windows:
-        stale = ' · observação vencida' if left is None else ''
-        reset = window.get('resets_at')
-        renewal = (' · repõe ' + date(reset) + (' (em ' + countdown(reset) + ')' if reset > now else ' · aguardando atualização')) if reset else ' · reposição não informada'
-        lines.append(f"{window['name']}: {window['used']}% usado / {window['remaining']}% livre" + renewal + stale)
+    for window in windows + item.get('scoped_windows', []):
+        reset = timestamp(window.get('resets_at'))
+        if window_remaining(item, window, now) is None:
+            message = ('reposição prevista para ' + date(reset) if reset else 'reposição não informada')
+            lines.append(f"{window['name']}: observação vencida ou incompleta · {message} · aguardando atualização")
+            continue
+        lines.append(f"{window['name']}: {percent(window['used'])}% usado / {percent(window['remaining'])}% livre"
+                     + ' · repõe ' + date(reset) + ' (em ' + countdown(reset, now) + ')')
+    lines.extend(model_text(item, model, now) for model in item.get('models', ()))
     for pace in pace_forecast(item, now):
         lines.append(f"Ritmo: {pace['name']} esgota por volta de {date(pace['at'])}, antes da reposição (estimativa local)")
     if not windows:
@@ -933,7 +829,7 @@ def describe(item, now=None):
     expiry = reset.get('expires_at')
     available = available_resets(item, now)
     if available is not None:
-        text = str(available) + ' disponíveis'
+        text = ticket_count(reset, available)
         if available: text += ' · validade: ' + (date(expiry) if expiry else 'não informada')
         lines.append('Tickets de reposição: ' + text + (' · lembrete informado por você; confirme e resgate no cliente'
                                                         if reset.get('declared') else ' · resgate na aplicação'))
@@ -970,3 +866,14 @@ def describe(item, now=None):
     if item.get('observed_at'): lines.append('Consultado: ' + date(item['observed_at']))
     if item.get('reason'): lines.append(item['reason'])
     return '\n'.join(lines)
+
+
+def ticket_count(credits, available):
+    if credits.get('declared'):
+        return '1 no lembrete' if available == 1 else f'{available} no lembrete'
+    def total(n):
+        return '1 disponível' if n == 1 else f'{n} disponíveis'
+    if 'applicable' in credits:
+        count = '1 aplicável' if available == 1 else f'{available} aplicáveis'
+        return count + ' de ' + total(credits['available'])
+    return total(available)

@@ -120,13 +120,21 @@ def test_oversized_native_probe_becomes_unknown_instead_of_aborting_the_monitor(
     assert probe.microphone()['state'] == 'unknown'
 
 
-@pytest.mark.parametrize('broken', [False, True])
+@pytest.mark.parametrize('broken', [False, True, 'muted', 'silent', 'unknown'])
 def test_virtual_microphone_requires_the_entire_capture_chain(tmp_path, broken):
     sources = [{'name': 'mic-biglinux', 'mute': False, 'index': 3},
                {'name': 'echo-cancel-source', 'mute': False, 'index': 2},
                {'name': 'alsa_input.internal', 'mute': False, 'index': 1,
                 'properties': {'device.name': CARD}}]
-    outputs = [{'source': 99 if broken else 1, 'mute': False,
+    for node in sources:
+        node["volume"] = {"mono": {"value": 65536}}
+    if broken == "muted":
+        sources[1]["mute"] = True
+    elif broken == "silent":
+        sources[1]["volume"]["mono"]["value"] = 0
+    elif broken == "unknown":
+        del sources[1]["volume"]
+    outputs = [{'source': 99 if broken is True else 1, 'mute': False,
                 'properties': {'node.name': 'echo-cancel-capture'}},
                {'source': 2, 'mute': False, 'properties': {'node.name': 'mic-biglinux-capture'}}]
     def runner(argv, **kwargs):

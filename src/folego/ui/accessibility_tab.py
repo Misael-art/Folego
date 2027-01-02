@@ -99,6 +99,7 @@ def access_argv(action, target, confirm):
 class AccessibilityTab(QWidget):
     report_ready = Signal(object)
     options_requested = Signal()
+    keyboard_requested = Signal()
     def __init__(self, *, inspect_fn=None, overview_fn=None, jobs=None, confirm_fn=None, parent=None):
         super().__init__(parent)
         self.inspect_fn = inspect_fn
@@ -196,6 +197,12 @@ class AccessibilityTab(QWidget):
         content = QWidget()
         box = QVBoxLayout(content)
         box.addLayout(grid)
+        self.fallback_keyboard = QPushButton("Abrir teclado do Fôlego")
+        self.fallback_keyboard.setToolTip("Se o KDE não abrir por toque, abra aqui e toque no campo desejado.")
+        self.fallback_keyboard.setMinimumHeight(38)
+        self.fallback_keyboard.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.fallback_keyboard.clicked.connect(self.keyboard_requested.emit)
+        box.addWidget(self.fallback_keyboard)
         self.motion_button = QPushButton("Testar movimento do trackpad do Deck")
         self.motion_button.setVisible(False)
         self.motion_button.clicked.connect(self.test_trackpad)
@@ -346,7 +353,7 @@ class AccessibilityTab(QWidget):
                 if row["state"] == "observed" and proof and proof["ready"] and proof.get("context") == context:
                     card.setText("Habilitado no sistema · teste físico pendente")
                     card.set_state("ready")
-                elif row["key"] in report.get("desktop_profiles", {}) or (
+                elif row["key"] == "virtual-keyboard" or row["key"] in report.get("desktop_profiles", {}) or (
                         row["key"] in ("pointer", "gamepad") and row["state"] == "unknown"):
                     card.setText(row["detail"])
                     card.set_state("attention" if row["state"] != "observed" else "neutral")
@@ -484,13 +491,34 @@ class AccessibilityTab(QWidget):
             self.status.setText("Não foi possível preparar: " + str((payload or {}).get("reason", "plano ausente/ilegível; nenhuma rotina foi autorizada")))
             self._update_actions()
             return
+        if (capability == "microphone" and "echo" in plan.params.get("audio_targets", {}).get("microphone", {})
+                and not self._confirm("Revisar ganho do Echo",
+                                      "Ajustar o Echo do BigLinux para 85%? O volume maior pode ajudar "
+                                      "quando a voz corta. A entrada padrão permanece a mesma.")):
+            self._busy = False
+            if self._emergency_previous:
+                self._pending, self._emergency_previous = self._emergency_previous, ""
+            self.status.setText("Ganho do Echo preservado.")
+            self._update_actions()
+            return
         self._pending = plan.operation_id
         self._active_scope = sorted(recovery_scope(plan))
         self.status.setText(("Registrando perfil…" if save else "Habilitando e verificando…") + " · código " + self._pending)
         for key in self._active_scope:
             self.cards[key].set_state("busy")
+        def finished(result):
+            # A fresh explicit request may open the independent keyboard.
+            # Polls, reconciliation and ambiguous results must never open it.
+            fallback = (capability == "virtual-keyboard" and not self._stopped
+                        and self._pending == plan.operation_id and isinstance(result, dict)
+                        and result.get("operation_id") == plan.operation_id
+                        and result.get("outcome") == "parcial")
+            self.completed(result)
+            if fallback and self.isVisible():
+                self.keyboard_requested.emit()
+
         self._jobs.run("accessibility-save-profile" if save else "accessibility-activate", json.dumps(plan.to_dict()),
-                       confirm=True, done=self.completed)
+                       confirm=True, done=finished)
 
     def save_profile(self):
         if self._busy or self._pending:

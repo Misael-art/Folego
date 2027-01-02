@@ -65,19 +65,23 @@ def launcher_executable() -> Path | None:
     return Path(found).resolve() if found else None
 
 
-def desktop_dir() -> Path:
-    """XDG_DESKTOP_DIR from user-dirs.dirs (localized, e.g. "Área de trabalho"), else ~/Desktop."""
+def user_dir(key: str, fallback: str) -> Path:
+    """A folder from user-dirs.dirs (localized, e.g. "Área de trabalho"), else its usual name."""
     config = paths.xdg_config_home() / "user-dirs.dirs"
     try:
         for line in config.read_text(encoding="utf-8").splitlines():
-            match = re.fullmatch(r'\s*XDG_DESKTOP_DIR="(.*)"\s*', line)
+            match = re.fullmatch(rf'\s*XDG_{key}_DIR="(.*)"\s*', line)
             if match:
                 value = match.group(1).replace("$HOME", str(Path.home()))
                 if Path(value).is_absolute() and Path(value) != Path.home():
                     return Path(value)
     except OSError:
         pass
-    return Path.home() / "Desktop"
+    return Path.home() / fallback
+
+
+def desktop_dir() -> Path:
+    return user_dir("DESKTOP", "Desktop")
 
 
 def applications_dir() -> Path:

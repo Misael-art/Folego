@@ -52,7 +52,7 @@ regras de adaptação e evidências de cada superfície.
 | **Quarentena e recuperação** | Revisar ações de disco e tmpfs, com cópia verificada e recuperação nos fluxos suportados. |
 | **Proteção de sessões** | Registrar trabalhos que devem continuar ativos e revisar candidatos sem tratar nome, idade ou CPU baixa como autorização. |
 | **Ajustes reversíveis** | Revisar ajustes suportados, como opções de segundo plano do navegador, com preservação do estado anterior. |
-| **Widget e bandeja** | Consultar o estado em uma janela compacta e retornar à central. No Plasma/Wayland, a regra opcional do KWin exige confirmação. |
+| **Widget e bandeja** | Acompanhar ACPI, frequência da CPU, RAM e bateria em ícones independentes, com cores e alarmes opcionais. A regra de janela do KWin continua opcional. |
 | **CLI independente de Qt** | Investigar o ambiente e consultar operações diretamente pelo terminal. |
 | **Entrada e acessibilidade** | Observar teclado, ponteiro, trackpads, toque, controles e áudio; solicitar reparo de entrada ou manter um monitor residente opcional. No Deck, distingue dispositivo presente de perfil Steam/áudio errado e restaura apenas o perfil previamente confirmado, sem depender do PhaseZero. |
 | **Modo Auditor** | Acompanhar mudanças de pacotes, serviços e discos junto de métricas e incidentes do host, com teclado, atalhos e controle do Steam Deck disponíveis. |
@@ -119,7 +119,11 @@ lento agora**. A aba abre os cinco minutos de cada lado do marcador no mesmo boo
 Mantenha a coleta durante o trabalho para preencher o período posterior. Para
 reabrir o episódio, selecione o marcador e clique em **Ver cinco minutos antes e
 depois**. As amostras mostram espera por CPU, memória e disco, custo do coletor,
-RSS e processos do Codex e do Claude Code/Claude Desktop. A cobertura de I/O indica
+RSS e processos do Codex, Claude, OpenCode, Gemini CLI, Cursor Agent, Copilot
+e Qoder CLI reconhecidos pelo executável ou pacote. A auditoria consulta até
+32 processos principais e 12 grupos distintos dos agentes por amostra.
+Ela identifica grupos com cobertura parcial e mostra a frequência informada
+pelo kernel quando todas as CPUs lógicas têm leitura. A cobertura de I/O indica
 quantos processos tinham duas leituras comparáveis. O consumo do cgroup inclui
 todos os membros do grupo. RSS somada pode contar páginas compartilhadas mais
 de uma vez, e o atraso do timer da GUI mede despacho de eventos.
@@ -157,6 +161,63 @@ suspende a admissão. A orientação opcional para agentes inclui a mesma CLI
 para o Codex e o Claude Code. Em ambientes remotos ou isolados, a decisão
 pertence ao host que realmente executa o comando.
 
+No **Steam Deck Jupiter**, o painel avisa quando ao menos sete das oito CPUs lógicas ficam
+em até 450 MHz sob carga por pelo menos 15 s em três ou mais leituras.
+Ele reconhece o quadro mesmo se a primeira coleta do boot já vier limitada.
+Uma leitura isolada em repouso indica apenas a faixa mínima. Por precaução,
+o launcher adia uma carga estimada se encontrar essa faixa antes ou depois
+da medição. Ele confere frequência e temperatura novamente ao liberar o comando.
+
+| Leitura do Jupiter | Orientação para o próximo lote |
+| --- | --- |
+| A partir de 80 °C | Reduza o lote e use um único job. |
+| A partir de 85 °C | Aguarde a recuperação antes de iniciar trabalho pesado. |
+| A partir de 90 °C ou a 10 °C do limite passivo, o que vier primeiro | Respeite também a janela de quatro minutos após o pico. |
+
+Após um bloqueio por temperatura ou frequência, a retomada exige pelo menos
+três medições em 40 s ou mais, com temperatura abaixo de 80 °C e ao menos
+duas CPUs a 1 GHz ou mais em cada medição completa. Intervalos acima de 35 s
+reiniciam a contagem. As demais verificações continuam obrigatórias.
+A GUI e as consultas participantes compartilham a sequência em um registro
+privado por boot. Sem GUI, use `--rechecks 2` para obter mais duas medições
+com intervalo de 20 s. O JSON detalha `frequency_guard`, `thermal_guard`
+e `recovery_guard`. O Fôlego não altera TDP, frequência ou rotação da ventoinha.
+
+Se o único impedimento for uma leitura de até 1 MiB de swap, a CLI mede
+tudo novamente uma vez, por mais dois segundos. A segunda janela começa
+nos contadores finais da primeira e precisa estar sem paginação. Gravação,
+leitura maior ou outro impedimento mantêm a recusa. O JSON preserva as duas
+leituras em `initial_swap_pages` e `swap_pages` quando há confirmação.
+Em caso de espera, confira os PIDs indicados e a diferença entre
+`ram_required_mib` (pico mais reserva) e `ram_available_mib`.
+
+Com reserva, o launcher reavalia a margem a cada 20 s e avisa quando convém
+adiar o próximo lote. Entre lotes, o próprio trabalho pode executar
+`folego session checkpoint --ram-mib 768 --disk-mib 256 --destination .`
+com as estimativas adicionais da próxima etapa. O comando exige a mesma
+sessão Linux e duas leituras favoráveis separadas por 20 s. Só prossiga
+com saída zero. Uma recusa preserva o trabalho anterior. O Fôlego não
+envia sinais para controlar a carga. O `./dev check` participante usa
+esse ponto de controle antes da etapa Qt.
+
+Por padrão, `session capacity` e `session run` com estimativas aguardam
+outra tarefa ou uma disputa pela trava por até 15 pausas de 20 segundos.
+Cada pausa libera a trava. A medição seguinte confere todas as condições.
+Se a tarefa terminar e o host ainda estiver sob pressão, a CLI usa até três
+das pausas restantes, sem reiniciar a contagem. Uma chamada na própria
+sessão ocupada recebe a recusa imediatamente. O JSON informa `concurrent_work`
+e `rechecks_used`. Use `--rechecks 0` para consultar ou lançar sem essas
+pausas. Um valor explícito de 1 a 6 permite aguardar também outros
+impedimentos transitórios. Uma fonte incerta ou um limite de temporários
+que exige revisão encerra a espera. O comando é liberado no máximo uma vez.
+
+Com o cadastro de raízes cheio, um `TMPDIR` novo por tarefa pode reutilizar
+a raiz padrão do mesmo perfil se já estiver cadastrada, privada e migrada.
+Consulte `temporary_root` e `temporary_root_reused` no JSON. Uma raiz
+explícita em `FOLEGO_JOB_ROOT` ou um diretório `folego-jobs` já existente
+mantém seu próprio limite. Para consultar os recibos da raiz efetiva, use
+`folego jobs status --root CAMINHO --json`.
+
 O JSON de `capacity` inclui a última reserva e os membros observados com o
 mesmo ID de sessão do Linux. Filhos que permanecem nessa sessão mantêm a
 reserva ocupada. A identidade inclui boot e namespace. Processos que criam
@@ -168,6 +229,95 @@ Quando o sensor informa limites térmicos, a área Disco distingue aviso a 5 °C
 do limite passivo, urgência ao atingi-lo e limite crítico do equipamento. Com a
 bandeja disponível, o Fôlego avisa sem repetir a cada leitura. O alerta não
 reduz a carga nem suspende agentes por conta própria.
+
+Clique com o botão direito no ícone do Fôlego para acessar os atalhos.
+**Copiar** e **Colar** usam o aplicativo em foco. **Teclado** abre o teclado
+virtual e **Reparo** abre Acessibilidade para revisão. Em **Prompts**, escolha
+um modelo para copiar. **Custom** reúne textos e macros, com opções para
+editar e atualizar a lista. Selecionar uma macro executa o atalho salvo.
+
+O Fôlego abre na **Bandeja do sistema** por padrão. Clique no ícone para
+abrir a Central. Para recolher a Central e o widget sem pausar a coleta, use
+o botão **Bandeja do sistema** abaixo de **Barra de tarefas** ou escolha
+essa opção no menu. O Plasma pode agrupar o ícone na área de itens ocultos.
+
+Em **Opções → Sessão → Modo de abertura**, escolha a visualização para as
+próximas aberturas. A atualização respeita escolhas já salvas. Se a bandeja
+estiver indisponível ao tentar usá-la, o Fôlego exibe a Central.
+
+Em **Opções → Aparência → Indicadores da bandeja**, marque **Mostrar** em cada
+linha desejada. A escolha fica salva e vale imediatamente. Os quatro
+indicadores do host começam desligados. Também é possível chegar ali com o botão direito
+no ícone do Fôlego e **Configurar indicadores…**. Clique em um número do host
+para abrir a Central ou passe o ponteiro para conferir a unidade e o estado.
+
+![Painel de indicadores com as quatro leituras visíveis e alarme para ACPI e CPU](docs/assets/indicadores-bandeja.png)
+
+<sub>Exemplo com dados de demonstração. O ponto de exclamação reforça o alerta vermelho.</sub>
+
+| Ícone | Leitura | Quando fica vermelho |
+|---|---|---|
+| °C | Temperatura ACPI do sistema | Margem térmica insuficiente. No Jupiter com limite passivo de 100 °C, a partir de 90 °C. |
+| GHz ou MHz | Frequência da CPU, em MHz abaixo de 1 GHz | Queda sustentada detectada sob carga. No Jupiter, a segunda maior frequência evita que um pico isolado esconda a queda. |
+| RAM | Porcentagem em uso, calculada com a memória disponível | Menos de 10% disponíveis na configuração padrão. |
+| BAT | Porcentagem de carga | Em descarga com até 10% de carga ou com tensão crítica, mesmo que o percentual ainda esteja alto. |
+
+Verde indica condição normal, âmbar pede atenção e cinza indica que faltam
+dados para classificar a leitura. Um traço substitui o número quando falta
+o valor, a coleta pausa ou a amostra vence. Os indicadores usam a coleta da
+Central, inclusive com a janela oculta. O ícone original continua mostrando
+a folga geral.
+
+Para ouvir um alarme, habilite os **avisos sonoros** em Aparência e marque
+**Alarme** na linha desejada. **Testar alarme** permite conferir o som.
+O Fôlego respeita o volume e o mudo da saída. Duas leituras vermelhas
+consecutivas disparam um único aviso por episódio, com intervalo mínimo de
+um minuto entre avisos. Duas leituras válidas fora do vermelho liberam um
+novo episódio. Desmarcar **Mostrar** desarma aquela linha. O Modo Auditor
+mantém os alarmes em silêncio.
+
+Na mesma página, em **Limites de IA**, escolha como preencher a bandeja.
+
+- **Somente ativos** é o padrão para quem ainda não escolheu indicadores de IA.
+  Mostra clientes abertos neste computador, os prazos disponíveis e a Dot
+  quando o ChatGPT sinaliza a tela aberta ou a sessão local.
+- **Escolha manual** mantém os itens marcados, mesmo com o cliente fechado.
+  Perfis que já configuraram a bandeja de IA continuam neste modo.
+  Alterar uma caixa de IA ativa a escolha manual. Alternar o seletor preserva
+  as marcações e os alarmes.
+
+Marque **Prazo** para ver um relógio separado. Passe o ponteiro para conferir a conta,
+o horário local e a janela. Clique para abrir os detalhes daquela conta.
+O menu principal da bandeja também oferece **Contas e cotas de IA**.
+
+![Escolha manual com saldo, prazo e alarme do Codex e presença da Dot](docs/assets/ia-exibicao.png)
+
+<sub>Dados de demonstração. A opção Prazo pode ser usada sozinha.</sub>
+
+| Ícone | O que acompanha |
+|---|---|
+| CDX, CLD, GRK | Percentual restante na janela mais restrita de Codex, Claude e Grok. |
+| CX+ | Limites adicionais do Codex, como revisão de código. Quando só há disponibilidade por modelo, mostra **OK** ou **!**. |
+| TKT | Tickets de reset do Codex da conta indicada. Usa a quantidade aplicável quando informada. |
+| WEB | Cliente local do Codex Web aberto (**OK**) ou lembrete de limite em vigor (**!**). |
+| DOT | **ON** quando o ChatGPT sinaliza a tela da Dot aberta ou uma sessão local ativa neste computador. |
+
+Com **Mostrar**, a cota avisa ao cair para 20% ou menos, ao esgotar e ao
+recuperar saldo confirmado. Para ouvir também, marque **Alarme** nessa linha.
+Um traço indica falta de confirmação recente. O fim da contagem regressiva
+exige nova leitura para confirmar o saldo. [Como são verificados os prazos,
+os modelos e a presença da Dot](docs/COMPACTO.md#limites-de-ia-na-bandeja).
+
+Para acompanhar o host sem uma janela flutuante, selecione **Barra de tarefas**
+na Central, no widget ou na bandeja. A Central fica minimizada e o título mostra
+RAM em uso, CPU, temperatura e bateria conforme as leituras disponíveis.
+O Plasma pode exibir só o ícone. Nesse caso, passe o ponteiro sobre a tarefa
+ou consulte a bandeja. O número no ícone da bandeja indica a menor folga
+entre RAM, swap e temporários. Uma leitura incompleta pode ocultar o número.
+Clique para voltar à Central ou abra **Ir para** no menu da bandeja para
+revisar um alerta. A pausa, uma falha ou uma leitura vencida retiram os
+valores atuais até a próxima coleta válida. Em **Opções**, escolha também
+a visualização de abertura.
 
 O **mini horizontal** reúne estado, CPU, temperatura com fonte, RAM, bateria e
 cotas de IA em células de uma linha. A largura acompanha os dados disponíveis;
@@ -181,7 +331,7 @@ grade abre a **Central**; a seta ao lado reúne os cinco formatos,
 Em **Monitoramento**, a ação alterna entre pausar e retomar. **Modo widget**, na Central, retorna ao
 flutuante mantendo o monitoramento. A saída também fica na bandeja. As duas
 interfaces dispensam botões de minimizar, maximizar e fechar.
-O menu **Posição do widget**, na Central, e o seletor do widget permitem escolher
+O menu **Visualizações**, na Central, e o seletor do widget permitem escolher
 diretamente mini, compacto, lateral esquerda, lateral direita ou barra superior.
 Passe o mouse pela borda esquerda, direita ou superior do widget para revelar a
 faixa de encaixe. A seta leva, respectivamente, à barra lateral direita,
@@ -198,6 +348,33 @@ Uma cota desconhecida não é tratada como zero. O anel faz uma transição suav
 ao receber um novo percentual; uma cota que volta aparece com uma transição curta
 e a reposição confirmada usa o aviso sonoro existente. Entregas para revisitar
 fazem a borda interna pulsar.
+
+No mini, clique em **Codex** ou **Web** e depois em **Consumo por agente**.
+Também disponível em **Contas e cotas de IA**. Escolha uma conta por origem.
+**Última chamada** mostra o registro mais recente de cada conversa.
+**Ao vivo** compara os contadores a cada 10 s enquanto o painel está aberto.
+Use **Reiniciar medição** antes de uma tarefa. Trocar a conta reinicia apenas
+a medição daquela origem. A parcela indica quanto cada linha representa no
+total estimado visível daquela tabela. Fica oculta se houver faixas ou modelos
+sem tarifa. **Total da conversa** simula o histórico pelo último modelo.
+
+A entrada nova exclui o cache. O cálculo multiplica entrada nova, cache e
+saída pelas respectivas [tarifas Standard Plus/Pro](https://learn.chatgpt.com/docs/pricing?codex-pricing-plans=individual)
+de 14/12/2026, por milhão de tokens. Raciocínio já integra a saída.
+Os créditos são estimativas para comparação local. Plano, velocidade e ferramentas
+podem alterar o débito real. No Web os tokens são aproximados e o túnel pode
+omitir o cache. Nesse caso, **—** significa desconhecido e a faixa simula
+toda a entrada em cache ou toda nova. O painel não atribui a queda da cota
+da conta a um agente nem presume cotas independentes.
+
+A leitura local usa até 32 conversas recentes não arquivadas com consumo por
+origem e os últimos 512 KiB de cada arquivo de sessão. Dados incompletos,
+contadores incompatíveis e trocas de modelo observadas no intervalo ficam
+fora da soma. Modelos sem o prefixo `chatgpt-web/` no perfil Web, ou com esse
+prefixo no instalado, ficam como **sem rota confirmada**. Passe o mouse sobre
+qualquer linha para ver o modelo registrado. Os nomes vêm dos apelidos e nomes das conversas. Use
+**Ocultar nomes** para substituí-los por identificadores curtos.
+
 Quando a resposta final de um agente Codex Web relata
 `McpServerError: Session terminated`, o Fôlego marca a entrega com `!` vermelho,
 mostra aviso na janela e na bandeja disponível e acende a tela se a economia
@@ -267,8 +444,10 @@ dependências e limites](docs/COMPACTO.md).
 
 Quando o Linux fornece uma bateria válida, o widget mostra o percentual em
 verde, amarelo, laranja ou vermelho conforme a faixa. Ao descarregar, avisa
-com sons nas passagens de 75%, 50% e 25%; em 10% ou menos, repete o aviso a
-cada minuto. A estimativa restante aparece quando o sistema informa tempo ou
+com sons nas passagens de 75%, 50% e 25%. Em 10% ou menos, repete o aviso a
+cada minuto. Se o alarme de bateria da bandeja estiver ativo, o aviso crítico
+passa a seguir a regra de um som por episódio, evitando duplicação.
+A estimativa restante aparece quando o sistema informa tempo ou
 energia e consumo compatíveis. Ela varia conforme o uso. Os avisos seguem a
 preferência de sons em **opções**.
 
@@ -321,12 +500,21 @@ contas usam um fundo contínuo, com os elementos internos transparentes.
 O alvo é **Linux**, com KDE Plasma para a integração completa com o desktop.
 O wrapper gerencia Python **3.14.7**, uv e dependências fixadas em `uv.lock`.
 Não é necessário ativar um ambiente virtual ou instalar pacotes Python globalmente.
-A [prévia 0.2.0b18](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b18)
-oferece fonte completa, wheel, sdist e SHA256SUMS. A fonte completa inclui o wrapper
-e o lockfile; os pacotes Python exigem Python 3.14 e a dependência GUI opcional.
+A [prévia 0.2.0b39](https://github.com/Misael-art/Folego/releases/tag/v0.2.0b39)
+permite [exibir só clientes de IA ativos ou manter uma seleção manual](docs/RELEASE-0.2.0b39.md)
+para os [saldos, prazos de reposição e presença da Dot na bandeja](docs/RELEASE-0.2.0b38.md).
+Mantém a [abertura na bandeja e os indicadores do host](docs/RELEASE-0.2.0b37.md),
+o [diagnóstico de travamentos e a coleta da b35](docs/RELEASE-0.2.0b35.md),
+a [leitura da ventoinha no Steam Deck](docs/RELEASE-0.2.0b33.md), a
+[proteção térmica no kernel do Deck](docs/RELEASE-0.2.0b32.md), a
+[instalação opcional do driver da Valve](docs/RELEASE-0.2.0b31.md), os
+[gráficos da APU e a resposta do KDE](docs/RELEASE-0.2.0b30.md).
+Os anexos incluem fonte completa, wheel, sdist e SHA256SUMS. A fonte completa
+inclui o wrapper e o lockfile. Os pacotes Python exigem Python 3.14 e a
+dependência GUI opcional.
 
 ```bash
-git clone --branch v0.2.0b18 https://github.com/Misael-art/Folego.git
+git clone --branch v0.2.0b39 https://github.com/Misael-art/Folego.git
 cd Folego
 ./dev setup
 ./dev gui
@@ -399,6 +587,7 @@ Estas consultas não limpam arquivos nem encerram processos:
 ./dev run disk guide ntfs
 ./dev run disk recovery /dev/mmcblk0p1 --json
 ./dev run disk timeline --json
+./dev run disk timeline --samples 240 --json
 ```
 
 **Saúde do host** aparece na Central e no início da aba Disco. A temperatura e
@@ -418,8 +607,105 @@ externa são sincronizadas com o disco assim que observadas, usando a mesma cole
 Eventos entre leituras podem escapar. A CLI
 `disk timeline` lê até 80 amostras recentes, ou de um boot preservado com
 `--boot-id`. O histórico possui limites de
-4 MiB por boot e 32 MiB no total; ao atingir o limite, a gravação para e o
-registro existente é preservado. A falha de gravação aparece na Central, e
+4 MiB por boot e 32 MiB no total. Ao atingir um limite, o Fôlego preserva os
+arquivos e grava as seis amostras mais recentes de cada um dos dois últimos
+boots afetados em uma janela privada de até 64 KiB. A cada seis novas
+amostras, uma segunda janela rotativa guarda uma página verificada. O teto
+é de 96 páginas de até 64 KiB, ou 6 MiB. A rotação substitui exclusivamente
+as próprias páginas válidas. Os JSONL, os arquivos de incidentes e o
+arquivamento manual continuam independentes. `disk timeline --samples N`
+aceita de 1 a 576 leituras e marca a cobertura parcial. Eventos adicionais,
+trocas de boot e lacunas alteram a duração disponível.
+
+Em **Disco → Saúde do host**, a frequência da CPU pode ser comparada à da
+GPU, à potência da APU e à temperatura do núcleo mais quente. A idade da
+leitura da APU é mostrada separadamente. O RPM depende do sensor interno
+exposto pelo sistema. Um sensor ausente aparece como indisponível.
+Consulte os [critérios e limites da b27](docs/RELEASE-0.2.0b27.md).
+
+**Gráficos do diagnóstico.** Em **Opções → Diagnóstico**, abra **Gráficos do
+host**. Também há um atalho em **Disco → Saúde do host → Ver gráficos**.
+Frequência, temperatura, uso da CPU e alimentação compartilham o mesmo eixo
+de tempo. Em máquinas com oito CPUs lógicas, usamos a segunda maior frequência
+para que um pico isolado não esconda uma queda nas demais. O fundo destacado
+na faixa da CPU indica quando a proteção de recuperação do Jupiter registrou
+o fim da espera. Outros critérios de admissão de carga continuam valendo.
+
+- **Refrigeração** alinha CPU, temperatura e RPM. No Steam Deck LCD (Jupiter),
+  um traço na parte superior da faixa de RPM indica falha da ventoinha. O
+  controlador tem um sinal próprio, sem critério documentado, que também fica
+  ativo com a ventoinha parada em repouso. O Fôlego mostra o RPM e registra
+  esse sinal no histórico. Ele só vira falha após 60 segundos a 60 °C ou mais,
+  de imediato a partir de 85 °C, ou sem temperatura ou RPM legível.
+  O aviso de calor com 0 RPM exige três ou mais leituras válidas
+  em pelo menos dez segundos junto à margem térmica do sensor.
+- **USB-C e bateria** alinha CPU, potência negociada e percentual de carga.
+  Confira a tensão e a corrente do contrato no ponto selecionado. Os watts
+  indicam o acordo com a fonte. Bateria e APU têm medições independentes.
+  A ausência do driver do Deck deixa lacunas em RPM e USB-C. A troca de visão
+  preserva a leitura selecionada e o gráfico fixado.
+- **APU e núcleos** alinha CPU, temperatura do núcleo mais quente e potência
+  da APU do Jupiter. A inspeção mostra os quatro clocks e as restrições
+  informadas pela AMD quando disponíveis.
+- **Resposta do KDE** compara CPU, entrega estimada pelo CPPC em relação
+  ao nominal e resposta do KWin. Os pontos dependem dos contadores do kernel
+  e da observação do desktop. Atrasos da interface aparecem no detalhe.
+- **Sistema, KWin e GPU** separa o tempo das leituras básicas do Linux, da
+  consulta ao compositor e da leitura dos sensores gráficos. Confira os
+  intervalos sem resposta. Uma consulta demorada pode ter mais de uma causa.
+- **Ao vivo** usa as leituras da Central, normalmente a cada cinco segundos.
+  A janela não abre outra coleta nem envia dados pela rede. **Fixar gráfico**
+  congela somente a visualização. Clique em um ponto ou use as setas para
+  percorrer as leituras. A tecla End volta à última amostra.
+- **Registros críticos e marcadores** abre os cinco minutos anteriores e
+  posteriores ao evento, na mesma inicialização. A lista inclui frequência
+  baixa, margem térmica, mudanças de alimentação e incidentes disponíveis na
+  auditoria. Para investigar uma hora mais antiga, selecione uma linha em
+  **Auditoria** e clique em **Gráficos**. **Voltar ao vivo** retoma a janela atual.
+- **Atualizar** relê o histórico local em segundo plano. A janela consulta até
+  576 leituras da linha do tempo e 360 registros da auditoria por consulta.
+  Guarda até 1.440 leituras ao vivo em memória. As opções de intervalo mostram
+  somente os dados disponíveis. Lacunas, sensores ausentes e leituras antigas
+  da APU ficam sem valor. A tela informa se a cobertura é parcial.
+
+No Jupiter, o histórico tenta preservar as amostras vizinhas de uma queda
+para a faixa de 400 MHz, de uma falha de refrigeração ou de uma mudança
+de alimentação. Os marcadores mostram a distância no tempo até os eventos
+observados nos 30 segundos anteriores ou posteriores à queda. A confirmação
+de um contrato USB-C exige duas leituras consecutivas do mesmo controlador
+e uma única entrada de alimentação do sistema. Veja os
+[critérios de validação e os limites](docs/RELEASE-0.2.0b29.md).
+
+**Driver da Valve.** Abra **Opções → Diagnóstico → Steam Deck · driver da
+Valve e kernel** ou consulte `folego deck-kernel status`. A consulta
+é de leitura. A [manutenção opcional no BigLinux](docs/RELEASE-0.2.0b31.md)
+exige revisão, confirmação única e uma autenticação do Polkit. O assistente
+instala em paralelo somente o pacote revisado, com SHA-256 fixado e assinatura
+conferida pelo Pacman. Não sincroniza índices nem exige a atualização completa
+do BigLinux. A revisão mostra o arquivo e o tamanho. A confirmação autoriza
+o Fôlego a baixar só esse pacote, mesmo em rede sem exceção. Um arquivo já
+salvo na pasta de downloads é reaproveitado. O kernel novo só vira
+padrão no GRUB depois de conferidos os módulos da Valve, a entrada do menu e
+o driver do disco no initramfs. A entrada anterior é preservada e o reinício
+fica a cargo do usuário.
+Instalar ou abrir o Fôlego nunca dispara essa operação.
+Depois de iniciar, consulte novamente o diagnóstico. A orientação considera
+o kernel em uso e a associação do driver. No JSON, `message` descreve a
+situação atual e `receipt.message` preserva o texto da operação original.
+A seleção registrada é histórica. A consulta simples não relê o GRUB.
+
+Ao observar a entrada na margem térmica, o gravador pode antecipar uma
+amostra, no máximo uma vez por minuto, sem ampliar as cotas. No Jupiter,
+se a queda para a faixa de 400 MHz coincidir com um sinal da ventoinha
+ou uma restrição da APU, ele pode preservar até duas leituras adicionais
+dos sensores em dois minutos. O resumo conta amostras, sem estimar a duração
+da queda. Use `folego disk timeline --samples 181 --json` e consulte
+`cpu_floor` para ver a cobertura da ventoinha, temperaturas e potência.
+O gráfico
+mostra o que foi medido. Um evento entre coletas pode passar despercebido,
+e a coincidência de dois sinais não determina a causa do incidente.
+
+O aviso de saturação aparece na Central, e a
 capacidade a partir de 85% do limite aparece na aba Disco e na CLI. A leitura
 principal da GUI ocorre a cada 5 segundos; o alerta de pressão usa o PSI já
 coletado, exige leituras sustentadas e limita avisos na bandeja a um por tipo
@@ -474,6 +760,50 @@ redimensionamento. Se a evidência ainda faltar, a operação continua bloqueada
 Em uma falha parcial, o resultado informa separadamente o tamanho montado e a
 configuração persistente. A configuração anterior, quando existia, é preservada
 no caminho `previous_config` devolvido pela operação para recuperação explícita.
+
+### Evidência de cortes abruptos
+
+Após um travamento, abra **Disco → Saúde do host → Comparar kernels** ou
+execute `folego disk kernels --json`. A comparação consulta até oito sessões
+anteriores sob demanda. O resultado separa pedidos de encerramento de sessões
+sem registro final e aponta lacunas no journal. A sessão atual fica de fora.
+
+Em **Ver gráficos**, selecione o incidente e o período de 15 minutos. Quando
+há dados suficientes, o Fôlego preserva uma cópia dos minutos anteriores à
+última amostra do boot interrompido, mesmo com o histórico principal cheio.
+Use `folego disk timeline --boot-id UUID --samples 181 --json` para consultar
+um boot específico. A janela é limitada a 181 leituras e 512 KiB por incidente.
+Registros anteriores e a cópia curta permanecem independentes.
+
+O comando `folego disk crash-evidence status` mostra também o estado do
+pstore EFI e os sinais legíveis no kernel e no arquivo do systemd. Registros
+persistentes podem pertencer a outros boots. A consulta por si só não escreve
+na EFI, no journal ou no GRUB.
+
+Ao **ativar** a opção em **Opções → Evidência de cortes** (ou pela CLI), o Fôlego grava dois arquivos
+próprios: `/etc/systemd/journald.conf.d/60-folego-crash-evidence.conf`, que define
+journal de até 500 MB gravado a cada 15 s, e
+`/etc/default/grub.d/90-folego-crash-evidence.cfg`. O segundo inicia o kernel sem
+`nomce nowatchdog nosoftlockup tsc=nowatchdog`. A operação pede autenticação,
+reinicia o journald e regenera o GRUB. O kernel muda no próximo boot. Desligar
+remove os dois arquivos e repete o processo. `/etc/default/grub` e `journald.conf`
+não são editados. Conteúdo diferente nesses caminhos bloqueia as duas direções.
+
+```bash
+./dev run disk crash-evidence status
+./dev run disk crash-evidence enable --confirmar   # ou disable --confirmar
+```
+
+Se o recibo de uma alteração estiver pendente ou não puder ser verificado, a
+opção bloqueia novas alterações e mostra o estado observado. A consulta de
+estado apenas lê a configuração e o recibo do último pedido.
+
+### Revisão dos espaços de QA
+
+No checkout, `./dev qa-status` mostra o inventário retido, os limites e os
+resultados superados para revisão. Use `--json` para inspeção por scripts.
+A revisão mantém ativas, citadas, interrompidas, desconhecidas e as evidências
+mais recentes de cada perfil. Nenhum workspace é limpo pelo comando.
 
 ## Supervisão de entrada
 
@@ -556,18 +886,42 @@ diretos dos domínios continuam disponíveis e usam o mesmo coordenador.
 ## Temporários do próprio Fôlego
 
 Os workers de consulta/mutação registram raiz/diretório, boot, PID/starttime e sessão.
-Somente execuções encerradas com ausência de consumidores/referências comprovada podem
-sair dos slots ativos para `.retained`, no mesmo filesystem persistente.
+Em raízes registradas migradas no Btrfs, o término certificado libera uma vaga
+ativa e o histórico continua acessível no caminho original. O novo recibo
+combina o UUID do filesystem com o identificador de subvolume, inode e geração
+do kernel. O movimento de um payload para `.retained` exige também ausência
+comprovada de consumidores e referências no mesmo filesystem persistente.
 **O conteúdo é preservado; não há exclusão automática de payloads.**
 
-O limite de 256 slots ativos permanece. A retenção tem orçamento de 1 GiB e
-inventário limitado; esgotamento, montagens, conteúdo protegido, arquivos em uso
-ou observação incompleta exigem revisão. Diretórios antigos sem prova de ciclo
-de vida permanecem protegidos. `.scratch/dev-tests` tem sua própria política e
-não participa dessa manutenção do produto.
+O limite de 256 vagas ativas ou incertas permanece. A área de execução migrada
+comporta até 1.024 diretórios entre vagas ocupadas e histórico ainda no local.
+Quando lota, o Fôlego abre outra área e retira da contagem as áreas sem
+vagas ocupadas. A identidade delas continua verificada e os resultados
+permanecem acessíveis por ID. Até quatro áreas com pendências podem
+coexistir. Uma leitura incompleta de processos impede a exclusão física,
+mas o histórico encerrado por si só não esgota as vagas.
+
+Nas raízes migradas, o monitor e o launcher da CLI fazem a manutenção.
+A CLI verifica uma área após a conclusão a cada 16 posições ou ao
+retirar áreas da contagem. Um lote remove até 16
+recibos próprios com término certificado há pelo menos sete dias e apenas
+os diretórios vazios correspondentes. Exige identidade, ausência comprovada
+de consumidores e referências, diário e revalidação. O Modo Auditor bloqueia
+a operação. Arquivos de trabalho, fixtures, legados e estados incertos ficam
+protegidos. Consulte `jobs status --json` para ver `closed_store_count` e
+`cleanup`. Um diário em `prepared` exige revisão antes de outra limpeza
+naquela área. A recuperação por ID de recibos vazios já removidos expira.
+
+O arquivo `.retained` tem orçamento de 1 GiB e inventário limitado.
+O comando `jobs migrate` consulta a elegibilidade. Com `--confirmar`, registra
+uma área de execução nova na mesma raiz e mantém todos os caminhos antigos.
+Se houver interrupção, o mesmo comando retoma a intenção registrada.
+`.scratch/dev-tests` tem sua própria política de manutenção.
 
 ```bash
 ./dev run jobs status --json
+./dev run jobs migrate --root "$PWD/.dev/runtime/general/folego-jobs" --json
+./dev run jobs migrate --root "$PWD/.dev/runtime/general/folego-jobs" --confirmar --json
 ./dev run jobs retain --confirmar --json
 ```
 
@@ -596,8 +950,10 @@ restaurado e diário verificado. [Resultados e limites](docs/handoff/validation/
 O inventário e a recuperação dos temporários administrados e o fluxo “Dar fôlego”
 estão integrados à GUI e à CLI. A retenção real neste host ainda depende de
 comprovar a ausência de consumidores que hoje não podem ser inspecionados. A
-matriz física de acessibilidade e desktop e um soak da fonte atual permanecem
-pendentes. O ensaio controlado acima vale somente para a fonte congelada nele.
+matriz física de acessibilidade e desktop segue parcial. O ensaio anterior vale
+somente para a fonte congelada nele. Na [b24](docs/RELEASE-0.2.0b24.md), o
+ensaio offscreen de duas horas foi reprovado por um pico de atraso de 602 ms
+para um limite de 500 ms.
 
 O estado técnico vigente, os comandos verificados e as próximas tarefas ficam em
 [HANDOFF](docs/HANDOFF.md). O [diagnóstico consolidado](docs/DIAGNOSTICO-2026-10-24.md)
@@ -637,6 +993,32 @@ Problemas reproduzíveis e propostas bem delimitadas são bem-vindos em
 O código do Fôlego é disponibilizado sob a [licença MIT](LICENSE).
 Dependências mantêm suas próprias licenças; veja [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md),
 incluindo os avisos de Qt/PySide6.
+
+### Downloads dos agentes por rede
+
+Em **Opções → Downloads dos agentes por rede**, escolha um perfil e marque
+a caixa para dispensar o download manual acima de 70 MB naquela rede.
+Desmarque para restaurar a regra. **Atualizar redes** consulta os perfis já
+usados do NetworkManager. A lista distingue nomes iguais pelo início do UUID.
+Um perfil Ethernet reutilizado em locais diferentes compartilha a escolha.
+O Fôlego salva localmente apenas os UUIDs das exceções.
+
+A regra se aplica a agentes participantes em projetos que aceitam essa
+exceção. O limite considera o tamanho total de um pacote dividido. A escolha
+atua na decisão de iniciar a transferência. A velocidade em MB/s continua sob
+controle do aplicativo de download. Redes novas, rotas ambíguas, VPN ativa
+detectada, falhas de leitura e Modo Auditor mantêm o padrão manual.
+
+```bash
+folego downloads status
+folego downloads exempt UUID --confirmar
+folego downloads restrict UUID --confirmar
+folego downloads check --json
+```
+
+O agente consulta `check` imediatamente antes da transferência e novamente ao
+trocar de rede. A exceção exige saída zero, `ok: true` e `exempt: true`. Essa
+consulta omite os nomes e identificadores dos perfis.
 
 ### Orientação de cuidado nos agentes
 

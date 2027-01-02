@@ -4,9 +4,8 @@ import time
 from PySide6.QtCore import Qt, QTimer, Signal, QSize
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from ..core import ai_sessions
-from ..core.battery_alerts import remaining_text
-from .ai_strip import available_account, gift_icon
+from ..core import ai_sessions, ai_tray
+from .ai_strip import gift_icon
 from .palettes import on_color
 from .theme import background, on_theme_change, themed_style, TOKENS
 
@@ -84,38 +83,35 @@ class MiniAIStrip(QWidget):
         rows = []
         for provider, name in ai_sessions.NAMES.items():
             items = [i for i in self.monitor.items if i.get('provider') == provider]
-            left, selected = available_account(items, now)
-            reset_at = None
-            if selected is None:
-                returning = [(at, item) for item in items
-                             if (at := ai_sessions.session_reset_at(item, now)) is not None]
-                if returning:
-                    reset_at, selected = min(returning, key=lambda pair: pair[0])
-                    left = 0
-                else:
-                    selected = next((i for i in items if i.get('default')), items[0] if items else {})
-                    left = ai_sessions.effective(selected, now)
+            selected = ai_tray.select(items, 'ai_' + provider, now)
+            left = ai_sessions.effective(selected, now)
+            reset_at = ai_sessions.session_reset_at(selected, now)
             instances = None
             if provider == 'web':
-                live = [(ai_sessions.web_instances(item, now), item) for item in items]
-                live = [(n, item) for n, item in live if n is not None and n > 0]
-                if live:
-                    instances, selected = max(live, key=lambda pair: (pair[0], pair[1].get('default', False)))
+                instances = ai_sessions.web_instances(selected, now) or None
                 left = None
                 reset_at = None
             delivery = next((row for row in self.monitor.delivery_items
                              if row.get('provider') == provider), {})
             count = delivery.get('count')
             partial = not delivery.get('complete', True)
-            credits = [ai_sessions.available_resets(item, now) for item in items]
+            credits = [ai_sessions.available_resets(item, now) for item in items
+                       if not (item.get('reset_credits') or {}).get('declared')]
             tickets = sum(n for n in credits if n is not None)
+            if reset_at is not None:
+                # The five-hour cell is narrow. Preserve the final minute as
+                # such rather than reporting a whole minute after it starts.
+                seconds = round(reset_at - now)
+                hours, minutes = divmod(seconds // 60, 60)
+                delay = (f'{hours}h{minutes:02d}' if hours else
+                         f'{minutes} min' if minutes else '<1 min')
             if instances is not None:
                 text, role = 'OK', 'ok'
             elif left is not None and left > 0:
-                text = f'{left}%'
+                text = f'{ai_sessions.percent(left, compact=True)}%'
                 role = {'green': 'ok', 'yellow': 'warning', 'red': 'danger'}[ai_sessions.band(left)]
             elif reset_at is not None:
-                text, role = f'Reset {remaining_text(round(reset_at - now))}', 'danger'
+                text, role = f'Reset {delay}', 'danger'
             elif count:
                 text, role = ('Entrega' if count == 1 and not partial else 'Entregas'), 'muted'
             elif tickets:
@@ -124,9 +120,8 @@ class MiniAIStrip(QWidget):
                 text, role = '', 'muted'
             done = 'Entregas não verificadas' if count is None else (
                 f'Pelo menos {count} entregas para revisitar' if partial else f'{count} entregas para revisitar')
-            quota = ('Cota esgotada; reposição da janela de 5 h em ' +
-                     remaining_text(round(reset_at - now)) if reset_at is not None else
-                     f'{left}% de cota disponível' if left is not None else 'Cota não confirmada')
+            quota = ('Cota esgotada; reposição da janela de 5 h em ' + delay if reset_at is not None else
+                     f'{ai_sessions.percent(left)}% de cota disponível' if left is not None else 'Cota não confirmada')
             resets_known = bool(credits) and all(n is not None for n in credits)
             resets = (f'{tickets} resets disponíveis confirmados' if tickets or resets_known
                       else 'Resets disponíveis não verificados')

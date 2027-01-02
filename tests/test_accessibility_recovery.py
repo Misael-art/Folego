@@ -373,3 +373,90 @@ def test_all_preserves_wine_controller_and_verifies_independent_audio(supervisor
         assert not rows[key]["ready"] and "Wine" in rows[key]["reason"]
     assert rows["audio"]["ready"] and rows["microphone"]["ready"]
     assert not supervisor.native.calls and "delegate" not in recovery.backend.effects
+
+
+@pytest.mark.parametrize("change", ["none", "mute", "volume", "serial", "default", "duplicate", "lost"])
+def test_echo_gain_is_manual_scoped_and_revalidated(change):
+    default = "alsa_input.internal"
+    sources = [
+        {"name": default, "properties": {"device.name": "alsa_card.test-platform-acp5x_mach.0"}},
+        {"name": "mic-biglinux"},
+        {"name": "echo-cancel-source", "index": 33, "properties": {
+            "node.name": "echo-cancel-source", "node.virtual": "true", "object.serial": "33",
+            "device.description": "BigLinux Echo-Cancelled Mic", "media.class": "Audio/Source"}},
+    ]
+    for row in sources:
+        row.update(mute=False, volume={"mono": {"value": 32768}})
+    effects = []
+
+    def run(argv, **kwargs):
+        if argv[-1] == "get-default-source":
+            data = default
+        elif argv[-1] == "sources":
+            data = json.dumps(sources)
+        else:
+            effects.append(argv)
+            if change != "lost":
+                sources[2]["volume"]["mono"]["value"] = 55706
+            data = ""
+        return subprocess.CompletedProcess(argv, 0, data, "")
+
+    backend = DesktopRecovery(None, runner=run, which=lambda name: name)
+    assert "echo" not in backend.audio_targets(["touch", "microphone"])["microphone"]
+    target = backend.audio_targets(["microphone"])["microphone"]["echo"]
+    if change == "mute":
+        sources[2]["mute"] = True
+    elif change == "volume":
+        sources[2]["volume"]["mono"]["value"] = 57672
+    elif change == "serial":
+        sources[2]["properties"]["object.serial"] = "37"
+    elif change == "duplicate":
+        sources.append(sources[2])
+    elif change == "default":
+        default = "external"
+    if change == "lost":
+        with pytest.raises(UncertainEffect):
+            backend.adjust_echo(target)
+    else:
+        assert backend.adjust_echo(target)[0] == (change == "none")
+    assert effects == ([["pactl", "set-source-volume", "33", "85%"]] if change in ("none", "lost") else [])
+
+
+def test_echo_uses_recorded_intent_without_default_change_or_retry(supervisor):
+    recovery = controller(supervisor)
+    recovery.backend.audio_targets = lambda scope: {"microphone": {"echo": {"index": 33}}}
+    plan = recovery.prepare("microphone")
+    calls = []
+
+    def adjust(target):
+        assert_intent(supervisor, plan.operation_id)
+        calls.append(target["index"])
+        return True, "Echo verificado"
+
+    recovery.backend.adjust_echo = adjust
+    assert recovery.execute(plan, confirmed=True).outcome == Outcome.OK
+    recovery.execute(plan, confirmed=True)
+    assert calls == [33] and not recovery.backend.effects
+
+
+def test_keyboard_that_disappears_after_mode_restore_is_not_reported_ready(monkeypatch):
+    class Native:
+        qdbus = "qdbus"
+        clock = staticmethod(lambda: 0)
+        mode = "1"
+        visible = "false"
+
+        def props(self, *args):
+            return {"available": "true", "mode": self.mode, "visible": self.visible}
+
+        def call(self, args):
+            if args[-2] == "mode":
+                self.mode = args[-1]
+            elif args[-1].endswith("forceActivate"):
+                self.visible = "true"
+
+    native = Native()
+    monkeypatch.setattr("folego.adapters.accessibility_recovery.time.sleep",
+                        lambda _: setattr(native, "visible", "false"))
+    ready, detail = DesktopRecovery(native).open_keyboard({"backend": "kwin", "service_owner": ":1.2"})
+    assert not ready and native.mode == "1" and "teclado do Fôlego" in detail

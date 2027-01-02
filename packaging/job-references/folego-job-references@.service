@@ -1,0 +1,31 @@
+[Unit]
+Description=Check local Fôlego temporary references
+
+[Service]
+ExecStart=/usr/local/libexec/folego-job-references
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+DynamicUser=yes
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@debug @mount @privileged @resources socket socketpair connect bind listen accept accept4
+LimitCORE=0
+RuntimeMaxSec=4
+MemoryMax=24M
+TasksMax=1

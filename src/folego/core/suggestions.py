@@ -59,11 +59,11 @@ def suggest(snapshot: Snapshot, *, orphan_count: int = 0,
                                       f"{volume.used_frac * 100:.0f}% ocupado"),
                 "Revise o diagnóstico e os donos na aba de temporários antes de escolher uma ação.",
                 "tmpfs"))
-    psi10 = snapshot.pressure_memory.some_avg10 if snapshot.pressure_memory else 0.0
-    if psi10 > thresholds.psi_memory_some_avg10:
+    pressure = snapshot.measured_memory_pressure
+    if pressure is not None and pressure.some_avg10 > thresholds.psi_memory_some_avg10:
         out.append(Suggestion(
             "pressao", CRITICO,
-            f"Pressão de memória {psi10:.1f} — o kernel está esperando páginas",
+            f"Pressão de memória {pressure.some_avg10:.1f} — o kernel está esperando páginas",
             "psi/memory some avg10 acima de "
             f"{thresholds.psi_memory_some_avg10:g}: inspecione os consumidores no "
             "Modo Desempenho e revise um alvo específico antes de fechar.",
@@ -83,13 +83,14 @@ def suggest(snapshot: Snapshot, *, orphan_count: int = 0,
             "uma tarefa pesada, se necessário. A leitura não prova a causa do calor.",
             "memoria"))
 
-    if snapshot.mem and snapshot.mem.mem_total_kb:
-        avail = snapshot.mem.mem_available_kb
-        if avail / snapshot.mem.mem_total_kb < thresholds.available_frac:
+    memory = snapshot.measured_memory
+    if memory:
+        avail = memory.mem_available_kb
+        if avail / memory.mem_total_kb < thresholds.available_frac:
             out.append(Suggestion(
                 "memoria", ALTO,
                 f"Sobrou {fmt_gb(avail)} GB livre de "
-                f"{fmt_gb(snapshot.mem.mem_total_kb)} GB",
+                f"{fmt_gb(memory.mem_total_kb)} GB",
                 "Menos de "
                 f"{thresholds.available_frac * 100:g}% disponível: confira quem usa "
                 "a memória e a pressão antes de escolher uma ação.",
@@ -105,16 +106,17 @@ def suggest(snapshot: Snapshot, *, orphan_count: int = 0,
             "atribuir lentidão ou prometer alívio.",
             "memoria"))
 
-    if snapshot.self_rss_kb > thresholds.self_rss_kb:
+    rss = snapshot.measured_self_rss_kb
+    if rss is not None and rss > thresholds.self_rss_kb:
         out.append(Suggestion(
             "app", MEDIO,
-            f"O próprio Fôlego está em {fmt_gb(snapshot.self_rss_kb)} GB",
+            f"O próprio Fôlego está em {fmt_gb(rss)} GB",
             "Acima do orçamento medido no M1: acompanhe a tendência e compare "
             "com outros consumidores antes de agir.",
             "memoria"))
 
     edge = next((a for a in snapshot.apps if a.group == "edge"), None)
-    if edge and edge.rss_kb > thresholds.edge_kb:
+    if snapshot.processes_known and edge and edge.rss_kb > thresholds.edge_kb:
         out.append(Suggestion(
             "edge", MEDIO,
             f"Microsoft Edge segura {fmt_gb(edge.rss_kb)} GB em {edge.procs} processo(s)",
@@ -122,7 +124,7 @@ def suggest(snapshot: Snapshot, *, orphan_count: int = 0,
             "janela aberta; desligar é reversível.",
             "ajustes"))
 
-    if orphan_count:
+    if snapshot.processes_known and orphan_count:
         out.append(Suggestion(
             "orfaos", MEDIO,
             f"{orphan_count} processo(s) possivelmente abandonado(s)",

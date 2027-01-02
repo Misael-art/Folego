@@ -130,6 +130,8 @@ def _host(tmp_path, *, mounts=1):
 
 def _run(argv, timeout):
     assert timeout <= 3
+    if argv[0] == "journalctl" and "--since=-5min" in argv:
+        return 0, "", ""
     if argv[0] == "systemctl" and "list-units" in argv:
         return 0, "codex-quota-panel.service loaded activating auto-restart\n", ""
     if argv[0] == "systemctl":
@@ -139,9 +141,12 @@ def _run(argv, timeout):
                    " -1 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa Wed yesterday\n"
                    "  0 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb Thu today\n"), ""
     if "journalctl" == argv[0] and "-o" in argv and "json" in argv and "-n" in argv and "1" in argv:
-        return 0, json.dumps({"__REALTIME_TIMESTAMP": "1700000010000000",
+        return 0, json.dumps({"_BOOT_ID": "a" * 32, "__REALTIME_TIMESTAMP": "1700000010000000",
                               "__MONOTONIC_TIMESTAMP": "120000000"}), ""
     if "systemd-logind.service" in argv:
+        return 1, "", ""
+    if "-k" in argv:
+        assert "-g" in argv and "amdgpu" in argv[argv.index("-g") + 1]
         return 1, "", ""
     if "-g" in argv:
         assert "Corrupt index block signature" in argv[argv.index("-g") + 1]
@@ -347,6 +352,33 @@ def test_thermal_guard_uses_only_matching_acpi_limits_and_fresh_samples(tmp_path
     assert failed["state"] == "unknown"
 
 
+def test_cooperative_relief_holds_the_recent_peak_that_preceded_cuts():
+    """26/11/2026: 88–92 °C spikes, a cool 59 °C reading, then 95 °C and a cut."""
+    base = dict(ts=1000, mem=MemInfo(1000, 500), swap_used_kb=0,
+                swap_total_kb=0, pressure_memory=None, pressure_io=None,
+                pressure_cpu=None, load=None, apps=(), self_rss_kb=0,
+                boot_id="boot-1", temperature_sensor="acpitz",
+                thermal_passive_c=100, thermal_critical_c=105)
+    tracker = ThermalTracker()
+    now = time.monotonic()
+    assert tracker.observe(Snapshot(**base, mono=now, temperature_c=85))["relief"] is None
+    spike = tracker.observe(Snapshot(**base, mono=now + 15, temperature_c=92))
+    assert spike["state"] == "observed" and spike["relief"] == "danger"
+    cool = tracker.observe(Snapshot(**base, mono=now + 30, temperature_c=59))
+    assert cool["relief"] == "danger"  # one cool reading does not clear the request
+    gap = tracker.observe(Snapshot(**base, mono=now + 35, temperature_c=None))
+    assert gap["state"] == "unknown" and gap["relief"] == "danger"
+    assert tracker.observe(Snapshot(**base, mono=now + 45, temperature_c=95))["relief"] == "critical"
+    assert tracker.observe(Snapshot(**base, mono=now + 200, temperature_c=60))["relief"] == "critical"
+    assert tracker.observe(Snapshot(**base, mono=now + 230, temperature_c=60))["relief"] is None
+    unknown = tracker.observe(Snapshot(**base, mono=now + 231, temperature_c=None))
+    assert "relief" not in unknown or unknown["relief"] is None
+    no_limit = ThermalTracker().observe(Snapshot(**dict(base, thermal_passive_c=None,
+                                                        thermal_critical_c=None),
+                                                 mono=now, temperature_c=99))
+    assert no_limit["relief"] is None
+
+
 def test_health_cli_reports_power_and_protection_without_writing_receipts(
         fake_home, fake_proc, tmp_path, monkeypatch, capsys):
     from folego.cli import main
@@ -416,3 +448,34 @@ def test_poweroff_origin_requires_matching_trusted_services_pid_boot_and_time():
     assert "tela de login" in boot_end_text({"end_kind": "poweroff", "end": "shutdown_recorded",
                                             "end_source": "systemd-logind.service",
                                             "request_origin": "sddm-greeter"})
+
+
+@pytest.mark.parametrize("mono,identity,last,seconds,clock", [
+    ("93457144", "a" * 32, "sample", 6.543, "monotonic"),
+    ("100000000", "a" * 32, "tie", 0, "monotonic"),
+    (None, "a" * 32, "journal", 10.125, "wall"),
+    ("100000001", "b" * 32, None, None, None),
+    ("100000001", None, None, None, None),
+])
+def test_last_source_and_gap(tmp_path, mono, identity, last, seconds, clock):
+    from folego.core.host_guard import gap_text
+    proc, sys, _ = _host(tmp_path)
+    folder = tmp_path / "timeline"
+    snap = _pressure_sample(100, boot_id="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+    HostTimelineRecorder(folder).record(snap)
+
+    def run(args, timeout):
+        if "-n" in args and "1" in args and "json" in args:
+            return 0, json.dumps({"_BOOT_ID": identity, "__REALTIME_TIMESTAMP": "1700000110125000",
+                                  "__MONOTONIC_TIMESTAMP": mono}), ""
+        return _run(args, timeout)
+
+    item = HostObserver(proc_root=proc, sys_root=sys, timeline_dir=folder,
+                        state_path=tmp_path / "state.json", run=run).observe()["boots"]["items"][0]
+    if last is None:
+        assert item["gap"] is None and not gap_text(item)
+    else:
+        assert item["gap"] == {"last": last, "seconds": seconds, "clock": clock}
+        if last == "sample":
+            assert "6,5 s após" in gap_text(item) and item["sample_to_journal_s"] is None
+        assert ("relógio civil" in gap_text(item)) == (clock == "wall")

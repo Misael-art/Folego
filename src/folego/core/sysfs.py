@@ -13,6 +13,26 @@ def _battery_int(path: Path, *, minimum=0, maximum=10**12) -> int | None:
     return value if minimum <= value <= maximum else None
 
 
+def is_jupiter(root: Path) -> bool:
+    try:
+        return (root / "class/dmi/id/product_name").read_text().strip() == "Jupiter"
+    except (OSError, UnicodeError):
+        return False
+
+
+def cpu_frequencies(root: Path, count: int) -> tuple[int, ...] | None:
+    """Bound the number of lookups and omit incomplete frequency observations."""
+    if not 0 < count <= 32:
+        return None
+    base = root / "devices/system/cpu"
+    try:
+        values = tuple(int((base / f"cpu{i}/cpufreq/scaling_cur_freq").read_text())
+                       for i in range(count))
+    except (OSError, ValueError):
+        return None
+    return values if all(0 < khz <= 20_000_000 for khz in values) else None
+
+
 def read_battery(root: Path) -> tuple[BatteryInfo | None, SourceQuality]:
     """Read the kernel power-supply ABI; never infer a healthy battery from gaps."""
     supply = root / 'class/power_supply'
@@ -79,8 +99,8 @@ def read_battery(root: Path) -> tuple[BatteryInfo | None, SourceQuality]:
                        minimum_design), SourceQuality('battery', OK)
 
 
-def read_external_power(root: Path) -> tuple[bool | None, SourceQuality]:
-    """Observe system power inputs; unknown or conflicting sources stay unknown."""
+def read_external_power(root: Path, *, inputs=None) -> tuple[bool | None, SourceQuality]:
+    """Report system power as before. Optionally identify inputs for the EC only."""
     supply = root / 'class/power_supply'
     try:
         entries = list(supply.iterdir())
@@ -112,6 +132,8 @@ def read_external_power(root: Path) -> tuple[bool | None, SourceQuality]:
         online = _battery_int(entry / 'online', maximum=1)
         if online is None:
             return None, SourceQuality('external_power', ERROR, 'estado da fonte ilegível')
+        if inputs is not None:
+            inputs.append((entry, kind))
         observed.append(bool(online))
     if not observed:
         return None, SourceQuality('external_power', MISSING, 'fonte externa não observada')
@@ -139,6 +161,10 @@ def read_temperature(root: Path) -> tuple[float | None, str]:
                             (acpi if name == 'acpitz' else values).append((value, name))
                     except (OSError, ValueError): pass
             except OSError: continue
+        # Only acpitz carries the Deck's passive limit. A kernel that also exposes
+        # k10temp must not leave the thermal guard without a limit to compare.
+        if acpi and is_jupiter(root) and read_thermal_trips(root, 'acpitz')[0] is not None:
+            return max(acpi)
         if values: return max(values)
         zones = list(itertools.islice((root / 'class/thermal').glob('thermal_zone*'), 65))
         if len(zones) > 64: return None, ''
@@ -154,6 +180,76 @@ def read_temperature(root: Path) -> tuple[float | None, str]:
 
 
 def read_fan_speed(root: Path) -> tuple[int | None, str]:
+    return fan_reading(root, jupiter=is_jupiter(root))[:2]
+
+
+def fan_reading(root: Path, *, jupiter: bool) -> tuple[int | None, str, str]:
+    """A dock's fan, the requested speed and PWM are not the internal tachometer."""
+    if not jupiter:
+        rpm, source = _host_fan(root)
+        return rpm, source, "measured" if rpm is not None else "unavailable"
+    board, name, status = deck_board(root)
+    if board is None:
+        return None, "", status
+    return deck_fan(board, name)
+
+
+def deck_board(root: Path) -> tuple[Path | None, str, str]:
+    """Discover one internal hwmon, never a dock, AMDGPU or battery."""
+    import itertools
+
+    try:
+        candidates = []
+        for index, board in enumerate(itertools.islice((root / "class/hwmon").iterdir(), 65)):
+            if index == 64:
+                return None, "", "unknown"
+            if not board.name.startswith("hwmon"):
+                continue
+            name = (board / "name").read_text().strip()
+            if name in ("steamdeck_hwmon", "steamdeck", "steamdeck-hwmon"):
+                candidates.append((board, name))
+        if not candidates:
+            ec = root / "bus/platform/devices/VLV0100:00"
+            if ec.is_dir():
+                try:
+                    (ec / "driver").lstat()
+                except FileNotFoundError:
+                    return None, "", "unbound"
+            return None, "", "missing"
+        if len(candidates) == 1:
+            return *candidates[0], "present"
+    except (ValueError, OSError):
+        pass
+    return None, "", "unknown"
+
+
+def deck_rpm(board: Path) -> int | None:
+    """The tachometer alone. The caller decides what the controller's flag means."""
+    raw = (board / "fan1_input").read_text().strip()
+    if not raw.isascii() or not raw.isdigit() or len(raw) > 6:
+        return None
+    rpm = int(raw)
+    return rpm if rpm <= 100_000 else None
+
+
+def deck_fan(board: Path, name: str) -> tuple[int | None, str, str]:
+    source = f"{name} · fan1"
+    try:
+        try:
+            fault = (board / "fan1_fault").read_text().strip()
+        except FileNotFoundError:
+            fault = None  # Optional channel.
+        if fault == "1":
+            return None, source, "fault"
+        if fault not in (None, "0"):
+            return None, source, "unknown"
+        rpm = deck_rpm(board)
+        return rpm, source, "unknown" if rpm is None else "measured"
+    except (ValueError, OSError):
+        return None, source, "unknown"
+
+
+def _host_fan(root: Path) -> tuple[int | None, str]:
     """Read a CPU-labelled or first host fan tachometer; never use a GPU fan."""
     import itertools
 

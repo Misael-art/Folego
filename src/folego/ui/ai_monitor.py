@@ -29,7 +29,9 @@ class AIMonitor(QObject):
         from ..actions.codex_state_recovery import CodexStateRecovery
         self.codex_state = CodexStateRecovery() if deliveries is None else None
         self.alerts = alerts or AlertSounds(self)
-        self.poller = Poller(collect_fn or ai_sessions.collect, interval_s=60, parent=self, offload=True)
+        self.quotas_paused = False
+        self.poller = Poller(collect_fn or ai_sessions.collect, interval_s=60, parent=self,
+                             offload=True, discard_on_pause=True)
         self.delivery_poller = Poller(self._collect_deliveries, interval_s=5, parent=self, offload=True)
         self.state_poller = Poller(self._check_codex_state, interval_s=30, parent=self, offload=True)
         self.state_poller.snapshot_ready.connect(self._codex_state_checked)
@@ -61,6 +63,8 @@ class AIMonitor(QObject):
                 self.codex_state_reported.emit(report)
 
     def set_items(self, items):
+        if self.quotas_paused:
+            return
         self.items = items
         self.alerts.observe('quotas', items)
         self.quotas_ready.emit(items)
@@ -85,15 +89,37 @@ class AIMonitor(QObject):
         self.alerts.observe('deliveries', rows)
         self.deliveries_ready.emit(rows)
 
+    def pause_quotas(self):
+        self.quotas_paused = True
+        self.poller.pause()
+        self.items = [ai_sessions.unknown(p, 'Monitoramento pausado') for p in ai_sessions.NAMES]
+        self.quotas_ready.emit(self.items)
+
+    def resume_quotas(self):
+        self.quotas_paused = False
+        self.poller.resume()
+
     def start(self, *, from_now=False):
+        self.start_background(from_now=from_now)
+        self.resume_quotas()
+
+    def start_background(self, *, from_now=False):
+        """Resume completion and state monitoring without changing the user's quota pause."""
         if from_now:
             self._started_at = time.time()
         self.alerts.start()
-        for poller in (self.poller, self.delivery_poller, self.state_poller):
+        for poller in (self.delivery_poller, self.state_poller):
             poller.start(); poller.request()
 
-    def pause(self):
-        self.poller.pause(); self.delivery_poller.pause(); self.state_poller.pause()
+    def pause(self, *, clear_quotas=False):
+        # A hidden standalone widget can reuse a still-valid observation.
+        # Explicit monitor pauses and Auditor also invalidate the visible data.
+        if clear_quotas:
+            self.pause_quotas()
+        else:
+            self.poller.pause()
+        self.delivery_poller.pause()
+        self.state_poller.pause()
 
     def shutdown(self):
         self.poller.stop(); self.delivery_poller.stop(); self.state_poller.stop(); self.alerts.shutdown()

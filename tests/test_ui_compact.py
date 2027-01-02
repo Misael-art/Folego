@@ -186,6 +186,34 @@ def test_wayland_floating_widget_clamps_after_kwin_initial_position(qapp, monkey
     view.force_close()
 
 
+def test_wayland_skips_repeated_geometry_checks_for_identical_readings(qapp, monkeypatch):
+    from PySide6.QtCore import QRect
+    from PySide6.QtTest import QTest
+    view, _ = make(qapp, caps=wayland())
+    view._screen_area = lambda: QRect(0, 0, 948, 593)
+    view._screens = lambda: ((0, 0, 948, 593),)
+    requested = []
+    monkeypatch.setattr(view.shortcut_tabs.controller, 'request',
+                        lambda action, value=None: requested.append(action) or True)
+    try:
+        view.show_compact()
+        view.show_snapshot(snap())
+        _four_quotas(view)
+        QTest.qWait(200)
+        assert requested == ['widget-geometry']
+        view._capture_result({'operation': 'widget-geometry', 'geometry': (20, 20, 268, 200)})
+        for _ in range(12):
+            view.show_snapshot(snap())
+        QTest.qWait(150)
+        assert requested == ['widget-geometry']
+        for _ in range(6):
+            view._screen_changed()
+        QTest.qWait(120)
+        assert requested == ['widget-geometry'] * 2
+    finally:
+        view.force_close()
+
+
 def test_dock_choice_during_floating_geometry_check_is_kept(qapp, monkeypatch):
     from PySide6.QtCore import QRect
     from PySide6.QtTest import QTest
@@ -344,10 +372,15 @@ def test_mini_bar_is_one_line_and_every_form_has_a_direct_route(qapp):
     view.show_snapshot(hot)
     assert 'Crítico' in view.mini_status.text()
     assert 'Limite térmico crítico' in view.mini_status.toolTip()
+    assert view.status_label.text() == 'Crítico'
+    view.show_snapshot(replace(hot, temperature_c=101))
+    assert view.mini_status.text() == '● Calor alto'
+    assert view.status_label.text() == 'Calor alto'
     low = replace(sample, battery=BatteryInfo(9, 'Discharging'),
                   sources=sample.sources + (SourceQuality('battery', 'ok'),))
     view.show_snapshot(low)
     assert 'Bateria 9%' in view.mini_status.text()
+    assert view.status_label.text() == 'Bateria 9%'
     view._shortcut_result('Posicionamento não confirmado')
     assert 'Aviso' in view.mini_status.text()
     assert 'Posicionamento não confirmado' in view.mini_status.toolTip()
@@ -405,6 +438,9 @@ def test_mini_bar_hides_stale_values_and_wayland_requests_confirmed_move(qapp, m
     assert view.mini_cpu.text() == '—'
     assert view.mini_temperature.text() == '— °C'
     assert view.mini_memory.text() == '—'
+    assert view.mini_status.text() == '● Leitura antiga'
+    assert view.status_label.text() == 'Leitura antiga'
+    assert view.gauge.value is None
     assert all(label.property('level') == 'muted' for label in
                (view.mini_cpu, view.mini_temperature, view.mini_memory))
     view.set_dock_mode('right')
@@ -618,8 +654,75 @@ def _four_quotas(view):
                   for item in items]
     monitor.poller._collect = lambda: items
     monitor.delivery_poller._collect = lambda: deliveries
-    view.ai_strip.set_items(items)
-    view.ai_strip.set_deliveries(deliveries)
+    monitor.set_items(items)
+    monitor.set_deliveries(deliveries)
+
+
+def _complete_sample():
+    from dataclasses import replace
+    return replace(snap(), mono=time.monotonic(), cpu_busy_frac=.38,
+                   temperature_c=100, temperature_sensor='acpitz', thermal_passive_c=100,
+                   fan_rpm=3587, swap_total_kb=5_000_000, swap_used_kb=900_000,
+                   battery=BatteryInfo(68, 'Discharging', 8241, voltage_uv=7_645_000,
+                                       voltage_min_design_uv=7_700_000),
+                   sources=tuple(SourceQuality(name, 'ok') for name in
+                                 ('meminfo', 'processes', 'swaps', 'temperature', 'cpu', 'battery',
+                                  'self_rss', 'tmpfs', 'pressure_memory')))
+
+
+def _check_controls(owner, controls):
+    from PySide6.QtCore import QPoint, QRect
+    occupied = []
+    for control in controls:
+        assert control.isVisible()
+        rect = QRect(control.mapTo(owner, QPoint()), control.size())
+        assert rect.isValid() and owner.rect().contains(rect), (control, rect, owner.rect())
+        assert not any(rect.intersects(other) for other in occupied), (control, rect, occupied)
+        occupied.append(rect)
+
+
+def test_mini_refits_when_space_changes_with_four_accounts_and_the_drawer_open(qapp):
+    from PySide6.QtCore import QRect
+    view, _ = make(qapp)
+    width = 948
+    view._screen_area = lambda: QRect(0, 0, width, 553)
+    view._screens = lambda: ((0, 0, width, 553),)
+    try:
+        view.show_compact()
+        view.show_snapshot(_complete_sample())
+        _four_quotas(view)
+        view.set_dock_mode('mini')
+        view.dock_animation.setCurrentTime(view.dock_animation.duration())
+        view._animate_actions(True)
+        qapp.processEvents()
+        drawer = view.action_drawer
+        assert drawer.isVisible() and drawer.height() > 0
+        pixels = view.grab().toImage()
+        scale = pixels.devicePixelRatio()
+        assert pixels.pixelColor(round(24 * scale), round(drawer.geometry().center().y() * scale)).alpha() == 0
+        for width in (948, 600, 430, 384, 320, 800, 948):
+            view._screen_changed()
+            qapp.processEvents()
+            assert view.width() <= width and view.height() > MINI_HEIGHT
+            assert view.mini_status.accessibleName().endswith('Calor alto')
+            assert '68%' in view.mini_status.toolTip()
+            assert view.mini_ai.isVisible() == (width >= 800)
+            _check_controls(view, [view.mini_drag, view.mini_status, view.mini_cpu.parentWidget(),
+                                   view.mini_temperature.parentWidget(), view.mini_memory.parentWidget(),
+                                   view.mini_actions_handle, view.navigation_group, view.keyboard_group,
+                                   view.control_button, *(view.shortcut_tabs.buttons[k] for k in
+                                       ('show-desktop', 'copy', 'paste', 'prompts'))])
+            assert view.open_button.isVisible() and view.deck_button.isVisible()
+            assert view.shortcut_tabs.buttons['keyboard'].isVisible()
+            assert view.monitoring_menu.menuAction().isVisible()
+        view.set_dock_mode('compact')
+        view.dock_animation.setCurrentTime(view.dock_animation.duration())
+        qapp.processEvents()
+        assert view.width() == COMPACT_WIDTH and view.action_drawer.maximumHeight() == 0
+        _check_controls(view, [view.keyboard_group, view.navigation_group, view.gauge,
+                               view.readings_widget, *view.ai_strip.columns.values()])
+    finally:
+        view.force_close()
 
 
 @pytest.mark.parametrize('width,height', ((948, 593), (1280, 760), (1920, 1080), (2560, 1080)))
@@ -630,7 +733,7 @@ def test_side_dock_reaches_all_quotas_above_fixed_actions(qapp, width, height, m
     view, _ = make(qapp)
     view._screen_area = lambda: QRect(0, 0, width, height)
     view.show_compact()
-    view.show_snapshot(snap())
+    view.show_snapshot(_complete_sample())
     _four_quotas(view)
     view.set_dock_mode(mode)
     QTest.qWait(450)
@@ -640,6 +743,10 @@ def test_side_dock_reaches_all_quotas_above_fixed_actions(qapp, width, height, m
     QTest.qWait(180)
     scroll = view.dock_scroll.verticalScrollBar()
     assert view.geometry() == dock_geometry(mode, QRect(0, 0, width, height))
+    assert view.battery_label.isVisible()
+    assert view.battery_label.text().count('<br>') == 2
+    assert view.battery_label.fontMetrics().horizontalAdvance('7,64 V') <= view.battery_label.width()
+    assert view.dock_scroll.horizontalScrollBar().maximum() == 0
     bottom = view.dock_scroll.mapTo(view, QPoint(0, view.dock_scroll.height())).y()
     assert bottom <= view.action_drawer.y()
     assert all(column.isVisible() for column in view.ai_strip.columns.values())
@@ -660,13 +767,14 @@ def test_side_dock_reaches_all_quotas_above_fixed_actions(qapp, width, height, m
     view.force_close()
 
 
-@pytest.mark.parametrize('width,height', ((948, 593), (1920, 1080), (2560, 1080)))
+@pytest.mark.parametrize('width,height', ((320, 450), (384, 450), (430, 450), (600, 480),
+                                         (800, 553), (948, 593), (1920, 1080), (2560, 1080)))
 def test_top_dock_keeps_four_quotas_and_actions_inside_view(qapp, width, height):
     from PySide6.QtCore import QPoint, QRect
     view, _ = make(qapp)
     view._screen_area = lambda: QRect(0, 0, width, height)
     view.show_compact()
-    view.show_snapshot(snap())
+    view.show_snapshot(_complete_sample())
     _four_quotas(view)
     view.set_dock_mode('top')
     # This is a layout check. Drive both Qt timelines to their final frames.
@@ -678,17 +786,19 @@ def test_top_dock_keeps_four_quotas_and_actions_inside_view(qapp, width, height)
     qapp.processEvents()
     assert view.geometry() == dock_geometry('top', QRect(0, 0, width, height))
     assert view.dock_scroll.geometry().bottom() < view.action_drawer.geometry().top()
-    if width >= 900:
-        assert view.dock_scroll.verticalScrollBar().maximum() == 0
+    assert view.dock_scroll.verticalScrollBar().maximum() == 0
+    assert view.dock_scroll.horizontalScrollBar().maximum() == 0
+    assert '7,64 V' in view.detail_label.text()
     assert all(column.isVisible() for column in view.ai_strip.columns.values())
     viewport = view.dock_scroll.viewport()
-    components = (view.gauge_widget, view.readings_widget, view.top_controls,
+    components = (view.gauge_widget, view.readings_widget, view.keyboard_group,
+                  view.navigation_group, view.pause_button,
                   *view.ai_strip.columns.values())
-    for component in components:
-        position = component.mapTo(viewport, QPoint(0, 0))
-        left = position.x()
-        assert left >= 0 and left + component.width() <= viewport.width()
-        assert position.y() >= 0 and position.y() + component.height() <= viewport.height()
+    _check_controls(viewport, components)
+    _check_controls(view.action_drawer, [view.shortcut_tabs.buttons[k] for k in
+                    ('select_all', 'delete_all', 'prompts', 'copy', 'paste', 'print')])
+    if view.top_controls.isVisible():
+        _check_controls(viewport, [view.top_controls])
     assert view._handles['back'].geometry().bottom() < view.action_drawer.y()
     if width >= 900:
         gauge_x = view.gauge_widget.mapTo(view, QPoint(0, 0)).x()
@@ -697,8 +807,10 @@ def test_top_dock_keeps_four_quotas_and_actions_inside_view(qapp, width, height)
         pause_x = view.pause_button.mapTo(view, QPoint(0, 0)).x()
         assert gauge_x < quota_x < metrics_x < pause_x
         assert view.brand.mapTo(view, QPoint(0, 0)).x() < quota_x
-        assert view.pause_button.mapTo(view, QPoint(0, 0)).y() > view.keyboard_group.y()
-        assert view.pause_button.mapTo(view, QPoint(0, 0)).y() - view.keyboard_group.y() < 40
+        pause_y = view.pause_button.mapTo(view, QPoint()).y()
+        keyboard_y = view.keyboard_group.mapTo(view, QPoint()).y()
+        assert keyboard_y + view.keyboard_group.height() <= pause_y < 40
+        assert pause_y - keyboard_y < 40
         assert pause_x + view.pause_button.width() <= view.width()
     view.force_close()
 
@@ -822,18 +934,19 @@ def test_pause_is_a_distinct_state_and_says_so(qapp):
 
 def test_mini_theme_menu_saves_shared_selection_and_keeps_previous_on_failure(qapp, tmp_path, monkeypatch):
     from PySide6.QtCore import QSettings
-    from folego.ui import compact, theme
+    from folego.ui import view_menu, theme
 
     view, _ = make(qapp)
     store = QSettings(str(tmp_path / 'theme.ini'), QSettings.Format.IniFormat)
-    monkeypatch.setattr(compact, 'choose_theme', lambda key: theme.choose_theme(key, store=store))
+    monkeypatch.setattr(view_menu, 'choose_theme', lambda key: theme.choose_theme(key, store=store))
     previous = theme.TOKENS.key, theme.TOKENS.transparency
     other = next(key for key in theme.THEMES if key != previous[0])
     try:
-        assert not view.theme_menu.menuAction().isVisible()
-        view._arrange_sections('mini')
-        assert view.theme_menu.menuAction().isVisible() and not view.monitoring_menu.menuAction().isVisible()
-        actions = {action.data(): action for action in view.theme_actions.actions()}
+        for mode in ('compact', 'left', 'right', 'top', 'mini'):
+            view._arrange_sections(mode)
+            assert view.theme_menu.menuAction().isVisible()
+            assert view.monitoring_menu.menuAction().isVisible()
+        actions = {action.data(): action for action in view.theme_menu.actions()}
         assert len(actions) == len(theme.THEMES) and actions[previous[0]].isChecked()
         assert all(not action.icon().isNull() for action in actions.values())
         actions[other].trigger()
@@ -845,7 +958,7 @@ def test_mini_theme_menu_saves_shared_selection_and_keeps_previous_on_failure(qa
         def fail(key):
             raise RuntimeError('Tema não foi salvo')
 
-        monkeypatch.setattr(compact, 'choose_theme', fail)
+        monkeypatch.setattr(view_menu, 'choose_theme', fail)
         actions[previous[0]].trigger()
         assert actions[other].isChecked() and not actions[previous[0]].isChecked()
         assert view.feedback_label.text() == 'Tema não foi salvo'
@@ -926,10 +1039,11 @@ def test_widget_header_uses_navigation_and_control_menu_instead_of_window_button
     assert [a.text() for a in view.control_menu.actions() if a.isVisible()]==[
         'Mini horizontal', 'Widget compacto', 'Lateral esquerda',
         'Lateral direita', 'Barra superior', 'Abrir Central', '',
-        'Contas e cotas de IA', 'Monitoramento', 'Ocultar widget', 'Sair do Fôlego']
+        'Contas e cotas de IA', 'Tema de cores', 'Monitoramento', '', 'Ocultar widget', 'Sair do Fôlego']
     view._refresh_accounts_menu()
-    assert len(view.accounts_menu.actions())==4
-    assert all('sem confirmação' in action.text() for action in view.accounts_menu.actions()
+    assert len(view.accounts_menu.actions())==5
+    assert view.accounts_menu.actions()[-1].text() == 'Consumo por agente…'
+    assert all('sem confirmação' in action.text() for action in view.accounts_menu.actions()[:4]
                if not action.text().startswith('Codex Web'))
     assert 'limite desconhecido' in view.accounts_menu.actions()[1].text()
     from folego.core import ai_sessions as ai

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QWidget, QLabel, QPushButton, QHBoxLayout, QVBoxL
                               QScrollArea, QProgressBar, QFrame)
 
 from ..core import ai_sessions as ai
+from ..core import ai_tray, dot_presence
 from .theme import background, themed_style, TOKENS as T, paint_surface
 
 
@@ -16,9 +17,7 @@ def date(at):
 
 
 def until(at, now):
-    seconds = max(0, int(at - now))
-    days, hours = divmod(seconds // 3600, 24)
-    return f'{days}d {hours}h' if days else f'{hours}h {seconds // 60 % 60:02}min'
+    return ai.countdown(at, now)
 
 
 class AccountPanel(QWidget):
@@ -27,6 +26,7 @@ class AccountPanel(QWidget):
     reset_note_requested = Signal(str, str)
     limit_note_requested = Signal(str, str)
     refresh_requested = Signal()
+    usage_requested = Signal(str, str)
 
     def __init__(self, provider, items, parent=None):
         super().__init__(parent)
@@ -34,7 +34,6 @@ class AccountPanel(QWidget):
         self.setObjectName('accountPanel')
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.items = items or [ai.unknown(provider)]
-        self._signature = None
         self.selected = next((i.get('account_id', '') for i in self.items if i.get('default')), self.items[0].get('account_id', ''))
         themed_style(self, lambda: f'QWidget{{background:transparent;color:{T.text};}}'
                           f'QWidget#accountPanel{{background:{background(T.surface)};border:1px solid {T.border};border-radius:10px;}}'
@@ -47,6 +46,12 @@ class AccountPanel(QWidget):
         heading = QLabel(ai.NAMES[provider] + (' · estado e uso local' if provider == 'web' else ' · uso e renovação'))
         heading.setStyleSheet('font-size:12pt;font-weight:600;')
         title.addWidget(heading, 1)
+        if provider in ('codex', 'web'):
+            usage = QPushButton('Consumo por agente')
+            usage.setObjectName('agentUsageButton')
+            usage.setToolTip('Entrada nova, cache, saída e estimativa em créditos')
+            usage.clicked.connect(lambda: self.usage_requested.emit(provider, self.selected))
+            title.addWidget(usage)
         refresh = QPushButton('↻')
         refresh.setAccessibleName('Atualizar contas')
         refresh.setFixedWidth(28)
@@ -125,13 +130,11 @@ class AccountPanel(QWidget):
         return label
 
     def update_items(self, items):
-        # Keep the reading/scroll position stable between actual changes.
+        # A poll publishes a new snapshot. Between polls, change only on an
+        # actual deadline (including <1 min), not at an unrelated wall minute.
         now = time.time()
-        validity = tuple((ai.effective(i, now), ai.available_resets(i, now))
-                         for i in items)
-        signature = (repr(items), validity, int(now // 60))
-        if signature == self._signature: return
-        self._signature = signature
+        if self._last <= now < self._due and items == self.items:
+            return
         position = self.scroll.verticalScrollBar().value()
         self.items = items or self.items
         self.select(self.selected)
@@ -139,6 +142,8 @@ class AccountPanel(QWidget):
 
     def select(self, identity):
         item = next((i for i in self.items if i.get('account_id', '') == identity), self.items[0])
+        now = self._last = time.time()
+        self._due = ai_tray.next_update([item], now)
         self.selected = item.get('account_id', '')
         for key, button in self.account_buttons.items():
             button.setChecked(key == self.selected)
@@ -148,24 +153,37 @@ class AccountPanel(QWidget):
         if self.provider == 'web':
             self._select_web(item)
             return
-        now = time.time()
         remaining = ai.effective(item, now)
         color = dict(green='ok', yellow='warning', red='danger', unknown='muted')[ai.band(remaining)]
-        status = ('Cota não confirmada' if remaining is None else
+        status = ('Uso bloqueado pelo provedor' if item.get('blocked') else
+                  'Cota não confirmada' if remaining is None else
+                  'Janela esgotada' if remaining == 0 else
                   'Cota quase no fim' if remaining <= 20 else 'Atenção ao consumo' if remaining <= 60 else 'Cota disponível')
         self.line(status, color=color)
         if remaining is not None:
-            self.line(f'{100 - remaining}% usado', big=True, color=color)
-            self.line(f'{remaining}% restante · janela mais restrita', color='muted')
+            self.line(f'{ai.percent(100 - remaining)}% usado', big=True, color=color)
+            tight = ', '.join(w['name'] for w in item['windows'] if w['remaining'] == remaining)
+            self.line(f'Saldo de {ai.percent(remaining)}% · {tight}', color='muted')
+        if 'dot' in item:
+            self.line(dot_presence.describe(item['dot'], now),
+                      color='ok' if dot_presence.current(item['dot'], now) else 'muted')
+        if item.get('source'):
+            self.line('Fonte · ' + item['source'], color='muted')
+        for model in item.get('models', ()):
+            state = ai.model_state(item, model, now)
+            self.line(ai.model_text(item, model, now), color={True: 'ok', False: 'danger', None: 'muted'}[state])
         for pace in ai.pace_forecast(item, now):
             self.line(f"Nesse ritmo, {pace['name']} esgota por volta de {date(pace['at'])} · estimativa local", color='warning')
         tickets = item.get('reset_credits') or {}
         expiry = tickets.get('expires_at')
         available = ai.available_resets(item, now)
         if available is not None:
-            self.line(f"Tickets de reset · {available} disponíveis", color='ok' if available else 'muted')
+            self.line('Tickets de reset · ' + ai.ticket_count(tickets, available),
+                      color='ok' if available and not tickets.get('declared') else 'muted')
             if available:
-                self.line(('Valem até ' + date(expiry) if expiry else 'Validade não informada') + (' · lembrete seu; confirme e resgate no cliente' if tickets.get('declared') else ' · resgate no cliente'), color='muted')
+                expiry_text = 'Primeiro vencimento em ' + date(expiry) if expiry else 'Validade não informada'
+                hint = ' · lembrete seu, confirme no cliente' if tickets.get('declared') else ' · resgate no cliente'
+                self.line(expiry_text + hint, color='muted')
         else:
             self.line('Tickets de reset · ' + ('consulta vencida' if tickets else 'não informados'), color='muted')
         day = item.get('billing_day')
@@ -181,26 +199,34 @@ class AccountPanel(QWidget):
             self.line('Assinatura · dia não informado', color='muted')
         if item.get('paid_until'):
             self.line('Assinatura até ' + date(item['paid_until']) + ' · metadado local', color='muted')
-        for window in item.get('windows', []):
+        for window in (*item.get('windows', ()), *item.get('scoped_windows', ())):
             card = QFrame()
             card.setObjectName('quotaWindow')
             themed_style(card, lambda: f'QFrame#quotaWindow{{background:{background(T.surface_alt)};border-radius:5px;}}')
             block = QVBoxLayout(card)
             block.setContentsMargins(8, 6, 8, 6)
             block.setSpacing(3)
-            self.line(f"{window['name']} · {window['used']}% usado" + (' · anterior' if remaining is None else ''), layout=block)
-            progress = QProgressBar()
-            progress.setRange(0, 100)
-            progress.setValue(window['used'])
-            progress.setTextVisible(False)
-            themed_style(progress, lambda: f'QProgressBar::chunk{{background:{getattr(T, color)};}}')
-            block.addWidget(progress)
-            reset = window.get('resets_at')
-            text = ('Repõe em ' + until(reset, now) + ' · ' + date(reset) if reset and reset > now
-                    else 'Reset passou · atualizando' if reset else 'Reset não informado')
+            left = ai.window_remaining(item, window, now)
+            reset = ai.timestamp(window.get('resets_at'))
+            if left is not None:
+                self.line(f"{window['name']} · {ai.percent(window['used'])}% usado · "
+                          f"{ai.percent(left)}% livre", layout=block)
+                progress = QProgressBar()
+                progress.setRange(0, 10000)
+                progress.setValue(round(window['used'] * 100))
+                progress.setTextVisible(False)
+                level = dict(green='ok', yellow='warning', red='danger')[ai.band(left)]
+                themed_style(progress, lambda key=level: f'QProgressBar::chunk{{background:{getattr(T, key)};}}')
+                block.addWidget(progress)
+                text = 'Repõe em ' + until(reset, now) + ' · ' + date(reset)
+            else:
+                self.line(window['name'] + ' · aguardando confirmação', layout=block)
+                text = ('Reset não informado' if not reset else
+                        'Reset passou · ' + date(reset) if reset <= now else
+                        'Última previsão · ' + date(reset))
             self.line(text, color='muted', layout=block)
             self.content.addWidget(card)
-        if not item.get('windows'):
+        if not item.get('windows') and not item.get('scoped_windows'):
             self.line('Sessão e semana: indisponíveis nesta fonte.', color='muted')
         if item.get('extra_credits') is not None:
             self.line('Saldo extra · ' + str(item['extra_credits']))
@@ -219,7 +245,6 @@ class AccountPanel(QWidget):
         if item.get('plan'): self.line('Plano · ' + str(item['plan']), color='muted')
         if item.get('reason'): self.line(item['reason'], color='muted')
         if item.get('observed_at'): self.line('Consulta · ' + date(item['observed_at']), color='muted')
-        if item.get('source'): self.line(item['source'], color='muted')
         self.content.addStretch()
 
     def _select_web(self, item):

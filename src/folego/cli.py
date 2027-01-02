@@ -134,6 +134,30 @@ def _door_refused(run) -> int:
     return EXIT_BY_OUTCOME.get(outcome, EXIT_REFUSED)
 
 
+def _cmd_crash_evidence(args) -> int:
+    from .actions.crash_evidence import CrashEvidence, CrashEvidenceError, to_json
+    backend = CrashEvidence()
+    try:
+        if args.evidence_action == "status":
+            report = backend.status()
+        elif not args.confirmar:
+            return _emit_gate_refusal(
+                args, "crash-evidence",
+                f"Use --confirmar para {('ativar' if args.evidence_action == 'enable' else 'desativar')}: "
+                "grava ou remove dois drop-ins, reinicia o journald e regenera o GRUB",
+                EXIT_NEEDS_CONFIRM)
+        else:
+            report = backend.set_enabled(args.evidence_action == "enable")
+    except (OSError, ValueError, CrashEvidenceError) as exc:
+        return _emit_gate_refusal(args, "crash-evidence", str(exc), EXIT_UNKNOWN)
+    print(to_json(report) if args.json else report["message"])
+    if report.get("failed"):
+        return {"refused": EXIT_REFUSED, "partial": EXIT_PARTIAL}.get(report["outcome"], EXIT_UNKNOWN)
+    if report["unavailable"]:
+        return EXIT_REFUSED if report["state"] == "foreign" else EXIT_UNKNOWN
+    return EXIT_OK if report["state"] in ("enabled", "disabled") else EXIT_PARTIAL
+
+
 def _emit_gate_refusal(args, acao: str, reason: str,
                        code: int = EXIT_REFUSED) -> int:
     """Recusa antes de plano/porta (alvo fora do plano, nenhum volume).
@@ -263,6 +287,18 @@ def build_parser() -> argparse.ArgumentParser:
     history.add_argument("--changes", action="store_true", help="focar mudanças e incidentes")
     history.add_argument("--json", action="store_true")
 
+    kernel = commands.add_parser("deck-kernel", help="driver da Valve e manutenção manual no BigLinux")
+    kernel.add_argument("sub", nargs="?", default="status",
+                        choices=("status", "plan", "plan-restore", "apply", "reconcile"))
+    kernel.add_argument("--confirmar", metavar="ID", help="código da operação revisada")
+    kernel.add_argument("--json", action="store_true")
+
+    downloads = commands.add_parser("downloads", help="exceções de download dos agentes por perfil de rede")
+    downloads.add_argument("sub", choices=("status", "check", "exempt", "restrict"))
+    downloads.add_argument("profile", nargs="?", help="UUID do perfil do NetworkManager")
+    downloads.add_argument("--confirmar", action="store_true")
+    downloads.add_argument("--json", action="store_true")
+
     ai = commands.add_parser("ai", help="cotas, diagnóstico e recuperação pelo responsável Web")
     ai.add_argument("sub", choices=["status", "recover-web", "reset-note", "limit-note",
                                     "render-status", "render-software", "render-restore", "care-status", "care-enable", "care-disable",
@@ -302,9 +338,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     jobs = commands.add_parser("jobs", help="retenção de temporários próprios; nunca adota diretórios legados")
     jobs_sub = jobs.add_subparsers(dest="sub", required=True)
-    for name in ("status", "retain", "recover"):
+    for name in ("status", "retain", "recover", "migrate"):
         command = jobs_sub.add_parser(name)
-        command.add_argument("--root", default=None)
+        command.add_argument("--root", required=name == "migrate", default=None)
         command.add_argument("--json", action="store_true")
         command.add_argument("--confirmar", action="store_true")
         if name == "recover": command.add_argument("run_id")
@@ -373,6 +409,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     health = disk_sub.add_parser("health", help="integridade e riscos do host (somente leitura)")
     health.add_argument("--json", action="store_true", help="saída para máquinas")
+    kernels = disk_sub.add_parser("kernels", help="comparar encerramentos por kernel no journal")
+    kernels.add_argument("--json", action="store_true", help="saída para máquinas")
     guide = disk_sub.add_parser("guide", help="orientação manual para um risco; não repara")
     guide.add_argument("issue", choices=("storage", "thermal", "pressure", "power", "ntfs",
                                          "btrfs", "service", "reboot"))
@@ -384,12 +422,21 @@ def build_parser() -> argparse.ArgumentParser:
     timeline = disk_sub.add_parser("timeline", help="amostras locais antes de incidentes (somente leitura)")
     timeline.add_argument("--json", action="store_true", help="saída para máquinas")
     timeline.add_argument("--boot-id", help="consultar um boot específico preservado")
+    timeline.add_argument("--samples", metavar="N", type=_timeline_sample_count,
+                          help="ler de 1 a 576 amostras, incluindo a janela rotativa")
 
     archive = disk_sub.add_parser("timeline-archive", help="preserva um boot anterior fora da coleta ativa")
     archive.add_argument("boot_id", nargs="?", help="sem ID lista os boots anteriores candidatos")
     archive.add_argument("--plan", help="JSON da revisão de arquivamento")
     archive.add_argument("--confirmar", action="store_true", help="executa o plano revisado")
     archive.add_argument("--json", action="store_true", help="saída para máquinas")
+
+    evidence = disk_sub.add_parser(
+        "crash-evidence", help="evidência de cortes: journal maior e kernel sem nomce/nowatchdog; reversível")
+    evidence.add_argument("evidence_action", choices=["status", "enable", "disable"])
+    evidence.add_argument("--confirmar", action="store_true",
+                          help="com enable/disable: pede a senha de administrador (pkexec)")
+    evidence.add_argument("--json", action="store_true", help="saída para máquinas")
 
     usage = disk_sub.add_parser("usage", help="medição limitada de uma pasta no disco local")
     usage.add_argument("directory", nargs="?", help="pasta dentro da HOME (padrão: HOME)")
@@ -480,12 +527,18 @@ def build_parser() -> argparse.ArgumentParser:
                      help="intervalo de sinal de vida em segundos (padrão: política)")
     capacity = session_sub.add_parser("capacity", help="avaliar a margem para uma carga local")
     capacity.add_argument("--json", action="store_true")
-    for target in (capacity, run):
-        target.add_argument("--ram-mib", type=int, required=target is capacity,
+    checkpoint = session_sub.add_parser("checkpoint", help="aguardar margem antes do próximo lote participante")
+    checkpoint.add_argument("--json", action="store_true")
+    for target in (capacity, run, checkpoint):
+        target.add_argument("--ram-mib", type=int, required=target is not run,
                             help="pico adicional de RAM; em run ativa a reserva compartilhada")
-        target.add_argument("--disk-mib", type=int, required=target is capacity,
+        target.add_argument("--disk-mib", type=int, required=target is not run,
                             help="saída total estimada, incluindo staging e temporários")
         target.add_argument("--destination", default=".", help="diretório de saída da carga")
+        target.add_argument("--rechecks", type=int, choices=range(7),
+                            help="padrão: até 15 pausas de 20 s por concorrência. Use 0 para não esperar "
+                                 "ou 1 a 6 para reavaliar também outros impedimentos transitórios")
+    checkpoint.set_defaults(rechecks=3)
     run.add_argument("argv", nargs=argparse.REMAINDER,
                      help="comando e argumentos, após --")
     for name, help_text in (
@@ -1009,11 +1062,13 @@ def _cmd_tmp(args) -> int:
 
 _HANDLERS = {
     "health": lambda args: _cmd_host_health(args),
+    "kernels": lambda args: _cmd_kernels(args),
     "usage": _cmd_disk_usage,
     "guide": lambda args: _cmd_host_guide(args),
     "recovery": lambda args: _cmd_ntfs_recovery(args),
     "timeline": lambda args: _cmd_host_timeline(args),
     "timeline-archive": lambda args: _cmd_timeline_archive(args),
+    "crash-evidence": lambda args: _cmd_crash_evidence(args),
     "plan": _cmd_plan,
     "quarantine": _cmd_quarantine,
     "restore": _cmd_restore,
@@ -1023,14 +1078,28 @@ _HANDLERS = {
 }
 
 
+def _cmd_kernels(args):
+    from .adapters.kernel_history import compare
+    report = compare()
+    if args.json:
+        _emit_machine({"ok": report["quality"] == "ok", "effect": "none", **report})
+    else:
+        print(report["detail"])
+    return EXIT_UNKNOWN if report["quality"] == "unknown" else EXIT_OK
+
+
 def _cmd_host_health(args) -> int:
     from .adapters.host_guard import HostObserver
     from .core.collector import MetricsCollector
     from .core.host_guard import ThermalTracker, storage_lines
     from .core.battery_alerts import power_supply_status
     from .actions.power_profile_guard import PowerProfileGuard, PowerProfileError
+    from dataclasses import replace
+    from .adapters.display_health import DisplayProbe
+    from .core.workload_history import fan_text, processor_text
     report = HostObserver(record=False).observe()
-    snapshot = MetricsCollector().collect()
+    snapshot = replace(MetricsCollector().collect(),
+                       desktop=DisplayProbe(paths.sys_root()).sample(timeout=.25))
     report["thermal"] = ThermalTracker().observe(snapshot)
     report["power"] = power_supply_status(snapshot)
     try:
@@ -1042,6 +1111,11 @@ def _cmd_host_health(args) -> int:
     else:
         thermal = report["thermal"]
         print("Saúde do host — somente leitura")
+        print(fan_text(thermal))
+        if (advice := thermal.get("thermal_guard")) and advice["message"]:
+            print(advice["message"])
+        if detail := processor_text(thermal):
+            print(detail)
         print(f"Temperatura: {thermal['sensor'] or 'fonte desconhecida'} "
               f"{thermal['current_c'] if thermal['current_c'] is not None else '—'} °C")
         print(f"Alimentação: {report['power']['message']}")
@@ -1057,24 +1131,30 @@ def _cmd_host_health(args) -> int:
               f"qualidade {ntfs['quality']}")
         for row in report["services"]["items"]:
             print(f"Serviço: {row['unit']} · reinícios {row.get('restarts', '—')}")
+        for row in report["services"].get("churn", {}).get("items", ()):
+            print(f"{row['unit']} · {row['starts']} partidas observadas em 5 min")
         print(f"Boot anterior: {report['boots'].get('previous_end', 'desconhecido')} "
               f"({report['boots'].get('reason', '')})")
         items = report['boots'].get('items', [])
         if len(items) >= 2:
-            from .core.host_guard import boot_end_text, last_discharge_text
+            from .core.host_guard import boot_end_text, gap_text, last_discharge_text
             if end_text := boot_end_text(items[-2]):
                 print(f"Registro do boot anterior: {end_text}")
+            from .core.workload_history import incident_video
+            if video := incident_video(items[-2]):
+                print(video)
+            if items[-2].get("incident"):
+                print(items[-2]["incident"]["detail"])
+            if items[-2].get("kernel_detail"):
+                print(items[-2]["kernel_detail"])
             evidence = items[-2].get('timeline', {})
             last = evidence.get('last')
             if last:
                 print(f"Última amostra daquele boot: {last['at']} · "
                       f"qualidade {evidence['quality']} · "
                       f"janela recente {evidence['recent_samples']} amostra(s)")
-                if items[-2].get('sample_to_journal_s') is not None:
-                    print(f"Até o último registro retido no journal: "
-                          f"{items[-2]['sample_to_journal_s']:g} s "
-                          f"({items[-2].get('gap_clock', 'relógio desconhecido')}; "
-                          "o fim real do boot pode não ter sido registrado)")
+                if gap := gap_text(items[-2]):
+                    print(gap)
             else:
                 print(f"Amostras daquele boot: {evidence.get('quality', 'desconhecido')} "
                       f"({evidence.get('reason', 'sem evidência local')})")
@@ -1114,25 +1194,56 @@ def _cmd_ntfs_recovery(args) -> int:
     return EXIT_OK
 
 
+def _timeline_sample_count(value):
+    count = int(value)
+    if not 1 <= count <= 576:
+        raise argparse.ArgumentTypeError("Informe de 1 a 576 amostras")
+    return count
+
+
 def _cmd_host_timeline(args) -> int:
     from .adapters.host_timeline import POWER_EVENT_LABELS, read_timeline
+    from .core.workload_history import fan_text, processor_text
     try:
         active_boot_id = (Path(paths.proc_root()) /
                           "sys/kernel/random/boot_id").read_text().strip()
     except OSError:
         active_boot_id = None
-    report = read_timeline(limit=80, boot_id=args.boot_id,
-                           active_boot_id=active_boot_id or None)
+    requested = getattr(args, "samples", None)
+    report = read_timeline(limit=requested or 80, boot_id=args.boot_id,
+                           active_boot_id=active_boot_id or None, include_rolling=True)
+    from .core.diagnostic_graph import floor_report, floor_text, point
+    report["cpu_floor"] = floor_report(point(r, r["boot_id"]) for r in report["samples"])
     if args.json:
         _emit_machine({"ok": report["quality"] == "ok", "outcome": "observado",
                        "effect": "none", **report})
     else:
         print(f"Histórico local: {report['quality']} · {report['reason'] or 'amostras recentes'}")
+        if report["cpu_floor"]:
+            print(floor_text(report["cpu_floor"]))
+        evidence = (report.get("incident") or {}).get("display_events") or {}
+        if evidence.get("kernel"):
+            from .adapters.kernel_evidence import kernel_text
+            print("Incidente preservado · " + kernel_text(evidence))
         capacity = report.get("capacity") or {}
-        if capacity.get("near_limit"):
+        if capacity.get("at_limit"):
+            print(f"Cota do histórico esgotada ({capacity.get('remaining_bytes', 0)} bytes restantes). "
+                  "Use folego disk timeline-archive para revisar o arquivamento.")
+        elif capacity.get("near_limit"):
             print(f"Histórico: {capacity['boot_files']}/{capacity['boot_files_limit']} boots ativos. "
                   "Use folego disk timeline-archive para revisar o arquivamento.")
-        for row in report["samples"][-10:]:
+        rolling = capacity.get("rolling") or {}
+        if rolling.get("state") == "observed":
+            print(f"Janela rotativa · {rolling['pages']}/{rolling['page_limit']} páginas privadas")
+        from .core.workload_history import desktop_text
+        for row in report["samples"][-(requested or 10):]:
+            if "fan_status" in row:
+                print("  " + fan_text(row))
+            if clocks := processor_text({"cpu_frequency_khz": row.get("cpu_frequency_khz"),
+                                         "cpu_frequency_state": row.get("cpu_frequency_state")}):
+                print("  " + clocks)
+            if video := desktop_text(row):
+                print("  " + video)
             battery = (f" · bateria {row['battery_percent']}% ({row['battery_status']})"
                        if row.get("battery_percent") is not None else "")
             electrical = ""
@@ -1535,6 +1646,8 @@ def _session_run(args) -> int:
             SessionError("informe o comando após --"), EXIT_NEEDS_CONFIRM)
     store = SessionRegistry()
     manifest = None
+    if args.rechecks and (args.ram_mib is None or args.disk_mib is None):
+        return _session_error(args, "session.run", SessionError("--rechecks exige --ram-mib e --disk-mib"))
     if args.ram_mib is not None or args.disk_mib is not None:
         from .actions import workload
         try:
@@ -1544,8 +1657,11 @@ def _session_run(args) -> int:
     else:
         try:
             from .safely.jobtemp import prepare_job_environment
-            child = subprocess.Popen(argv, start_new_session=True,
-                                     env=prepare_job_environment())
+            env = prepare_job_environment()
+            manifest = env["FOLEGO_RUN_MANIFEST"]
+            child = subprocess.Popen(
+                [sys.executable, "-m", "folego.process.job_child", manifest, "--", *argv],
+                start_new_session=True, env=env)
         except OSError as exc:
             return _session_error(args, "session.run",
                                   SessionError(f"não foi possível iniciar: {exc}"),
@@ -1577,12 +1693,25 @@ def _session_run(args) -> int:
     interval = max(0.05, float(interval))
     last_beat = time.monotonic()
     beat_errors = False
+    guard = None
+    next_check = last_beat + 20
+    advisory = "ready"
+    if args.ram_mib is not None:
+        guard = workload.RunningGuard((session.session_id, child.pid), args.destination)
     try:
         while True:
             code = child.poll()
             if code is not None:
                 break
             now = time.monotonic()
+            if guard is not None and now >= next_check:
+                report = guard.check()
+                next_check = time.monotonic() + workload.RECHECK_S
+                if report["decision"] != advisory and report["reasons"] != ["Aguardando segunda leitura estável"]:
+                    advisory = report["decision"]
+                    detail = " · ".join(report["reasons"]) or "duas leituras estáveis"
+                    action = "margem recuperada" if advisory == "ready" else "adie o próximo lote"
+                    sys.stderr.write(f"Fôlego · {action} · {detail}\n")
             if now - last_beat >= interval:
                 try:
                     store.heartbeat(session.session_id)
@@ -1606,7 +1735,7 @@ def _session_run(args) -> int:
     if manifest is not None:
         from .safely.jobtemp import finish_job
         try:
-            if not finish_job(manifest, child.pid, certain=True):
+            if not finish_job(manifest, child.pid, certain=True, maintain=True):
                 sys.stderr.write("Encerramento do temporário sem confirmação; material preservado.\n")
         except (ValueError, OSError) as exc:
             sys.stderr.write(f"Temporários preservados: {exc}\n")
@@ -1622,14 +1751,21 @@ def _session_run(args) -> int:
 def _cmd_session(args) -> int:
     action = f"session.{args.sub}"
     try:
-        if args.sub == "capacity":
+        if args.sub in ("capacity", "checkpoint"):
             from .actions import workload
             try:
-                result = workload.capacity(args.ram_mib, args.disk_mib, args.destination)
+                if args.sub == "checkpoint":
+                    result = workload.checkpoint(args)
+                else:
+                    with workload.admission(args) as report:
+                        result = report
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 result = {"decision": "unknown", "reasons": [str(exc)], "retry_after_s": 20}
+            if (not args.json and (advice := result.get("thermal_guard"))
+                    and advice["band"] == "watch"):
+                print(advice["message"], file=sys.stderr)
             print(json.dumps(result, ensure_ascii=False) if args.json else
-                  " · ".join([result["decision"], *result["reasons"]]))
+                  " · ".join([result["decision"], *workload.admission_details(result)]))
             return EXIT_OK if result["decision"] == "ready" else EXIT_REFUSED
         if args.sub == "run":
             return _session_run(args)
@@ -3059,6 +3195,32 @@ def _cmd_audit(args):
 
 def _dispatch(ns, argv) -> int:
     """Dispatch without importing Qt in CLI invocations."""
+    if ns.command == "deck-kernel":
+        from .actions import deck_kernel
+        return deck_kernel.main(ns)
+    if ns.command == "downloads":
+        from .actions import download_networks
+        from .orchestration import CoordinatorBusy
+        try:
+            if ns.sub in ("status", "check"):
+                result = download_networks.status()
+                if ns.sub == "check":
+                    result.pop("networks")
+            elif not ns.confirmar or not ns.profile:
+                return _emit_gate_refusal(ns, "downloads", "Informe UUID e --confirmar", EXIT_NEEDS_CONFIRM)
+            else:
+                result = download_networks.configure(ns.profile, ns.sub == "exempt")
+        except (OSError, ValueError, CoordinatorBusy) as exc:
+            result = dict(ok=False, exempt=False, manual_above_bytes=download_networks.LIMIT_BYTES,
+                          message=f"Restrição mantida nesta consulta. {exc}")
+        if ns.json:
+            print(json.dumps(result, ensure_ascii=False))
+        else:
+            print(result["message"])
+            for row in result.get("networks", []):
+                rule = "exceção" if row["exempt"] else "restrita"
+                print(row["uuid"], row["kind"], row["name"], rule, "· atual" if row["current"] else "")
+        return EXIT_OK if result["ok"] else EXIT_REFUSED
     if ns.command == "audit":
         return _cmd_audit(ns)
     if ns.command == "performance":
@@ -3185,14 +3347,25 @@ def _dispatch(ns, argv) -> int:
         print(json.dumps(result, ensure_ascii=False))
         return EXIT_BY_OUTCOME.get(result.get("outcome"), EXIT_REFUSED)
     if ns.command == "jobs":
-        from .safely.jobtemp import retention_status, retain_completed, recover_retained
-        root = ns.root or os.environ.get("FOLEGO_JOB_ROOT") or str(Path(os.environ.get("TMPDIR", "/tmp")) / "folego-jobs")
+        from .safely.jobtemp import job_root_for, migrate_job_root, retention_status, retain_completed, recover_retained
         if ns.sub == "retain" and not ns.confirmar:
             return _emit_gate_refusal(ns, "jobs", "operação exige --confirmar", EXIT_NEEDS_CONFIRM)
         try:
-            result = (retention_status(root) if ns.sub == "status" else
-                      retain_completed(root) if ns.sub == "retain" else
-                      recover_retained(root, ns.run_id))
+            root = ns.root
+            if root is None:
+                from .core.tmpfs import read_mounts_checked
+                mounts, error = read_mounts_checked()
+                if error:
+                    raise OSError(error)
+                root = job_root_for(os.environ, mounts)
+            if ns.sub == "migrate":
+                result = migrate_job_root(root, confirm=ns.confirmar)
+            elif ns.sub == "status":
+                result = retention_status(root)
+            elif ns.sub == "retain":
+                result = retain_completed(root)
+            else:
+                result = recover_retained(root, ns.run_id)
         except (OSError, ValueError) as exc:
             print(json.dumps({"ok": False, "outcome": "recusa", "reason": str(exc)}, ensure_ascii=False))
             return EXIT_REFUSED

@@ -307,6 +307,36 @@ def _services(run, watched=_WATCHED_SERVICES) -> dict:
             "inventory": inventory}
 
 
+_FILTER_UNITS = ("biglinux-microphone-aec.service", "biglinux-microphone-mic.service")
+_UNIT_STARTED = "39f53479d3a045ac8e11786248231fbf"
+
+
+def _service_churn(run):
+    """Count recent successful activations, including manual restarts."""
+    code, out, err = run(
+        ["journalctl", "--user", "-b", "--since=-5min", "-n", "65", "-o", "json",
+         "--output-fields=USER_UNIT,_SYSTEMD_USER_UNIT,_UID,MESSAGE_ID",
+         "--no-pager", f"_UID={os.getuid()}", "_SYSTEMD_USER_UNIT=init.scope",
+         f"MESSAGE_ID={_UNIT_STARTED}", *(f"USER_UNIT={name}" for name in _FILTER_UNITS)],
+        2.0)
+    if code or len(out) > 65536:
+        return {"quality": "unknown", "items": [], "reason": err or "Consulta de partidas indisponível"}
+    counts = dict.fromkeys(_FILTER_UNITS, 0)
+    lines = out.splitlines()
+    try:
+        for line in lines:
+            row = json.loads(line)
+            if (row.get("_UID") != str(os.getuid()) or row.get("_SYSTEMD_USER_UNIT") != "init.scope"
+                    or row.get("MESSAGE_ID") != _UNIT_STARTED or row.get("USER_UNIT") not in counts):
+                raise ValueError("partida sem origem comprovada")
+            counts[row["USER_UNIT"]] += 1
+    except (ValueError, AttributeError, TypeError):
+        return {"quality": "unknown", "items": [], "reason": "Journal de partidas inválido"}
+    return {"quality": "partial" if len(lines) >= 65 else "ok", "window_s": 300,
+            "items": [{"unit": name, "starts": count, "owner": "BigLinux"}
+                      for name, count in counts.items() if count >= 4]}
+
+
 _BOOT_END_MESSAGES = {
     "System is powering down": "poweroff",
     "System is rebooting": "reboot",
@@ -399,12 +429,14 @@ def _sddm_poweroff(run, boot_id: str) -> bool:
 def _last_journal_entry(run, boot_id: str) -> dict:
     """Last retained event only; a silent tail of a failed boot remains unknown."""
     code, out, err = run(["journalctl", "-b", boot_id, "-n", "1", "-o", "json",
-                          "--no-pager"], 2.0)
+                          "--output-fields=_COMM", "--no-pager"], 2.0)
     if code != 0:
         return {"quality": "unknown", "reason": err or "fim do journal indisponível",
                 "last_at": None, "mono_us": None}
     try:
         row = json.loads(out.strip())
+        if not isinstance(row, dict) or row.get("_BOOT_ID") != boot_id:
+            raise ValueError("último registro pertence a outro boot")
         stamp = row["__REALTIME_TIMESTAMP"]
         if (not isinstance(row, dict) or not isinstance(stamp, str)
                 or not stamp.isdecimal() or len(stamp) > 17):
@@ -417,7 +449,7 @@ def _last_journal_entry(run, boot_id: str) -> dict:
         return {"quality": "unknown", "reason": str(exc), "last_at": None,
                 "mono_us": None}
     return {"quality": "ok", "reason": "último registro retido, não o fim comprovado do boot",
-            "last_at": last_at.isoformat(timespec="seconds"), "mono_us": mono_us}
+            "last_at": last_at.isoformat(timespec="microseconds"), "mono_us": mono_us}
 
 
 class HostObserver:
@@ -460,6 +492,7 @@ class HostObserver:
                                                         self.record, now, boot_id)
         ntfs = _ntfs_events(run, mounts if not mounts_problem else [])
         services = _services(run, self.service_watch)
+        services["churn"] = _service_churn(run)
         timeline = read_timeline(self.timeline_dir, limit=1, boot_id=boot_id or None,
                                  tail_bytes=65536,
                                  active_boot_id=boot_id or None)
@@ -485,6 +518,7 @@ class HostObserver:
                 last_event = item["journal_tail"].get("last_at")
                 item["sample_to_journal_s"] = None
                 item["gap_clock"] = None
+                item["gap"] = None
                 if boot_last and last_event:
                     sample_mono = boot_last.get("mono_ns")
                     event_mono = item["journal_tail"].get("mono_us")
@@ -495,10 +529,21 @@ class HostObserver:
                         difference = (datetime.fromisoformat(last_event).timestamp()
                                       - datetime.fromisoformat(boot_last["at"]).timestamp())
                         item["gap_clock"] = "wall"
+                    item["gap"] = {
+                        "last": "journal" if difference > 0 else "sample" if difference < 0 else "tie",
+                        "seconds": round(abs(difference), 3), "clock": item["gap_clock"]}
                     if difference >= 0:
                         item["sample_to_journal_s"] = round(difference, 1)
-                    else:
-                        item["gap_clock"] = None
+                if item["end"] == "inconclusive":
+                    from .display_health import journal_events
+                    from .host_incidents import incident
+                    from .kernel_evidence import kernel_text
+                    item["display_events"] = journal_events(run, item["boot_id"])
+                    item["kernel_detail"] = kernel_text(item["display_events"])
+                    matched = boots["items"][-1]["boot_id"] == boot_id.replace("-", "")
+                    item["incident"] = incident(self.timeline_dir, timeline_id, item,
+                                                latest=item is boots["items"][-2],
+                                                record=self.record and matched and boot_id != timeline_id)
             for item in reversed(boots["items"][:-1]):
                 if item.get("end_kind") == "poweroff" and _sddm_poweroff(run, item["boot_id"]):
                     item["request_origin"] = "sddm-greeter"

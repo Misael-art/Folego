@@ -13,6 +13,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 # roda do checkout sem depender de PYTHONPATH; instalado, o import normal vence.
@@ -105,7 +106,7 @@ def snapshot(i: int, total_kb: int = 14_374_304) -> Snapshot:
         self_rss_kb=90_000,
         tmpfs=(TmpfsVolume("/tmp", "tmpfs", 8 * 1024 ** 3, used,
                            8 * 1024 ** 3 - used),),
-        mono=1000.0 + i * 2,
+        mono=time.monotonic(),
         sources=(),
     )
 

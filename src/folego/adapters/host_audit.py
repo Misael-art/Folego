@@ -1,6 +1,7 @@
 """Read-only Linux probes and a private, bounded history for Modo Auditor."""
 from contextlib import closing, contextmanager
 from datetime import datetime
+import fcntl
 from hashlib import sha256
 import json
 import os
@@ -17,6 +18,7 @@ from urllib.parse import quote
 from .. import audit_profile, paths
 from ..actions.accessibility import private_path
 from ..core.collector import MetricsCollector
+from ..core.cpu_frequency import jupiter_floor
 from ..core.instance import InstanceLock
 from ..core.sessions import read_boot_id
 from ..safely.atomicfile import fsync_dir
@@ -27,6 +29,7 @@ from .host_timeline import HostTimelineRecorder, _BOOT_ID, _PER_BOOT_LIMIT, _sam
 from .workload_scopes import WorkloadScopes
 
 MAX_BYTES = 64 * 1024 * 1024
+MAX_SEGMENTS = 8
 INTERVAL = 60
 PACKAGE_INTERVAL = 300
 JOURNAL_LIMIT = 256
@@ -48,12 +51,14 @@ BOOT_TIMINGS = {
     "graphical_target_s": "Do kernel ao alvo gráfico",
 }
 KERNEL_INCIDENTS = {
+    "panic do kernel": re.compile(r"kernel panic|kernel BUG at|Oops:|BUG: unable to handle", re.I),
+    "erro de hardware": re.compile(r"hardware error|machine check exception", re.I),
     "memória esgotada": re.compile(r"out of memory|oom.kill|invoked oom", re.I),
     "temperatura": re.compile(r"thermal|overheat|temperature above", re.I),
     "armazenamento": re.compile(r"btrfs|ntfs|nvme|I/O error|blk_update_request", re.I),
     "GPU": re.compile(r"amdgpu|gpu hang|gpu reset|ring .*timeout", re.I),
     "processo abortado": re.compile(r"segfault|general protection fault", re.I),
-    "travamento": re.compile(r"watchdog|soft lockup|hard lockup|hung task", re.I),
+    "travamento": re.compile(r"soft lockup|hard lockup|hung task|blocked for more than|rcu: .*detected stalls", re.I),
 }
 
 
@@ -69,9 +74,41 @@ def _json(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
+def _segments():
+    base = _database()
+    result = []
+    next_path = None
+    for number in range(MAX_SEGMENTS):
+        path = base if not number else base.with_name(f"{base.stem}.{number:04d}{base.suffix}")
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            if next_path is None:
+                next_path = path
+        else:
+            if next_path is not None:
+                raise ValueError("sequência incompleta de segmentos da auditoria")
+            result.append(path)
+    return result, next_path
+
+
 @contextmanager
-def _connect(*, write):
-    path = _database()
+def _writer_lock():
+    path = _database().with_suffix(".lock")
+    private_path(path, create=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
+            raise ValueError("trava da auditoria sem proteção local")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def _open_database(path, *, write, seed=0, inventory=()):
     private_path(path, create=write)
     if write:
         mounts = read_mountinfo(Path(paths.proc_root()))
@@ -107,7 +144,7 @@ def _connect(*, write):
             db.executescript("""
                 BEGIN IMMEDIATE;
                 CREATE TABLE events (
-                    id INTEGER PRIMARY KEY, at REAL NOT NULL, boot TEXT NOT NULL,
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, boot TEXT NOT NULL,
                     source TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL,
                     data TEXT NOT NULL, journal_id TEXT UNIQUE
                 );
@@ -117,9 +154,12 @@ def _connect(*, write):
                     name TEXT PRIMARY KEY, checked REAL NOT NULL, quality TEXT NOT NULL,
                     reason TEXT NOT NULL, confirmed REAL, boot TEXT, inventory TEXT
                 );
-                PRAGMA user_version = 1;
-                COMMIT;
             """)
+            if seed:
+                db.execute("INSERT INTO sqlite_sequence(name,seq) VALUES('events',?)", (seed,))
+            db.executemany("INSERT INTO sources VALUES(?,?,?,?,?,?,?)", inventory)
+            db.execute("PRAGMA user_version = 1")
+            db.commit()
         elif schema != 1:
             raise ValueError("schema de auditoria desconhecido; histórico preservado")
         if write:
@@ -127,6 +167,38 @@ def _connect(*, write):
             page_size = db.execute("PRAGMA page_size").fetchone()[0]
             db.execute(f"PRAGMA max_page_count={MAX_BYTES // page_size}")
         with db:
+            yield db
+
+
+@contextmanager
+def _connect(*, write):
+    if not write:
+        segments, _ = _segments()
+        with _open_database(segments[-1] if segments else _database(), write=False) as db:
+            yield db
+        return
+    with _writer_lock():
+        segments, next_path = _segments()
+        path = segments[-1] if segments else _database()
+        seed, inventory = 0, ()
+        if segments:
+            info = path.lstat()
+            if len(segments) > 1 and info.st_size == 0 and stat.S_ISREG(info.st_mode):
+                previous = segments[-2]
+            elif info.st_size >= MAX_BYTES * .9:
+                if next_path is None:
+                    raise ValueError("orçamento dos segmentos de auditoria atingido; revise a exportação")
+                previous, path = path, next_path
+            else:
+                previous = None
+            if previous is not None:
+                journal = previous.with_suffix(previous.suffix + "-journal")
+                if journal.exists() or journal.is_symlink():
+                    raise ValueError("diário pendente no segmento de auditoria; histórico preservado")
+                with _open_database(previous, write=False) as old:
+                    seed = old.execute("SELECT COALESCE(MAX(id),0) FROM events").fetchone()[0]
+                    inventory = old.execute("SELECT * FROM sources").fetchall()
+        with _open_database(path, write=True, seed=seed, inventory=inventory) as db:
             yield db
 
 
@@ -417,11 +489,44 @@ def _record_source(db, boot, at, name, probe, *, journal=False):
                (name, at, quality, reason, confirmed, old_boot, inventory))
 
 
+def _kwin_response():
+    """Time a read-only request to the compositor's event loop."""
+    start = time.monotonic()
+    try:
+        result = bounded_command(
+            ("busctl", "--user", "--timeout=400ms", "get-property", "org.kde.KWin",
+             "/KWin", "org.kde.KWin", "showingDesktop"), timeout=.5, max_bytes=1024)
+    except subprocess.TimeoutExpired:
+        return "timeout", None
+    except (OSError, subprocess.SubprocessError):
+        return "unknown", None
+    if result.returncode and time.monotonic() - start >= .4:
+        return "timeout", None
+    if result.returncode or result.stdout.strip() not in ("b true", "b false"):
+        return "unknown", None
+    return "ok", round((time.monotonic() - start) * 1000, 1)
+
+
+def _defer_inventories(db, boot, at, names):
+    """Keep the confirmed baseline for the next diff. No fake empty inventory."""
+    reason = "Inventário adiado durante a limitação da CPU do Deck"
+    for name in names:
+        row = db.execute("SELECT quality,reason FROM sources WHERE name=?", (name,)).fetchone()
+        if row and (row == ("partial", reason) or row[0] in ("unsupported", "unknown")):
+            continue
+        db.execute("INSERT INTO sources VALUES(?,?, 'partial',?,NULL,NULL,NULL) "
+                   "ON CONFLICT(name) DO UPDATE SET quality='partial',reason=excluded.reason",
+                   (name, at, reason))
+        _event(db, at, boot, name, "source", "", {"quality": "partial", "reason": reason})
+
+
 class HostAuditRecorder:
-    def __init__(self):
+    def __init__(self, *, observe_desktop=False):
+        self.observe_desktop = observe_desktop
         self._last = -float("inf")
         self._last_package = -float("inf")
         self._boot = None
+        self.kwin = None
         self._growth = None
         self._scopes = WorkloadScopes()
         self.error = ""
@@ -442,6 +547,7 @@ class HostAuditRecorder:
 
     def record(self, snapshot):
         if not audit_profile.records():
+            self.kwin = None
             self._last = self._last_package = -float("inf")
             self._boot = None
             return
@@ -463,16 +569,31 @@ class HostAuditRecorder:
             "enabled-user": lambda: _services("user", installed=True),
             "disks": _disks, "mounts": _mounts,
         }
-        if mono - self._last_package >= PACKAGE_INTERVAL:
+        reduced = snapshot.jupiter and (jupiter_floor(snapshot.cpu_frequency_khz)
+                                        or snapshot.cpu_frequency_state in ("low", "recovering")
+                                        or (snapshot.recovery_guard or {}).get("state") in ("hold", "recovering"))
+        if reduced or mono - self._last_package >= PACKAGE_INTERVAL:
             probes.update({"packages": _packages, "flatpak-system": lambda: _flatpak("system"),
                            "flatpak-user": lambda: _flatpak("user")})
-            self._last_package = mono
+            self._last_package = -float("inf") if reduced else mono
         metrics = _sample(snapshot)
-        metrics.update(scopes=self._scopes.sample(snapshot), timeline_capacity=self._timeline_capacity(snapshot),
-                       gui_tick_delay_ms=snapshot.gui_tick_delay_ms, cpu_busy_frac=snapshot.cpu_busy_frac,
+        if reduced:
+            metrics["deferred_inventories"] = sorted(probes)
+        metrics.update(scopes=None if reduced else self._scopes.sample(snapshot),
+                       timeline_capacity=self._timeline_capacity(snapshot),
+                       gui_tick_delay_ms=snapshot.gui_tick_delay_ms,
+                       gui_delay_peak_ms=snapshot.gui_delay_peak_ms,
+                       cpu_busy_frac=snapshot.cpu_busy_frac,
+                       process_scan_ms=snapshot.process_scan_ms, tmpfs_scan_ms=snapshot.tmpfs_scan_ms,
                        thermal_passive_c=snapshot.thermal_passive_c,
                        thermal_critical_c=snapshot.thermal_critical_c,
-                       disk_capacity=_disk_capacity())
+                       disk_capacity=None if reduced else _disk_capacity())
+        if self.observe_desktop and os.environ.get("WAYLAND_DISPLAY") and "KDE" in os.environ.get(
+                "XDG_CURRENT_DESKTOP", "").upper().split(":"):
+            status, delay = _kwin_response()
+            self.kwin = (boot, time.monotonic(), status, delay)
+            metrics.update(kwin_reply_ms=delay, kwin_status=status)
+        metrics["agent_scopes_partial"] = reduced or self._scopes.partial or metrics["agents"] is None
         try:
             # Record metrics before probing slower sources. Each source commits
             # independently, so an interruption retains the completed evidence.
@@ -481,6 +602,10 @@ class HostAuditRecorder:
                 db.commit()
                 _record_boot(db, boot)
                 db.commit()
+                if reduced:
+                    _defer_inventories(db, boot, time.time(), probes)
+                    db.commit()
+                    probes.clear()
                 for name, probe in probes.items():
                     started = time.time()
                     _record_source(db, boot, started, name, lambda _: probe())
@@ -513,6 +638,38 @@ def mark_slow():
         return db.execute("SELECT last_insert_rowid()").fetchone()[0]
 
 
+def record_admission(result):
+    """Best-effort evidence for an attempted launch. The gate owns its decision."""
+    if not audit_profile.records() or not _BOOT_ID.fullmatch(result.get("boot_id") or ""):
+        return
+    fields = ("decision", "swap_pages", "initial_swap_pages", "measurement_s", "retry_after_s",
+              "ram_available_mib", "ram_required_mib", "temporary_root_reused", "rechecks_used")
+    data = {key: result.get(key) for key in fields}
+    if recovery := result.get("recovery_guard"):
+        data["recovery_guard"] = {key: recovery.get(key) for key in ("state", "stable_s", "remaining_peak_s")}
+    if thermal := result.get("thermal_guard"):
+        data["thermal_guard"] = {key: thermal.get(key) for key in ("band", "temperature_c", "stop_c")}
+    if guard := result.get("frequency_guard"):
+        data["frequency_guard"] = {key: guard.get(key) for key in
+                                   ("state", "initial_max_khz", "max_khz", "evidence_khz", "cpu_count")}
+    window = result.get("thermal_history") or {}
+    data["thermal_history"] = {key: window.get(key) for key in ("quality", "peak_c", "age_s")}
+    classes = {
+        "Frequência": "cpu-frequency", "Recuperação do Jupiter": "recovery",
+        "Paginação": "swap", "Contadores de swap": "swap-unknown", "Outra carga": "concurrency",
+        "em execução": "concurrency", "membros após": "concurrency", "Espera elevada": "pressure",
+        "RAM insuficiente": "memory", "Espaço insuficiente": "disk", "Margem térmica": "temperature",
+        "Pico térmico": "thermal-peak", "temporários:": "job-storage", "cadastro de raízes": "job-storage",
+    }
+    data["blockers"] = [next((key for prefix, key in classes.items() if reason.startswith(prefix)), "other")
+                        for reason in result.get("reasons", ())]
+    try:
+        with _connect(write=True) as db:
+            _event(db, time.time(), result["boot_id"], "metrics", "admission", "", data)
+    except (OSError, ValueError, sqlite3.Error):
+        pass
+
+
 def hourly(hours, *, now=None):
     from ..core.workload_history import summarize
     if not 1 <= hours <= 24:
@@ -530,9 +687,7 @@ def hourly(hours, *, now=None):
 
 
 def episode(marker):
-    with _connect(write=False) as db:
-        point = db.execute("SELECT at,boot FROM events WHERE id=? AND source='metrics' AND kind='incident'",
-                           (marker,)).fetchone()
+    point = _find_event(marker, incident_only=True)
     if not point:
         raise ValueError("Marcador de lentidão não encontrado")
     at, boot = point
@@ -546,7 +701,20 @@ def episode(marker):
     return result
 
 
-def history(*, source=None, boot=None, since=None, until=None, before_id=None, changes_only=False, limit=100):
+def _find_event(event_id, *, incident_only=False, segments=None):
+    segments = _segments()[0] if segments is None else segments
+    for path in reversed(segments):
+        with _open_database(path, write=False) as db:
+            point = db.execute(
+                "SELECT at,boot FROM events WHERE id=? AND (?=0 OR (source='metrics' AND kind='incident'))",
+                (event_id, incident_only)).fetchone()
+        if point is not None:
+            return point
+    return None
+
+
+def history(*, source=None, boot=None, since=None, until=None, before_id=None, changes_only=False,
+            diagnostics_only=False, limit=100):
     if boot is not None and not _BOOT_ID.fullmatch(boot):
         raise ValueError("boot ID inválido")
     if not 1 <= limit <= 2000:
@@ -554,29 +722,45 @@ def history(*, source=None, boot=None, since=None, until=None, before_id=None, c
     filters, values = [], []
     if changes_only:
         filters.append("kind != 'sample'")
-    if before_id is not None:
-        filters.append("(at, id) < (SELECT at, id FROM events WHERE id = ?)")
-        values.append(before_id)
+    if diagnostics_only:
+        filters.append("(kind = 'incident' OR (source = 'metrics' AND kind = 'sample'))")
     for sql, value in (("source = ?", source), ("boot = ?", boot), ("at >= ?", since), ("at < ?", until)):
         if value is not None:
             filters.append(sql)
             values.append(value)
-    where = " WHERE " + " AND ".join(filters) if filters else ""
     try:
-        with _connect(write=False) as db:
-            if before_id is not None and not db.execute("SELECT 1 FROM events WHERE id = ?", (before_id,)).fetchone():
+        segments, _ = _segments()
+        if not segments:
+            raise FileNotFoundError
+        if before_id is not None:
+            point = _find_event(before_id, segments=segments)
+            if point is None:
                 raise ValueError("ID de paginação não encontrado")
-            records = db.execute("SELECT id, at, boot, source, kind, subject, data FROM events"
-                                 + where + " ORDER BY at DESC, id DESC LIMIT ?", (*values, limit + 1)).fetchall()
-            sources = db.execute("SELECT name, checked, quality, reason, confirmed FROM sources ORDER BY name").fetchall()
-        size = _database().stat().st_size
+            filters.append("(at, id) < (?, ?)")
+            values.extend((point[0], before_id))
+        where = " WHERE " + " AND ".join(filters) if filters else ""
+        records, sources, size, latest = [], [], 0, None
+        for path in segments:
+            with _open_database(path, write=False) as db:
+                records.extend(db.execute("SELECT id, at, boot, source, kind, subject, data FROM events"
+                                          + where + " ORDER BY at DESC, id DESC LIMIT ?",
+                                          (*values, limit + 1)))
+                timestamp = db.execute("SELECT MAX(at) FROM events WHERE source='metrics' AND kind='sample'").fetchone()[0]
+                if timestamp is not None:
+                    latest = timestamp if latest is None else max(timestamp, latest)
+                if path == segments[-1]:
+                    sources = db.execute("SELECT name, checked, quality, reason, confirmed FROM sources ORDER BY name").fetchall()
+            size += path.stat().st_size
+        records.sort(key=lambda row: (row[1], row[0]), reverse=True)
     except FileNotFoundError:
         return {"quality": "missing", "events": [], "sources": {}, "reason": "Nenhuma coleta de auditoria registrada."}
     except (ValueError, OSError, sqlite3.Error) as exc:
         return {"quality": "unknown", "events": [], "sources": {}, "reason": str(exc)}
     return {"quality": "ok" if all(row[2] == "ok" for row in sources) else "partial",
-            "limited": len(records) > limit, "size_bytes": size, "limit_bytes": MAX_BYTES,
-            "reason": "Histórico próximo do limite" if size >= MAX_BYTES * .9 else "",
+            "limited": len(records) > limit, "size_bytes": size, "limit_bytes": MAX_BYTES * MAX_SEGMENTS,
+            "segments": len(segments), "segment_limit": MAX_SEGMENTS,
+            "last_sample_at": _iso(latest) if latest is not None else None,
+            "reason": "Histórico próximo do limite" if size >= MAX_BYTES * MAX_SEGMENTS * .9 else "",
             "sources": {name: {"checked": _iso(checked), "quality": quality, "reason": reason,
                                "confirmed": _iso(confirmed) if confirmed is not None else None}
                         for name, checked, quality, reason, confirmed in sources},
@@ -588,7 +772,7 @@ def history(*, source=None, boot=None, since=None, until=None, before_id=None, c
 def watch():
     """Foreground collector for a session without the GUI."""
     with InstanceLock():
-        collector = MetricsCollector()
+        collector = MetricsCollector(adaptive=True)
         timeline, audit = HostTimelineRecorder(), HostAuditRecorder()
         collector.collect()  # Prime the CPU deltas used in the first persisted sample.
         while audit_profile.records():

@@ -134,6 +134,12 @@ class DesktopRecovery:
                     raise ProbeError("endpoint padrão não comprovado")
                 default = answer.stdout.strip()
                 rows = self._audio_nodes(binary, singular)
+                if key == "microphone" and list(scope) == ["microphone"]:
+                    from .deck_profiles import ECHO_LEVEL, echo_target
+                    echo = echo_target(rows, default)
+                    if echo and echo["value"] < ECHO_LEVEL:
+                        result[key] = {"echo": echo}
+                        continue
                 eligible = [r for r in rows if not r["name"].endswith(".monitor") and self._port_available(r)]
                 target = next((r for r in eligible if r["name"] == default), None)
                 if target is None and len(eligible) == 1:
@@ -173,6 +179,28 @@ class DesktopRecovery:
                               for v in r["volume"].values()) for r in rows)):
             raise ProbeError("grafo de áudio incompleto/desconhecido")
         return rows
+
+    def adjust_echo(self, target):
+        from .deck_profiles import ECHO_LEVEL, echo_target
+        binary = self.which("pactl")
+        if not binary:
+            return False, "Pulse indisponível"
+
+        def observe():
+            default = self.command([binary, "get-default-source"])
+            if default.returncode:
+                raise ProbeError("Entrada padrão desconhecida")
+            return echo_target(self._audio_nodes(binary, "source"), default.stdout.strip())
+
+        before = observe()
+        if not before or before != target or before["value"] >= ECHO_LEVEL:
+            return False, "Entrada ou ganho do Echo mudou. Configuração preservada."
+        result = self.command([binary, "set-source-volume", str(before["index"]), "85%"], effect=True)
+        after = observe()
+        if (result.returncode or not after or after != {**before, "value": after["value"]}
+                or after["value"] not in (ECHO_LEVEL, ECHO_LEVEL + 1)):
+            raise UncertainEffect("Ganho do Echo não confirmado. Consulte o resultado antes de repetir.")
+        return True, "Echo ajustado para 85%. Teste a voz no aplicativo com o filtro BigLinux."
 
     def enable_audio(self, key, target):
         binary = self.which("pactl")
@@ -223,7 +251,7 @@ class DesktopRecovery:
                              "org.kde.kwin.VirtualKeyboard", "mode", "2"])
             native.call([native.qdbus, report["service_owner"], "/VirtualKeyboard", "org.kde.kwin.VirtualKeyboard.forceActivate"])
             visible = False
-            for _ in range(6):
+            for _ in range(15):
                 current = native.props(report["service_owner"], "/VirtualKeyboard", "org.kde.kwin.VirtualKeyboard")
                 if current.get("visible") == "true":
                     visible = True
@@ -239,8 +267,14 @@ class DesktopRecovery:
         current = native.props(report["service_owner"], "/VirtualKeyboard", "org.kde.kwin.VirtualKeyboard")
         if current.get("mode") != restore_mode:
             raise UncertainEffect("modo anterior do teclado não confirmado; não repetir")
-        visible = visible and current.get("visible") == "true"
-        return visible, "teclado visível; abertura automática por toque preservada" if visible else "KWin não exibiu o teclado; confirme provedor e aplicativo com campo de texto"
+        if visible:
+            time.sleep(.2)
+            current = native.props(report["service_owner"], "/VirtualKeyboard", "org.kde.kwin.VirtualKeyboard")
+        visible = (visible and current.get("mode") == restore_mode and current.get("visible") == "true"
+                   and current.get("active") != "false")
+        if not visible:
+            return False, "O painel do KDE não permaneceu visível. Use Abrir teclado do Fôlego."
+        return True, "Painel do KDE visível. Teste a digitação no campo desejado."
 
     def enable_devices(self, key, report, *, delegated=False, before_enable=None):
         kinds = {key}
